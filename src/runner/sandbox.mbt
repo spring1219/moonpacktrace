@@ -422,6 +422,9 @@ pub async fn run_isolated_trial(
   let extra_env : Map[String, String] = Map([
     ("MOON_HOME", trial_moon_home),
     ("MOONCAKES_REGISTRY", base_url),
+    ("MOON_REGISTRY_API", "0"),
+    ("NO_PROXY", "127.0.0.1,localhost"),
+    ("no_proxy", "127.0.0.1,localhost"),
     ("NO_COLOR", "1"),
     ("TMPDIR", trial_tmp),
     ("TMP", trial_tmp),

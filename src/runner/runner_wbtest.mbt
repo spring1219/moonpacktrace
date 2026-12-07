@@ -659,3 +659,67 @@ async test "acceptance 9: transitive dependency served via local upstream-cache"
   assert_true(report.targets[0].rollback_verified)
   safe_rmdir(root)
 }
+
+///|
+async test "acceptance 10: host MOON_REGISTRY_API=1 is isolated to MOON_REGISTRY_API=0 per trial" {
+  let prev = @env.get_env_var("MOON_REGISTRY_API")
+  @env.set_env_var("MOON_REGISTRY_API", "1")
+  defer {
+    match prev {
+      Some(v) => @env.set_env_var("MOON_REGISTRY_API", v)
+      None => @env.unset_env_var("MOON_REGISTRY_API")
+    }
+  }
+  let root = make_test_root("mpt-acc10-")
+  let tree_dir = join_path(root, "tree")
+  let consumer_dir = join_path(root, "consumer")
+  let zip_path = join_path(root, "api_env.zip")
+  @fs.mkdir(tree_dir, recursive=true, allow_exist=true)
+  @fs.mkdir(consumer_dir, recursive=true, allow_exist=true)
+  let mod_s = "name = \"demo/apienv\"\nversion = \"0.1.0\"\n"
+  write_text(join_path(tree_dir, "moon.mod"), mod_s)
+  write_text(join_path(tree_dir, "moon.pkg"), "")
+  write_text(join_path(tree_dir, "api.mbt"), "pub fn k() -> Int { hidden_k() }\n")
+  write_text(join_path(tree_dir, "secret_k.mbt"), "fn hidden_k() -> Int { 99 }\n")
+  write_text(join_path(tree_dir, "decoy_k.mbt"), "fn nope() -> Int { 0 }\n")
+  let (zb, _) = @core.build_zip_from_entries([
+    ("moon.mod", str_to_bytes(mod_s)),
+    ("moon.pkg", str_to_bytes("")),
+    ("api.mbt", str_to_bytes("pub fn k() -> Int { hidden_k() }\n")),
+  ]).unwrap()
+  write_bytes(zip_path, zb)
+  write_text(
+    join_path(consumer_dir, "moon.mod"),
+    "name = \"demo/apienv_app\"\nversion = \"0.1.0\"\nimport { \"demo/apienv@0.1.0\" }\n",
+  )
+  write_text(
+    join_path(consumer_dir, "moon.pkg"),
+    "import { \"demo/apienv\" }\npkgtype(kind: \"executable\")\n",
+  )
+  write_text(
+    join_path(consumer_dir, "main.mbt"),
+    "fn main { if @apienv.k() != 99 { abort(\"bad\") }; println(\"99\") }\n",
+  )
+  let cfg : RunConfig = {
+    zip_path,
+    tree_path: tree_dir,
+    consumer_path: consumer_dir,
+    targets: ["wasm-gc"],
+    consumer_cmd_template: "moon run . --target {target}",
+    budget: 20,
+    repeat: 2,
+    upstream_url: "offline",
+    upstream_cache_dir: None,
+    work_dir: None,
+    out_dir: join_path(root, "out"),
+    timeout_ms: 120000,
+    strict_unsafe_paths: true,
+    keep_work: false,
+  }
+  let report = run_diagnose(cfg).unwrap()
+  assert_eq(report.overall_exit_code(), 0)
+  assert_eq(report.targets[0].status, @core.TargetStatus::Recovered)
+  assert_eq(report.targets[0].recovered_files, ["secret_k.mbt"])
+  assert_true(report.targets[0].rollback_verified)
+  safe_rmdir(root)
+}
