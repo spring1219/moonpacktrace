@@ -146,6 +146,29 @@ fn normalize_path_variants(p : String) -> Array[String] {
 }
 
 ///|
+///|
+fn is_msvc_parallel_noise_line(line : String) -> Bool {
+  if line.has_prefix("Creating library ") || line.has_prefix("正在创建库 ") {
+    return true
+  }
+  if line.has_suffix(".c") && line.length() > 2 {
+    for c in line.to_array() {
+      let ok = (c >= 'a' && c <= 'z') ||
+        (c >= 'A' && c <= 'Z') ||
+        (c >= '0' && c <= '9') ||
+        c == '_' ||
+        c == '-' ||
+        c == '.'
+      if !ok {
+        return false
+      }
+    }
+    return true
+  }
+  false
+}
+
+///|
 pub fn normalize_diagnostic(
   text : String,
   strip_paths : Array[String],
@@ -168,7 +191,7 @@ pub fn normalize_diagnostic(
   let lines : Array[String] = []
   for raw in s.split("\n") {
     let line = scrub_inline_durations(raw.trim().to_owned())
-    if !line.is_empty() {
+    if !line.is_empty() && !is_msvc_parallel_noise_line(line) {
       lines.push(line)
     }
   }

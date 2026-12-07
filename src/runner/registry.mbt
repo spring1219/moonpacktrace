@@ -87,6 +87,7 @@ async fn send_zip_response(
       @http.CaseInsensitiveString("Content-Length"),
       payload.length().to_string(),
     ),
+    (@http.CaseInsensitiveString("Connection"), "close"),
   ])
   conn.send_response(200, "OK", extra_headers=headers)
   conn.write(payload)
@@ -99,6 +100,7 @@ async fn send_not_found(conn : @http.ServerConnection) -> Unit {
   let headers : Map[@http.CaseInsensitiveString, String] = Map([
     (@http.CaseInsensitiveString("Content-Type"), "text/plain"),
     (@http.CaseInsensitiveString("Content-Length"), body.length().to_string()),
+    (@http.CaseInsensitiveString("Connection"), "close"),
   ])
   conn.send_response(404, "Not Found", extra_headers=headers)
   conn.write_string(body)

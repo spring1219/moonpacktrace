@@ -205,6 +205,20 @@ test "regression WIN-GPT-61: 45 shared prefix lines + different failure after li
     [],
   )
   assert_true(rollback_matches(255, sig_e, 255, sig_f))
+  // Parallel MSVC .c filename echo order on stdout must not cause false rollback mismatch
+  let sig_m1 = extract_error_signature(
+    1,
+    "openssl.c\nkqueue.c\nruntime.c\n",
+    "Error: [4021] unbound foo",
+    [],
+  )
+  let sig_m2 = extract_error_signature(
+    1,
+    "kqueue.c\nruntime.c\nopenssl.c\n",
+    "Error: [4021] unbound foo",
+    [],
+  )
+  assert_true(rollback_matches(1, sig_m1, 1, sig_m2))
 }
 
 ///|
@@ -243,6 +257,15 @@ test "regression WIN-GPT-60/61: reject duplicate or normalized-colliding ZIP ent
   let snap = inspect_zip_bytes(a.to_bytes()).unwrap()
   assert_false(snap.unsafe_paths.is_empty())
   assert_true(build_patched_zip(a.to_bytes(), [("src/new.mbt", b"ok")]) is Err(_))
+
+  // Real ZIP containing parent traversal `../evil.mbt` must also be flagged unsafe
+  let (trav_bytes, _) = build_zip_from_entries([
+    ("moon.mod", b"name = \"demo/trav\"\nversion = \"0.1.0\"\n"),
+    ("../evil.mbt", b"bad"),
+  ]).unwrap()
+  let trav_snap = inspect_zip_bytes(trav_bytes).unwrap()
+  assert_false(trav_snap.unsafe_paths.is_empty())
+  assert_true(build_patched_zip(trav_bytes, [("src/a.mbt", b"ok")]) is Err(_))
 }
 
 ///|
