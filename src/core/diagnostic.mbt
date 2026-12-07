@@ -72,62 +72,6 @@ fn replace_loopback_ports(s : String) -> String {
 }
 
 ///|
-fn is_digit(c : Char) -> Bool {
-  c >= '0' && c <= '9'
-}
-
-///|
-fn is_ident_char(c : Char) -> Bool {
-  (c >= 'a' && c <= 'z') ||
-  (c >= 'A' && c <= 'Z') ||
-  (c >= '0' && c <= '9') ||
-  c == '_'
-}
-
-///|
-fn scrub_inline_durations(s : String) -> String {
-  // Replaces numeric duration tokens like `0.41s`, `123ms`, `2.5 seconds` inline without dropping lines
-  let chars = s.to_array()
-  let n = chars.length()
-  let sb = StringBuilder()
-  let mut i = 0
-  while i < n {
-    let prev_ok = i == 0 || !is_ident_char(chars[i - 1])
-    if prev_ok && is_digit(chars[i]) {
-      let mut j = i
-      while j < n && is_digit(chars[j]) {
-        j = j + 1
-      }
-      if j < n && chars[j] == '.' && j + 1 < n && is_digit(chars[j + 1]) {
-        j = j + 1
-        while j < n && is_digit(chars[j]) {
-          j = j + 1
-        }
-      }
-      // Check suffix: "ms" or "s" followed by non-ident char
-      if j + 1 < n &&
-        chars[j] == 'm' &&
-        chars[j + 1] == 's' &&
-        (j + 2 >= n || !is_ident_char(chars[j + 2])) {
-        sb.write_string("<TIME>")
-        i = j + 2
-        continue
-      }
-      if j < n &&
-        chars[j] == 's' &&
-        (j + 1 >= n || !is_ident_char(chars[j + 1])) {
-        sb.write_string("<TIME>")
-        i = j + 1
-        continue
-      }
-    }
-    sb.write_char(chars[i])
-    i = i + 1
-  }
-  sb.to_string()
-}
-
-///|
 fn normalize_path_variants(p : String) -> Array[String] {
   let out : Array[String] = []
   if p.is_empty() {
@@ -146,26 +90,12 @@ fn normalize_path_variants(p : String) -> Array[String] {
 }
 
 ///|
-///|
-fn is_msvc_parallel_noise_line(line : String) -> Bool {
-  if line.has_prefix("Creating library ") || line.has_prefix("正在创建库 ") {
-    return true
-  }
-  if line.has_suffix(".c") && line.length() > 2 {
-    for c in line.to_array() {
-      let ok = (c >= 'a' && c <= 'z') ||
-        (c >= 'A' && c <= 'Z') ||
-        (c >= '0' && c <= '9') ||
-        c == '_' ||
-        c == '-' ||
-        c == '.'
-      if !ok {
-        return false
-      }
-    }
-    return true
-  }
-  false
+fn is_volatile_line(line : String) -> Bool {
+  line.has_prefix("Finished") ||
+  line.has_prefix("Total tests:") ||
+  line.has_prefix("Time:") ||
+  line.contains("ms)") ||
+  line.contains("seconds)")
 }
 
 ///|
@@ -176,6 +106,7 @@ pub fn normalize_diagnostic(
   let mut s = strip_ansi(text)
   s = replace_all_str(s, "\r\n", "\n")
   s = replace_all_str(s, "\r", "\n")
+  // Sort strip paths longest-first so nested dirs replace before parents
   let expanded : Array[String] = []
   for p in strip_paths {
     for v in normalize_path_variants(p) {
@@ -186,17 +117,19 @@ pub fn normalize_diagnostic(
   for p in expanded {
     s = replace_all_str(s, p, "<TMP>")
   }
+  // Normalize remaining backslashes inside <TMP> paths
   s = replace_all_str(s, "<TMP>\\", "<TMP>/")
   s = replace_loopback_ports(s)
   let lines : Array[String] = []
   for raw in s.split("\n") {
-    let line = scrub_inline_durations(raw.trim().to_owned())
-    if !line.is_empty() && !is_msvc_parallel_noise_line(line) {
+    let line = raw.trim().to_owned()
+    if !line.is_empty() && !is_volatile_line(line) {
       lines.push(line)
     }
   }
   let sb = StringBuilder()
-  for i = 0; i < lines.length(); i = i + 1 {
+  let max_lines = if lines.length() > 40 { 40 } else { lines.length() }
+  for i = 0; i < max_lines; i = i + 1 {
     if i > 0 {
       sb.write_char('\n')
     }
@@ -219,28 +152,8 @@ pub fn extract_error_signature(
   } else {
     stderr + "\n" + stdout
   }
-  let full_norm = normalize_diagnostic(combined, strip_paths)
-  let digest = sha256_hex(@utf8.encode(full_norm[:]))
-  // Preview keeps first 16 lines for readability, while digest hashes the FULL normalized output
-  let preview = StringBuilder()
-  let mut line_count = 0
-  for raw in full_norm.split("\n") {
-    if line_count >= 16 {
-      preview.write_string("\n... (truncated for preview; full output hashed)")
-      break
-    }
-    if line_count > 0 {
-      preview.write_char('\n')
-    }
-    preview.write_string(raw.to_owned())
-    line_count = line_count + 1
-  }
-  "exit=" +
-  exit_code.to_string() +
-  ";sha256=" +
-  digest +
-  "\n" +
-  preview.to_string()
+  let norm = normalize_diagnostic(combined, strip_paths)
+  "exit=" + exit_code.to_string() + "\n" + norm
 }
 
 ///|

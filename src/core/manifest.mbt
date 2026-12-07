@@ -7,51 +7,6 @@ pub(all) struct ModManifest {
 }
 
 ///|
-pub fn validate_ident_segment(seg : String) -> Result[String, String] {
-  if seg.is_empty() {
-    return Err("empty identifier segment")
-  }
-  if seg == "." || seg == ".." || seg.has_prefix(".") {
-    return Err("invalid dot segment: " + seg)
-  }
-  for c in seg.to_array() {
-    let ok = (c >= 'a' && c <= 'z') ||
-      (c >= 'A' && c <= 'Z') ||
-      (c >= '0' && c <= '9') ||
-      c == '_' ||
-      c == '-' ||
-      c == '.'
-    if !ok {
-      return Err("invalid character in segment: " + seg)
-    }
-  }
-  Ok(seg)
-}
-
-///|
-pub fn validate_version_str(ver : String) -> Result[String, String] {
-  if ver.is_empty() || ver == "." || ver == ".." || ver.has_prefix(".") {
-    return Err("invalid version: " + ver)
-  }
-  if ver.contains("..") {
-    return Err("invalid version containing '..': " + ver)
-  }
-  for c in ver.to_array() {
-    let ok = (c >= 'a' && c <= 'z') ||
-      (c >= 'A' && c <= 'Z') ||
-      (c >= '0' && c <= '9') ||
-      c == '.' ||
-      c == '-' ||
-      c == '+' ||
-      c == '_'
-    if !ok {
-      return Err("invalid character in version: " + ver)
-    }
-  }
-  Ok(ver)
-}
-
-///|
 fn strip_line_comment(line : String) -> String {
   let chars = line.to_array()
   let sb = StringBuilder()
@@ -138,7 +93,7 @@ fn extract_all_quoted(s : String) -> Array[String] {
 }
 
 ///|
-fn split_import_spec(spec : String) -> Result[(String, String), String] {
+fn split_import_spec(spec : String) -> (String, String)? {
   let chars = spec.to_array()
   let mut at_pos = -1
   for i = 0; i < chars.length(); i = i + 1 {
@@ -148,7 +103,7 @@ fn split_import_spec(spec : String) -> Result[(String, String), String] {
     }
   }
   if at_pos <= 0 || at_pos + 1 >= chars.length() {
-    return Err("invalid import spec: " + spec)
+    return None
   }
   let name_sb = StringBuilder()
   for i = 0; i < at_pos; i = i + 1 {
@@ -158,17 +113,7 @@ fn split_import_spec(spec : String) -> Result[(String, String), String] {
   for i = at_pos + 1; i < chars.length(); i = i + 1 {
     ver_sb.write_char(chars[i])
   }
-  let dep_name = name_sb.to_string()
-  let dep_ver = ver_sb.to_string()
-  match split_module_name(dep_name) {
-    Err(e) => return Err("invalid dependency module name: " + e)
-    Ok(_) => ()
-  }
-  match validate_version_str(dep_ver) {
-    Err(e) => return Err("invalid dependency version: " + e)
-    Ok(_) => ()
-  }
-  Ok((dep_name, dep_ver))
+  Some((name_sb.to_string(), ver_sb.to_string()))
 }
 
 ///|
@@ -189,8 +134,8 @@ pub fn parse_moon_mod(content : String) -> Result[ModManifest, String] {
     if in_import_block {
       for q in extract_all_quoted(line) {
         match split_import_spec(q) {
-          Ok(pair) => imports.push(pair)
-          Err(e) => return Err(e)
+          Some(pair) => imports.push(pair)
+          None => ()
         }
       }
       if line.contains("}") {
@@ -211,8 +156,8 @@ pub fn parse_moon_mod(content : String) -> Result[ModManifest, String] {
     } else if line.has_prefix("import") && line.contains("{") {
       for q in extract_all_quoted(line) {
         match split_import_spec(q) {
-          Ok(pair) => imports.push(pair)
-          Err(e) => return Err(e)
+          Some(pair) => imports.push(pair)
+          None => ()
         }
       }
       if !line.contains("}") {
@@ -222,14 +167,6 @@ pub fn parse_moon_mod(content : String) -> Result[ModManifest, String] {
   }
   if name.is_empty() || version.is_empty() {
     return Err("moon.mod missing required name or version")
-  }
-  match split_module_name(name) {
-    Err(e) => return Err(e)
-    Ok(_) => ()
-  }
-  match validate_version_str(version) {
-    Err(e) => return Err(e)
-    Ok(_) => ()
   }
   Ok({ name, version, imports })
 }
@@ -249,30 +186,12 @@ fn parse_moon_mod_json(content : String) -> Result[ModManifest, String] {
         Some(String(s)) => s
         _ => return Err("moon.mod.json missing string version")
       }
-      match split_module_name(name) {
-        Err(e) => return Err(e)
-        Ok(_) => ()
-      }
-      match validate_version_str(version) {
-        Err(e) => return Err(e)
-        Ok(_) => ()
-      }
       let imports : Array[(String, String)] = []
       match obj.get("deps") {
         Some(Object(deps)) =>
           for k, v in deps {
             match v {
-              String(ver) => {
-                match split_module_name(k) {
-                  Err(e) => return Err("invalid dep name in moon.mod.json: " + e)
-                  Ok(_) => ()
-                }
-                match validate_version_str(ver) {
-                  Err(e) => return Err("invalid dep version in moon.mod.json: " + e)
-                  Ok(_) => ()
-                }
-                imports.push((k, ver))
-              }
+              String(ver) => imports.push((k, ver))
               _ => ()
             }
           }
@@ -286,63 +205,14 @@ fn parse_moon_mod_json(content : String) -> Result[ModManifest, String] {
 
 ///|
 pub fn split_module_name(mod_name : String) -> Result[(String, String), String] {
-  if mod_name.contains("\\") || mod_name.contains("\u{0000}") {
-    return Err("invalid module name: " + mod_name)
-  }
   let parts : Array[String] = []
   for p in mod_name.split("/") {
     parts.push(p.to_owned())
   }
-  if parts.length() != 2 {
+  if parts.length() != 2 || parts[0].is_empty() || parts[1].is_empty() {
     return Err("invalid module name (expected owner/pkg): " + mod_name)
   }
-  let owner = match validate_ident_segment(parts[0]) {
-    Ok(v) => v
-    Err(e) => return Err("invalid module owner in '" + mod_name + "': " + e)
-  }
-  let pkg = match validate_ident_segment(parts[1]) {
-    Ok(v) => v
-    Err(e) => return Err("invalid module package in '" + mod_name + "': " + e)
-  }
-  Ok((owner, pkg))
-}
-
-///|
-pub fn validate_registry_zip_rel_path(
-  rel_zip : String,
-) -> Result[(String, String, String), String] {
-  if !rel_zip.has_suffix(".zip") || rel_zip.contains("\\") {
-    return Err("invalid registry zip path: " + rel_zip)
-  }
-  let parts : Array[String] = []
-  for p in rel_zip.split("/") {
-    parts.push(p.to_owned())
-  }
-  if parts.length() != 3 {
-    return Err("expected owner/pkg/version.zip, got: " + rel_zip)
-  }
-  let owner = match validate_ident_segment(parts[0]) {
-    Ok(v) => v
-    Err(e) => return Err(e)
-  }
-  let pkg = match validate_ident_segment(parts[1]) {
-    Ok(v) => v
-    Err(e) => return Err(e)
-  }
-  let fname = parts[2]
-  if fname.length() <= 4 || !fname.has_suffix(".zip") {
-    return Err("invalid zip filename: " + fname)
-  }
-  let chars = fname.to_array()
-  let ver_sb = StringBuilder()
-  for i = 0; i < chars.length() - 4; i = i + 1 {
-    ver_sb.write_char(chars[i])
-  }
-  let ver = match validate_version_str(ver_sb.to_string()) {
-    Ok(v) => v
-    Err(e) => return Err(e)
-  }
-  Ok((owner, pkg, ver))
+  Ok((parts[0], parts[1]))
 }
 
 ///|

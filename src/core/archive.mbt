@@ -38,16 +38,6 @@ pub fn inspect_zip_bytes(zip_bytes : Bytes) -> Result[ZipSnapshot, String] {
       Ok(norm) =>
         match m.kind() {
           @member.MemberKind::File(f) => {
-            if entries.contains(norm) {
-              unsafe_paths.push(
-                "zip:" +
-                raw +
-                " (duplicate or normalized-path collision -> " +
-                norm +
-                ")",
-              )
-              continue
-            }
             let content = f.to_bytes() catch {
               e =>
                 return Err(
@@ -205,31 +195,6 @@ pub fn build_patched_zip(
   }
   let out_bytes = out_archive.to_bytes() catch {
     e => return Err("failed to encode patched zip: " + e.to_string())
-  }
-  Ok((out_bytes, sha256_hex(out_bytes)))
-}
-
-///|
-pub fn build_zip_from_entries(
-  entries : Array[(String, Bytes)],
-) -> Result[(Bytes, String), String] {
-  let out_archive = @zip.Archive::empty()
-  for pair in entries {
-    let data = pair.1
-    let f = @file.File::deflate_of_bytes(data, 0, data.length()) catch {
-      e => return Err("failed to deflate '" + pair.0 + "': " + e.to_string())
-    }
-    let m = @member.Member::make(
-      @fpath.Fpath(pair.0),
-      @member.MemberKind::File(f),
-      mtime=@member.dos_epoch,
-    ) catch {
-      e => return Err("failed to build member '" + pair.0 + "': " + e.to_string())
-    }
-    out_archive.add(m)
-  }
-  let out_bytes = out_archive.to_bytes() catch {
-    e => return Err("failed to encode zip: " + e.to_string())
   }
   Ok((out_bytes, sha256_hex(out_bytes)))
 }

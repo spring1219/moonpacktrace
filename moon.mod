@@ -4,7 +4,6 @@ license = "Apache-2.0"
 readme = "README.md"
 description = "MoonBit Native dependency-consumption missing-file diagnostic and replay tool"
 source = "src"
-preferred-target = "native"
 
 import {
   "moonbitlang/async@0.22.10",
