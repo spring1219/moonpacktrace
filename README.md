@@ -1,6 +1,8 @@
 # MoonPackTrace
 
-MoonPackTrace 是一个面向 MoonBit 库维护者的 **MoonBit Native** 独立依赖消费漏件诊断与复验工具，专门解决「源码本地构建正常，但发布 ZIP 作为依赖被下游安装消费却失败」的问题。
+[![CI](https://github.com/spring1219/moonpacktrace/actions/workflows/ci.yml/badge.svg)](https://github.com/spring1219/moonpacktrace/actions/workflows/ci.yml)
+
+MoonPackTrace（仓库：[spring1219/moonpacktrace](https://github.com/spring1219/moonpacktrace)）是一个面向 MoonBit 库维护者的 **MoonBit Native** 独立依赖消费漏件诊断与复验工具，专门解决「源码本地构建正常，但发布 ZIP 作为依赖被下游安装消费却失败」的问题。
 
 > **安全提醒（重要）**：`diagnose` 与 `replay` 会在隔离的临时工作目录中执行消费端命令（`--consumer-cmd` 或报告中记录的 `consumer_cmd`）。请**仅运行可信的消费端代码与可信的诊断报告**。对于包含非标准 `moon` 命令或 Shell 操作符的外部报告，`replay` 默认拒绝自动执行，除非调用方在确认可信后显式传入 `--trust-report-cmd`。
 

@@ -1,8 +1,8 @@
 import {
   "moonbitlang/async/fs",
   "moonbitlang/core/env",
-  "moonpacktrace/moonpacktrace/core",
-  "moonpacktrace/moonpacktrace/runner",
+  "spring1219/moonpacktrace/core",
+  "spring1219/moonpacktrace/runner",
 }
 
 pkgtype(kind: "executable")

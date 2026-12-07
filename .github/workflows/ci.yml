@@ -1,0 +1,37 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install MoonBit toolchain
+        run: |
+          curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash
+          echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
+
+      - name: Show toolchain versions & update registry index
+        run: |
+          moon version --all
+          moon update
+
+      - name: Check project (native, deny-warn)
+        run: moon check --target native --deny-warn
+
+      - name: Run core unit tests (wasm-gc, deny-warn)
+        run: moon test src/core --target wasm-gc --deny-warn
+
+      - name: Run full test & Phase 1 acceptance suite (native, deny-warn)
+        run: moon test --target native --deny-warn
+
+      - name: Build & smoke-test Release CLI (native)
+        run: |
+          moon build src/cmd/moonpacktrace --target native --release --deny-warn
+          _build/native/release/build/cmd/moonpacktrace/moonpacktrace.exe --version
