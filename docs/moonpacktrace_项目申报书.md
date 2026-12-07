@@ -1,0 +1,44 @@
+# `MoonPackTrace` 项目申报书
+
+## 1. 项目名称
+**MoonPackTrace**（纯 MoonBit Native 依赖消费漏件与漂移诊断、隔离复验工具）
+
+## 2. 项目简介
+`MoonPackTrace`（公开仓库基线 `v0.1.0` @ `0a058d6a`，二期申报候选 `v0.2.0`）是一个以 **MoonBit Native** 主导开发的开源命令行开发者工具，专门解决 MoonBit 库维护者常见的「源码本地构建正常，但发布 ZIP 作为注册表依赖被下游安装消费却失败」的排错难题。
+
+工具接收三个输入——实际发布 ZIP、同版本同配置的完整源树（含已生成文件）及独立下游消费用例，在零外部 Python/Shell 适配脚本的前提下，通过进程内回环 HTTP 注册表、每轮全新隔离 `MOON_HOME` 与独立临时目录、真实 SHA-256 校验和验证与传递依赖转发，按显式目标（`wasm-gc` / `native`）逐目标自动执行「原包稳定失败 → 全量回填通过 → ddmin 缩减 → 多次复跑确认 → 撤回至原包重现去除临时路径后的同特征错误」，输出机器可读 `report.json`、`report.md`、只读打包规则线索（`packaging_clues`）及可独立强校验复验的 `replay` 工作流。
+
+## 3. 项目方向与通用性说明
+- **项目方向**：开发者工具（CLI / 包发布与依赖消费诊断工具）。
+- **生态定位与差异化**：MoonBit 在安装注册表依赖时不执行依赖包的 `pre-build` 步骤（而本地或 `moon.work` 工作区会执行 `pre-build` 掩盖缺件）。生态近邻中，`Hing7/moonreduce` 面向单文件文本/JSON 通用缩减，`moonrockz/moonbit-registry-tools` 提供独立私有注册表服务，`typst.mbt` 的 `package_smoke.sh` 依赖项目硬编码文件清单。`MoonPackTrace` **不宣称在搜索次数上超越专用适配后的 `MoonReduce`**，而是面向任意 MoonBit 第三方库提供**开箱即用、零项目适配脚本**的真实依赖消费诊断闭环、跨目标独立证据链、只读打包规则线索与可选内容漂移替换诊断。
+- **跨平台通用性**：纯逻辑核心包 `src/core` 零 OS/网络依赖，支持 `wasm-gc` 与 `native` 双后端测试；完整 CLI 基于 `moonbitlang/async` 与 `bobzhang/zip` 编译为原生可执行文件，已在 Linux（`moon 0.1.20261126`）与 Windows（`moon 0.1.20261119`）双平台实测通过。
+
+## 4. 预期使用场景
+1. **跨目标历史发布故障定位（真实案例：`moonbitlang/typst@0.1.2`）**：当发布包在 `wasm-gc` 下仅报未绑定符号（`Error [4021]`，不泄露文件名）、在 `native` 下缺失不同生成文件时，维护者无需手写文件清单或自建本地注册表。在独立 Linux 实测（基于 `0a058d6a` 叠加 `MOON_REGISTRY_API=0` 与 ZIP STORE 修正，已合入 `v0.2.0`）中，`MoonPackTrace` 零提示自动为 `typst@0.1.2`（原包 `b80667e1…d892`，离线加载 4 个真实上游传递依赖）定位出 `wasm-gc` 缺件 `typst_assets/fonts/fonts_wasm_gen.mbt`（2 搜索 / 9 冷装，补包 `195bdbac…be12`）与 `native` 缺件 `typst_assets/fonts/fonts_gen.c`（1 搜索 / 8 冷装，补包 `e3a0d4c4…62b0`），双目标撤回校验与 `replay --repeat 2` 均 `PASS`。
+2. **无文件名泄露的多漏件盲排（独立构造对照）**：在 22 候选（含 20 个干扰项或全 `.mbt` 分散排列）且仅报未绑定符号的两套独立样例中，按报错路径逐条补件均停在 `0/2`；`MoonPackTrace` 无需任何项目适配器，在 `wasm-gc` 与 `native` 双目标均准确找回 2 个必需文件（样例 1：8 搜索/15 冷装；`audit/frame`：28 搜索/35 冷装）并通过 `replay` 复验（与专用适配后的 `MoonReduce` 结论一致）。
+3. **发布前同路径过期生成物排查与只读线索核查**：默认 `missing-only` 模式将同路径字节漂移文件列为 `content_drifted_paths` 负对照且绝不误覆盖；需要排查过期生成物时可显式启用 `--mode missing-or-drifted` 同步定位并在 `replay` 中强校验；同时输出命中 `.gitignore`/`.moonignore`、`moon.pkg` `pre-build`/`native-stub` 及目标后缀的只读线索，辅助维护者审视打包配置。
+4. **CI 与开源审查独立复验**：审查者无需重跑搜索，只需执行 `moonpacktrace replay --report report.json` 即可在全新隔离沙箱中独立核验原/补包 SHA-256 与「原错 → 补通 → 撤回重现原错」闭环。
+
+## 5. 拟实现的核心功能
+- **纯 MoonBit 归档差集与确定性重打包（`src/core`）**：内置纯 MoonBit FIPS 180-4 SHA-256、基于 `bobzhang/zip` 以 ZIP STORE（`File::stored_of_bytes`）确定性重打包（消除大文件重压损坏风险）、严格区分缺失集与同路径内容漂移集，支持默认 `missing-only` 与可选 `--mode missing-or-drifted` 双模式。
+- **全链路安全路径过滤与恶意输入拒收**：拦截 ZIP/树中 `..` 穿越、绝对路径、控制字符、ZIP 重复与规范化重名碰撞（`src/x.mbt` vs `src/./x.mbt`）、非法 `moon.mod` 模块名/版本/依赖及 HTTP 注册表路径、以及真实 POSIX 逃逸符号链接（退出码 `15`）。
+- **进程内回环 HTTP 注册表与全隔离沙箱（`src/runner`）**：基于 `moonbitlang/async/http` 绑定 `127.0.0.1:0`，支持传递依赖本地缓存与上游转发、刷新 `.index` SHA-256 供 `moon` 强校验；每轮隔离绝对路径 `MOON_HOME`、独立 `TEMP`/`TMP`/`TMPDIR` 并强制 `MOON_REGISTRY_API=0` 与 `NO_PROXY=127.0.0.1,localhost`；精确计量目标包拉取次数以区分「基础设施/未实际消费目标包」与「用例失败」。
+- **带诚实守卫的 ddmin 诊断、只读规则线索与可信 `replay`（`src/cmd/moonpacktrace`）**：提供 `diff`、`diagnose`、`replay` 三子命令；完整输出归一化（去除临时路径、端口、行内耗时与 MSVC 并行 `.c` 噪声，不截断长输出）计算撤回签名；预算耗尽（`12`）、抖动（`13`）、撤回失败（`14`）、全补未恢复（`11`）、正常包（`10`）均诚实返回对应非零状态；`replay` 强校验原/补包摘要并对含自定义非 `moon` 命令的外部报告默认拒绝自动执行（须显式 `--trust-report-cmd`）。
+
+## 6. 原创 / 移植说明
+**原创项目**（Apache-2.0）。所有诊断核心逻辑（纯 MoonBit SHA-256、安全路径过滤、ZIP 差集与不覆盖/可选漂移重打包、只读打包规则线索引擎、ddmin 状态机、完整输出错误签名归一化、进程内回环注册表、隔离消费编排及可信 `replay` 复验）均为从零以 MoonBit 编写，非已有工具直接移植。
+
+## 7. 参考开源项目说明
+本项目非移植项目，在架构设计、依赖组合与生态对照中参考或使用了以下公开开源项目：
+- `moonbitlang/async@0.22.10`（Apache-2.0，https://github.com/moonbitlang/async ）：作为依赖用于进程内回环 HTTP 注册表、上游转发、子进程超时控制与异步文件系统操作；
+- `bobzhang/zip@0.1.4`（Apache-2.0，https://github.com/bobzhang/zip.mbt ）：作为依赖用于纯 MoonBit ZIP 解析与 ZIP STORE 归档生成；
+- `Hing7/moonreduce`（https://github.com/Hing7/moonreduce ）：参考其 delta debugging 与 `replay` 独立复验工作流思路，并在同预算对照中作为基线实测对比；
+- `moonrockz/moonbit-registry-tools`（https://github.com/moonrockz/moonbit-registry-tools ）：参考其 `$MOON_HOME/config.json` 与 `/user/<owner>/<pkg>/<ver>.zip` 注册表路径约定；
+- `moonbitlang/typst.mbt`（Apache-2.0，https://github.com/moonbitlang/typst.mbt ）：参考其 `scripts/ci/package_smoke.sh` 依赖语义说明，并以公开历史包 `typst@0.1.2`/`0.1.3` 作为独立外部实证案例（仓库内不内嵌任何第三方字体或源码资产）。
+
+## 8. GitHub 仓库链接
+- **公开仓库**：https://github.com/spring1219/moonpacktrace
+- **验证状态说明**：
+  - **已公开基线（`origin/main` @ `0a058d6a`，`v0.1.0`）**：GitHub Actions `ubuntu-latest` CI（[Run #47734538315](https://github.com/spring1219/moonpacktrace/actions/runs/47734538315)）全绿通过，覆盖 `--deny-warn`、`src/core` `wasm-gc` 10/10、全仓 Native 19/19 与 Release CLI 构建。
+  - **二期候选增量（`agy/mpt-02`，`v0.2.0`，待双端终审后推送至 `main`）**：新增 `MOON_REGISTRY_API=0`/`NO_PROXY` 环境隔离、ZIP STORE 大文件重打包修复、`packaging_clues` 只读线索与可选 `--mode missing-or-drifted` 漂移诊断；Linux WSL Native（`moon 0.1.20261126`）与 Windows Native（`moon 0.1.20261119`）在宿主 `MOON_REGISTRY_API=1` 下均通过 **24/24** 全量测试（12 核心 + 12 端到端集成）与 Release CLI 构建。
+  - **安全与边界提醒**：`diagnose` 与 `replay` 会执行消费端命令，请仅运行可信消费代码与可信报告；诊断结论仅针对固定下游用例与显式目标，不宣称全局最小解或上游代码根因。

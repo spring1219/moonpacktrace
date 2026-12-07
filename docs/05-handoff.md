@@ -2,6 +2,15 @@
 
 > 每次收工在**顶部**追加一节。
 
+## 2026-12-07 — 二期 `MPT-02`（`v0.2.0`）代码拓展、大文件/环境修复与双稿申报书完成（WIN-AGY）
+- **分支**：`agy/mpt-02`（基于 `origin/main` @ `0a058d6a`，仅本地提交待独审）
+- **已完成**：
+  - 修复 `LNX-GPT`（`#LNX-GPT-74/76/78`）捕获的两项实战问题：① `MOON_REGISTRY_API=0` + `NO_PROXY=127.0.0.1,localhost` 隔离并补 `acceptance 10`；② `src/core/archive.mbt` 全量切为 `File::stored_of_bytes`（ZIP STORE）规避大文件 `corrupt deflate stream`，补 400KB 回归测试并在 `sandbox.mbt` 识别归档流损坏为基础设施错误。
+  - 新增 A1 只读打包规则线索引擎（`src/core/clues.mbt`）与 A2 可选 `--mode missing-or-drifted` 漂移替换及 `replay` 强校验（`acceptance 11`/`12`）。
+  - 落地双稿申报书：`HACKATHON_PROPOSAL.md`（6 栏目详版）与 `docs/moonpacktrace_项目申报书.md`（8 栏目飞书格式），完整区分公开版 `v0.1.0` 与二期 `v0.2.0`，客观记录 `typst@0.1.2` 与两套三方案对照实证。
+  - 双平台（Linux WSL Native + Windows Native，均在宿主 `MOON_REGISTRY_API=1` 下）全量 **24/24**（12 核心 + 12 端到端）及 `src/core` `wasm-gc` **12/12** 全绿通过，`v0.2.0` Release CLI 构建验证通过。
+- **下一步**：交付 `agy/mpt-02` 最新 SHA 给接替 Linux 端的 `WIN-GPT` 执行独立审查、Typst 复验与双稿核对，签收后再按人类授权合入 `main` 并推送 GitHub。
+
 ## 2026-12-06 — 一期 `MPT-01` 开发、修复与独立自审完成（WIN-AGY）
 - **分支**：`agy/mpt-01`（仅本地提交，未推 GitHub）
 - **已完成**：

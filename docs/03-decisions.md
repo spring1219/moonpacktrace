@@ -11,6 +11,11 @@
 - **决策**：在 `src/core/sha256.mbt` 内置纯 MoonBit SHA-256，不依赖 `moonbitlang/x@0.5.10`。
 - **原因**：实测 `moonbitlang/x@0.5.10` 依赖 `moonbitlang/core/simd`，在 `moon 0.1.20261119`（Windows）解析失败。自研 60 行 SHA-256 可保证跨工具链稳定编译。
 
-## ADR-003：一期仅回填缺失文件，同路径内容漂移作为负对照不替换
-- **日期**：2026-12-06
-- **决策**：遵循 `#LNX-GPT-71` 与 `#WIN-GPT-57` 边界，一期重打包严格保留原 ZIP 既有成员字节，不覆盖同路径漂移文件，仅在报告 `content_drifted_paths` 如实列出。
+## ADR-003：一期仅回填缺失文件，二期提供可选 `--mode missing-or-drifted`
+- **日期**：2026-12-06（2026-12-07 二期扩展）
+- **决策**：默认 `missing-only` 模式严格保留原 ZIP 既有成员字节、不覆盖同路径漂移文件（仅在 `content_drifted_paths` 列示）；二期新增显式 `--mode missing-or-drifted` 允许替换同路径漂移文件，并在 `report.json` / `replay` 中显式区分 `recovered_files` 与 `replaced_drifted_files`。
+
+## ADR-004：试验重打包统一采用 ZIP STORE（`File::stored_of_bytes`）与 `MOON_REGISTRY_API=0` 隔离
+- **日期**：2026-12-07
+- **背景**：真实 `moonbitlang/typst@0.1.2` 自动化诊断中，大文件（337KB 字体）经 `File::deflate_of_bytes` 重压会触发 `corrupt deflate stream`；且宿主存在 `MOON_REGISTRY_API=1` 时子进程向仅服务 ZIP 的回环端口请求 API 元数据。
+- **决策**：`src/core/archive.mbt` 全量改用 `File::stored_of_bytes`（ZIP STORE）实现确定性无损重打，同时在 `src/runner/sandbox.mbt` 强制注入 `MOON_REGISTRY_API=0`、`NO_PROXY=127.0.0.1,localhost`、`no_proxy=127.0.0.1,localhost`，并将 `corrupt deflate stream` 归类为基础设施错误。

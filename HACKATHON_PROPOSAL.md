@@ -1,0 +1,82 @@
+# MoonBit 2026 开发者黑客松（12月赛季）项目申报书
+
+> **仓库地址**：https://github.com/spring1219/moonpacktrace （公开基线 `v0.1.0` @ `0a058d6a`，GitHub Actions Linux CI 绿灯；二期申报候选 `v0.2.0` 分支 `agy/mpt-02`）  
+> **飞书申报表对应版**：[`docs/moonpacktrace_项目申报书.md`](docs/moonpacktrace_项目申报书.md) · **完整验收清单**：[`checklists/acceptance.md`](checklists/acceptance.md)
+
+---
+
+### 1. 项目名称
+**`MoonPackTrace` — 纯 MoonBit Native 依赖消费漏件与漂移诊断、隔离复验工具**
+
+### 2. 参赛赛道
+**新项目方向 — 开发者工具 / CLI 与包发布质量保障**
+
+### 3. 项目定位、生态边界与净贡献
+
+MoonBit 构建系统在安装注册表依赖时**不会执行依赖包的 `pre-build` 步骤**；而本地源码开发或以 `moon.work` 工作区成员消费时，`moon` 会自动触发 `pre-build` 补齐生成文件，极易掩盖发布包缺件问题（真实案例包括 `moonbitlang/typst@0.1.0–0.1.2` 漏打字体生成文件、`moonrockz/moonspec@0.3.0–0.3.1` 漏打生成路径等）。当报错仅指向未绑定符号（如 `Error [4021]`）且不泄露缺失文件名时，人工定位耗时且极易受宿主 `~/.moon` 缓存与跨目标差异误导。
+
+截至 2026-12-07，MoonBit 公开生态中已有近邻工具的能力边界如下：
+
+| 生态已有项目 / 方案 | 核心能力 | 明确边界（无法直接覆盖的需求） |
+| :--- | :--- | :--- |
+| **`Hing7/moonreduce`** | 通用文本 / JSON 的 delta debugging 缩减与 `replay` 复验工作流 | 面向单文件文本/JSON，不理解 MoonBit ZIP 归档结构、`moon.mod` 清单、注册表 `.index` SHA-256 校验、传递依赖与隔离 `MOON_HOME` 消费；用于包诊断需额外编写专用 ZIP/注册表/判定适配器脚本 |
+| **`moonrockz/moonbit-registry-tools`** | 基于 Bun/TS 的 MoonBit 私有注册表镜像与服务工具 | 提供独立注册表服务，但不含归档差集、自动缩减定位、撤回等价校验、只读打包线索或漂移诊断 |
+| **`typst.mbt` `scripts/ci/package_smoke.sh`** | 针对单一仓库的发布包冒烟脚本（工作区成员 + 前后 `sha256` diff） | 项目硬编码且须预先手写已知文件清单；只回答“有没有漏”，不自动定位未知漏件 |
+| **按报错文本路径逐条补件** | 从编译器日志直接提取缺失文件名并回填 | 对 `fonts_gen.c missing` 类具名报错有效，但在**仅报未绑定符号（如 `wasm-gc` `Error [4021]`）**时无法命中任何缺失文件 |
+
+**`MoonPackTrace` 的独立价值与净贡献（诚实边界）**：
+- 我们实测**不宣称缩减算法或冷安装次数领先于 `MoonReduce` + 专用适配器拼装**（见第 4 节同预算实测对照）。
+- **`MoonPackTrace` 的实质工程净贡献**在于以**纯 MoonBit Native 单一可执行工具**闭环封装了 MoonBit 依赖消费诊断全链路（零 Python/Shell 主控胶水、零用户自定义适配器）：
+  1. **真实依赖语义与全隔离执行**：内置进程内 `127.0.0.1:0` 回环 HTTP 注册表（基于 `moonbitlang/async/http`），每轮创建独立绝对路径 `MOON_HOME`、独立 `TEMP`/`TMP`/`TMPDIR` 与干净消费副本，强锁 `MOON_REGISTRY_API=0` 与 `NO_PROXY`，按当轮 ZIP SHA-256 刷新 `.index` 并由 `moon` 工具链亲自做摘要强校验，支持传递依赖（本地缓存优先、上游转发兜底）并精确计量目标包拉取次数；
+  2. **纯 MoonBit 确定性归档处理与安全防线**：基于 `bobzhang/zip` 以 ZIP STORE（`File::stored_of_bytes`）确定性重打包（规避大文件重压损坏），内置纯 MoonBit FIPS 180-4 SHA-256；严格拦截 ZIP 内 `../` 穿越、规范化重名碰撞（如 `src/x.mbt` vs `src/./x.mbt`）、非法模块名/版本/HTTP 路径以及源树逃逸符号链接；
+  3. **逐目标独立证据链与诚实守卫**：显式支持 `--target wasm-gc`、`--target native` 逐目标运行「原包稳定失败 → 全量回填通过 → ddmin 缩减 → 多次复跑通过 → 撤回至原包重现去除临时路径后的同特征故障」；结论严格限定于**固定下游用例与指定目标的充分恢复文件组**（不宣称全局最小或上游根因），预算耗尽、抖动、撤回失败、未消费目标包均返回明确非零状态；
+  4. **二期增量能力（`v0.2.0`）**：新增只读打包规则线索（`packaging_clues`：`.gitignore`/`.moonignore` 含 `!` 反转规则、`moon.pkg` `pre-build` 与 `native-stub` 声明、目标后缀提示）与可选同路径漂移替换模式（`--mode missing-or-drifted`，默认保持 `missing-only` 向后兼容）；
+  5. **强校验可信 `replay` 复验**：读取 `report.json` 校验原包与重建补包 SHA-256、拒绝空恢复集伪成功，并对非标准 `moon` 命令或含 Shell 操作符的外部报告默认拒绝自动执行（需显式 `--trust-report-cmd`）。
+
+---
+
+### 4. 真实历史包复现与独立三方案同预算对照
+
+以下实证均在独立 Linux 环境（`moon 0.1.20261126`）由非代码实现方独立执行并复验（其中 `typst@0.1.2` 与 `audit/frame` 实测于公开基线 `0a058d6a` 叠加 `MOON_REGISTRY_API=0` 与 ZIP STORE 最小补丁，该两项修正现已完整集成于 `v0.2.0` `agy/mpt-02` 待复核）：
+
+#### 4.1 真实历史案例：`moonbitlang/typst@0.1.2` 双目标零提示自动定位与重放
+- **输入条件**：原包 `moonbitlang/typst@0.1.2`（SHA-256 `b80667e1…d892`）；健康树由 `0.1.3` 实包还原 `0.1.2` 的 `moon.mod`（两版本其余共同条目逐字节相等）；离线依赖缓存含 4 个真实上游传递依赖（`moonbitlang/x@0.5.5`、`flate@0.8.5`、`pdflite@0.3.6`、`async@0.22.4`）；独立下游消费端断言加载 17 种字体且首个字体 337,132 字节；**全程未向工具传入任何缺件名**。
+- **执行命令**：
+  `moonpacktrace diagnose --target wasm-gc --target native --repeat 2 --budget 40 --consumer-cmd "moon run . --target {target}" --upstream offline ...`
+- **实测结果**：
+  - **`wasm-gc` 目标**：自动定位 **`typst_assets/fonts/fonts_wasm_gen.mbt`**（2 次搜索、9 次冷安装、补包 SHA `195bdbac…be12`、`rollback=true`），独立 `replay --repeat 2` **`PASS`**；
+  - **`native` 目标**：自动定位 **`typst_assets/fonts/fonts_gen.c`**（1 次搜索、8 次冷安装、补包 SHA `e3a0d4c4…62b0`、`rollback=true`），独立 `replay --repeat 2` **`PASS`**。
+- **工程意义**：同一发布包在 `wasm-gc` 与 `native` 下缺失的是**完全不同的目标专用文件**，单目标验证必然漏检另一目标；且实测直接暴露并修复了大文件（337KB）重压 `corrupt deflate stream` 缺陷。
+
+#### 4.2 独立构造陌生样例三方案同预算对照（预算 40，`wasm-gc` & `native` 双目标）
+
+| 测试样例（均含 22 候选 / 2 必需文件，仅报未绑定符号不泄露路径） | 报错路径逐条补齐 | `MoonReduce` + 专用本地仓/ZIP 适配器 | `MoonPackTrace`（零适配脚本、单命令） |
+| :--- | :--- | :--- | :--- |
+| **样例 1**（2 必需源码 + 20 文本干扰项，公开版 `0a058d6a`） | 两端各 1 次冷装，**0/2**（未点名任何文件） | 两端各 5 次搜索 / 11 次内部冷装（含首尾原包共 13 次），**2/2** 恢复 | 两端各 8 次搜索 / 15 次冷装，**2/2** 恢复，`rollback=true`，`replay` **PASS**，`budget=1` → 退出 `12` |
+| **样例 2 `audit/frame`**（22 候选全 `.mbt`，有效件分散在第 4 / 17 位，二期修正版） | 两端均 **0/2** | 两端各 24 次搜索 / 32 次冷装（含首尾原包），**2/2** 恢复 | 两端各 28 次搜索 / 35 次冷装，**2/2** 恢复，`replay` **PASS**，`budget=1` → 退出 `12` |
+
+> **实证边界说明**：上述两套陌生样例由协作团队 Linux 独立验证者构造，非外部社区盲测；`MoonPackTrace` 在搜索次数上不优于专用适配后的 `MoonReduce`，其优势在于免去用户编写和维护 ZIP/本地注册表/校验和/隔离缓存/撤回判定脚本的成本，并原生输出逐目标证据链与只读打包线索。
+
+---
+
+### 5. 关键能力与负例门控矩阵
+
+项目内置 **24 项自动化测试**（12 项纯逻辑核心单测 + 12 项真实 `moon` 进程端到端集成测试），逐项锁死全部正反例边界：
+- **核心正例**：未知双漏件 + 20 诱饵 + `_build` 噪声在 `wasm-gc` & `native` 双目标自动恢复与 `replay` 通过；离线传递依赖经 `--upstream-cache` 解析通过；`--mode missing-or-drifted` 同时恢复缺失与字节漂移文件并通过 `replay`；`packaging_clues` 准确捕获 `.gitignore`/`.moonignore`/`pre-build`/`native-stub`。
+- **对抗负例**：正常包立即返回 `ORIGINAL_ALREADY_PASSES`（退出码 `10`）；全补仍失败返回 `FULL_BACKFILL_FAILED`（`11`）；默认 `missing-only` 模式拒绝覆盖同路径漂移文件；ZIP `../` 穿越、规范化重名碰撞（`src/x.mbt` vs `src/./x.mbt`）、模块名/版本/HTTP 路径穿越、真实 POSIX 逃逸符号链接一律返回 `UNSAFE_PATH_REJECTED`（`15`）；极小预算返回 `BUDGET_EXHAUSTED`（`12`）；抖动返回 `FLAKY_ORACLE`（`13`）；撤回未重现同特征（含 45 行共享前缀后不同失败回归）返回 `ROLLBACK_CHECK_FAILED`（`14`）；目标包未被消费返回 `INFRA_ERROR`（`2`）；宿主 `MOON_REGISTRY_API=1` 环境下全量隔离通过；400KB 大文件 ZIP STORE 往返回归通过；`replay` 拒绝篡改 SHA-256、空恢复集及未授权自定义命令。
+
+---
+
+### 6. 客观工程验收与一键复现
+
+- **公开基线（`origin/main` @ `0a058d6a`，`v0.1.0`）**：GitHub Actions `ubuntu-latest` CI（[Run #47734538315](https://github.com/spring1219/moonpacktrace/actions/runs/47734538315)）一次全绿（19/19 通过 + Release CLI 构建）。
+- **二期候选（`v0.2.0`，`agy/mpt-02`）**：在宿主 `MOON_REGISTRY_API=1` 条件下，Linux WSL Native（`moon 0.1.20261126`）与 Windows Native（`moon 0.1.20261119`）双平台均通过 `--deny-warn` 严格检查、**24/24** 全量测试、`src/core` `wasm-gc` **12/12** 与 Release CLI 构建；开源许可为 **Apache-2.0**，仓库零私人路径与缓存残留。
+- **一键复现命令**：
+  ```bash
+  moon update
+  moon check --target native --deny-warn
+  moon test src/core --target wasm-gc --deny-warn
+  moon test --target native --deny-warn
+  moon build src/cmd/moonpacktrace --target native --release --deny-warn
+  _build/native/release/build/cmd/moonpacktrace/moonpacktrace.exe --version
+  ```

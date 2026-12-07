@@ -11,4 +11,5 @@
 - [x] **基础设施/未消费目标包区分**：目标 ZIP 未被消费返回 `INFRA_ERROR`（退出码 `2`） —— `runner_wbtest.mbt` `acceptance 8`
 - [x] **真实依赖与传递依赖**：进程内回环 HTTP 注册表真实安装并由 `moon` 强校验 SHA-256，支持传递依赖缓存/转发与显式 `wasm-gc`/`native` 逐目标报告 —— `runner_wbtest.mbt` `acceptance 1, 9`
 - [x] **`replay` 独立复验、摘要拒假与自定义命令信任门控**：正常报告 `REPLAY PASS`；篡改摘要或含未信任自定义命令时明确拒绝（退出码 `2`） —— `runner_wbtest.mbt` `acceptance 1`
-- [x] **代码、构建与仓库卫生**：Windows Native (`moon 0.1.20261119`) 19/19 与 Linux WSL Native (`moon 0.1.20261126`) 19/19 + `src/core` `wasm-gc` 10/10 均通过 `--deny-warn`；双端 Release CLI 可直接运行；`README.md` 含安全提醒且 `HEAD` 零私人路径/缓存
+- [x] **代码、构建与仓库卫生**：Windows Native (`moon 0.1.20261119`) 24/24 与 Linux WSL Native (`moon 0.1.20261126`) 24/24（均含宿主 `MOON_REGISTRY_API=1` 隔离回归）+ `src/core` `wasm-gc` 12/12 均通过 `--deny-warn`；双端 Release CLI (`0.2.0`) 可直接运行；`README.md` 含安全提醒且仓库零私人路径/缓存
+- [x] **二期扩展验证（`MPT-02`）**：ZIP STORE（`File::stored_of_bytes`）400KB 大文件往返无损坏；`packaging_clues` 覆盖 `.gitignore`/`.moonignore`/`pre-build`/`native-stub`/目标后缀；可选 `--mode missing-or-drifted` 漂移+漏件联合恢复与 `replay` 通过；真实历史包 `typst@0.1.2` 与两套三方案对照已由 Linux 独立验证完成并写入申报书

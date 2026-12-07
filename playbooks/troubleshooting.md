@@ -55,3 +55,19 @@
 - **验证**：新增单元测试覆盖平行 `.c` 顺序与 45 行共享前缀后不同失败，Windows/Linux Native 双目标 `acceptance 1` 稳定 `RECOVERED`。
 - **❌ 避免**：截断长错误输出或粗暴丢弃整段 stdout/含耗时关键词的错误行。
 - **日期**：2026-12-06
+
+### 宿主 `MOON_REGISTRY_API=1` 导致隔离回环注册表消费失败
+- **场景**：宿主环境设置了 `MOON_REGISTRY_API=1` 时，子进程 `moon` 向仅提供 `/user/<owner>/<pkg>/<ver>.zip` 的回环服务请求注册表 API 元数据并失败（19 项测试仅过 12 项）。
+- **原因**：`src/runner/sandbox.mbt` 继承宿主环境但未覆盖 `MOON_REGISTRY_API` 与回环 `NO_PROXY`。
+- **✅ 解法**：在 `extra_env` 中显式固定 `MOON_REGISTRY_API=0`、`NO_PROXY=127.0.0.1,localhost`、`no_proxy=127.0.0.1,localhost`，并新增宿主 `MOON_REGISTRY_API=1` 专项回归测试（`acceptance 10`）。
+- **验证**：Linux Native 与 Windows Native 在宿主 `MOON_REGISTRY_API=1` 环境下全量 24/24 测试通过。
+- **❌ 避免**：依赖宿主默认环境变量而不显式锁定子进程注册表模式。
+- **日期**：2026-12-07
+
+### `bobzhang/zip` 的 `File::deflate_of_bytes` 重压大文件（如 337KB 字体）触发 `corrupt deflate stream`
+- **场景**：对真实历史包 `moonbitlang/typst@0.1.2` 进行全量回填重打 ZIP 时，`moon` 解压阶段报 `corrupt deflate stream` 导致安装失败被误判为 `FULL_BACKFILL_FAILED`。
+- **原因**：试验 ZIP 仅在本地回环内存传递，对大文件重复执行 DEFLATE 压缩既慢又触发底层压缩流异常。
+- **✅ 解法**：`src/core/archive.mbt` 统一改用 `File::stored_of_bytes`（ZIP STORE），并在 `src/runner/sandbox.mbt` 将 `corrupt deflate stream` 识别为基础设施异常而非用例失败，补充 400KB 大文件往返回归测试。
+- **验证**：`src/core` 400KB 回归通过；Linux 端真实 `typst@0.1.2` 双目标（`wasm-gc` + `native`）自动诊断与 `replay --repeat 2` 全 `PASS`。
+- **❌ 避免**：在本地回环临时试验 ZIP 上重复执行不必要的 DEFLATE 重压，或将归档解压损坏当作消费用例失败。
+- **日期**：2026-12-07
