@@ -1,0 +1,11 @@
+_build/
+.mooncakes/
+target/
+*.exe
+*.out
+*.zip
+tmp/
+.tmp/
+.DS_Store
+Thumbs.db
+.env

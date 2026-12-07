@@ -1,0 +1,257 @@
+///|
+fn strip_ansi(s : String) -> String {
+  let chars = s.to_array()
+  let sb = StringBuilder()
+  let mut i = 0
+  while i < chars.length() {
+    if chars[i] == '\u{001b}' && i + 1 < chars.length() && chars[i + 1] == '[' {
+      i = i + 2
+      while i < chars.length() {
+        let c = chars[i]
+        i = i + 1
+        if (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') {
+          break
+        }
+      }
+    } else {
+      sb.write_char(chars[i])
+      i = i + 1
+    }
+  }
+  sb.to_string()
+}
+
+///|
+fn replace_all_str(s : String, needle : String, repl : String) -> String {
+  if needle.is_empty() {
+    return s
+  }
+  let parts : Array[String] = []
+  for p in s.split(needle) {
+    parts.push(p.to_owned())
+  }
+  let sb = StringBuilder()
+  for i = 0; i < parts.length(); i = i + 1 {
+    if i > 0 {
+      sb.write_string(repl)
+    }
+    sb.write_string(parts[i])
+  }
+  sb.to_string()
+}
+
+///|
+fn replace_loopback_ports(s : String) -> String {
+  let chars = s.to_array()
+  let sb = StringBuilder()
+  let prefix = "127.0.0.1:".to_array()
+  let plen = prefix.length()
+  let mut i = 0
+  while i < chars.length() {
+    let mut matched = i + plen <= chars.length()
+    if matched {
+      for j = 0; j < plen; j = j + 1 {
+        if chars[i + j] != prefix[j] {
+          matched = false
+          break
+        }
+      }
+    }
+    if matched {
+      sb.write_string("127.0.0.1:<PORT>")
+      i = i + plen
+      while i < chars.length() && chars[i] >= '0' && chars[i] <= '9' {
+        i = i + 1
+      }
+    } else {
+      sb.write_char(chars[i])
+      i = i + 1
+    }
+  }
+  sb.to_string()
+}
+
+///|
+fn is_digit(c : Char) -> Bool {
+  c >= '0' && c <= '9'
+}
+
+///|
+fn is_ident_char(c : Char) -> Bool {
+  (c >= 'a' && c <= 'z') ||
+  (c >= 'A' && c <= 'Z') ||
+  (c >= '0' && c <= '9') ||
+  c == '_'
+}
+
+///|
+fn scrub_inline_durations(s : String) -> String {
+  // Replaces numeric duration tokens like `0.41s`, `123ms`, `2.5 seconds` inline without dropping lines
+  let chars = s.to_array()
+  let n = chars.length()
+  let sb = StringBuilder()
+  let mut i = 0
+  while i < n {
+    let prev_ok = i == 0 || !is_ident_char(chars[i - 1])
+    if prev_ok && is_digit(chars[i]) {
+      let mut j = i
+      while j < n && is_digit(chars[j]) {
+        j = j + 1
+      }
+      if j < n && chars[j] == '.' && j + 1 < n && is_digit(chars[j + 1]) {
+        j = j + 1
+        while j < n && is_digit(chars[j]) {
+          j = j + 1
+        }
+      }
+      // Check suffix: "ms" or "s" followed by non-ident char
+      if j + 1 < n &&
+        chars[j] == 'm' &&
+        chars[j + 1] == 's' &&
+        (j + 2 >= n || !is_ident_char(chars[j + 2])) {
+        sb.write_string("<TIME>")
+        i = j + 2
+        continue
+      }
+      if j < n &&
+        chars[j] == 's' &&
+        (j + 1 >= n || !is_ident_char(chars[j + 1])) {
+        sb.write_string("<TIME>")
+        i = j + 1
+        continue
+      }
+    }
+    sb.write_char(chars[i])
+    i = i + 1
+  }
+  sb.to_string()
+}
+
+///|
+fn normalize_path_variants(p : String) -> Array[String] {
+  let out : Array[String] = []
+  if p.is_empty() {
+    return out
+  }
+  out.push(p)
+  let fwd = replace_all_str(p, "\\", "/")
+  if fwd != p {
+    out.push(fwd)
+  }
+  let bwd = replace_all_str(p, "/", "\\")
+  if bwd != p && bwd != fwd {
+    out.push(bwd)
+  }
+  out
+}
+
+///|
+///|
+fn is_msvc_parallel_noise_line(line : String) -> Bool {
+  if line.has_prefix("Creating library ") || line.has_prefix("正在创建库 ") {
+    return true
+  }
+  if line.has_suffix(".c") && line.length() > 2 {
+    for c in line.to_array() {
+      let ok = (c >= 'a' && c <= 'z') ||
+        (c >= 'A' && c <= 'Z') ||
+        (c >= '0' && c <= '9') ||
+        c == '_' ||
+        c == '-' ||
+        c == '.'
+      if !ok {
+        return false
+      }
+    }
+    return true
+  }
+  false
+}
+
+///|
+pub fn normalize_diagnostic(
+  text : String,
+  strip_paths : Array[String],
+) -> String {
+  let mut s = strip_ansi(text)
+  s = replace_all_str(s, "\r\n", "\n")
+  s = replace_all_str(s, "\r", "\n")
+  let expanded : Array[String] = []
+  for p in strip_paths {
+    for v in normalize_path_variants(p) {
+      expanded.push(v)
+    }
+  }
+  expanded.sort_by(fn(a, b) { b.length().compare(a.length()) })
+  for p in expanded {
+    s = replace_all_str(s, p, "<TMP>")
+  }
+  s = replace_all_str(s, "<TMP>\\", "<TMP>/")
+  s = replace_loopback_ports(s)
+  let lines : Array[String] = []
+  for raw in s.split("\n") {
+    let line = scrub_inline_durations(raw.trim().to_owned())
+    if !line.is_empty() && !is_msvc_parallel_noise_line(line) {
+      lines.push(line)
+    }
+  }
+  let sb = StringBuilder()
+  for i = 0; i < lines.length(); i = i + 1 {
+    if i > 0 {
+      sb.write_char('\n')
+    }
+    sb.write_string(lines[i])
+  }
+  sb.to_string()
+}
+
+///|
+pub fn extract_error_signature(
+  exit_code : Int,
+  stdout : String,
+  stderr : String,
+  strip_paths : Array[String],
+) -> String {
+  let combined = if stderr.trim().is_empty() {
+    stdout
+  } else if stdout.trim().is_empty() {
+    stderr
+  } else {
+    stderr + "\n" + stdout
+  }
+  let full_norm = normalize_diagnostic(combined, strip_paths)
+  let digest = sha256_hex(@utf8.encode(full_norm[:]))
+  // Preview keeps first 16 lines for readability, while digest hashes the FULL normalized output
+  let preview = StringBuilder()
+  let mut line_count = 0
+  for raw in full_norm.split("\n") {
+    if line_count >= 16 {
+      preview.write_string("\n... (truncated for preview; full output hashed)")
+      break
+    }
+    if line_count > 0 {
+      preview.write_char('\n')
+    }
+    preview.write_string(raw.to_owned())
+    line_count = line_count + 1
+  }
+  "exit=" +
+  exit_code.to_string() +
+  ";sha256=" +
+  digest +
+  "\n" +
+  preview.to_string()
+}
+
+///|
+pub fn rollback_matches(
+  orig_exit : Int,
+  orig_sig : String,
+  rb_exit : Int,
+  rb_sig : String,
+) -> Bool {
+  if rb_exit == 0 || orig_exit == 0 {
+    return false
+  }
+  orig_exit == rb_exit && orig_sig == rb_sig
+}

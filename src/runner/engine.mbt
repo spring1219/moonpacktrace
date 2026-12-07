@@ -1,0 +1,1051 @@
+///|
+let scope_disclaimer : String = "Verified sufficient file set for the fixed consumer case and explicit target(s) only; does not claim global minimality or upstream root cause."
+
+///|
+fn collect_file_pairs(
+  tree_files : Map[String, Bytes],
+  paths : Array[String],
+) -> Result[Array[(String, Bytes)], String] {
+  let out : Array[(String, Bytes)] = []
+  for p in paths {
+    match tree_files.get(p) {
+      Some(b) => out.push((p, b))
+      None => return Err("missing file in tree during repack: " + p)
+    }
+  }
+  Ok(out)
+}
+
+///|
+fn make_trial_record(
+  phase : String,
+  added_files : Array[String],
+  zip_sha256 : String,
+  outcome : TrialOutcome,
+) -> @core.TrialRecord {
+  {
+    phase,
+    added_files: added_files.copy(),
+    zip_sha256,
+    exit_code: outcome.exit_code,
+    passed: outcome.passed,
+    target_zip_fetches: outcome.target_zip_fetches,
+    infra_error: outcome.infra_error,
+    signature_preview: outcome.signature,
+  }
+}
+
+///|
+async fn diagnose_single_target(
+  cfg : RunConfig,
+  target : String,
+  work_root : String,
+  port : Int,
+  registry : LoopbackRegistry,
+  manifest : @core.ModManifest,
+  orig_zip_bytes : Bytes,
+  orig_zip_sha256 : String,
+  tree : ScannedTree,
+  diff : @core.DiffReport,
+  next_trial_id : Ref[Int],
+) -> @core.TargetReport {
+  let consumer_cmd = substitute_target(cfg.consumer_cmd_template, target)
+  let log : Array[@core.TrialRecord] = []
+  let mut cold_installs = 0
+  let repeat = if cfg.repeat < 1 { 1 } else { cfg.repeat }
+  let repro_cmds : Array[String] = [
+    "moonpacktrace replay --report " + join_path(cfg.out_dir, "report.json"),
+    "consumer command: " + consumer_cmd,
+  ]
+  fn make_report(
+    status : @core.TargetStatus,
+    detail : String,
+    recovered_files : Array[String],
+    unconverged : Array[String],
+    rec_sha : String,
+    orig_exit : Int,
+    orig_sig : String,
+    rb_ok : Bool,
+    trials_used : Int,
+  ) -> @core.TargetReport {
+    {
+      target,
+      consumer_cmd,
+      status,
+      detail,
+      recovered_files,
+      unconverged_passing_subset: unconverged,
+      recovered_zip_sha256: rec_sha,
+      original_exit_code: orig_exit,
+      original_error_signature: orig_sig,
+      rollback_verified: rb_ok,
+      trials_used,
+      cold_installs,
+      repro_commands: repro_cmds,
+      trial_log: log,
+    }
+  }
+
+  // Stage 1: Original ZIP baseline (repeat times)
+  let mut orig_pass_count = 0
+  let mut orig_fail_count = 0
+  let mut orig_exit = 0
+  let mut orig_sig = ""
+  for _r = 0; _r < repeat; _r = _r + 1 {
+    next_trial_id.val = next_trial_id.val + 1
+    cold_installs = cold_installs + 1
+    let res = run_isolated_trial(
+      work_root,
+      next_trial_id.val,
+      port,
+      registry,
+      manifest,
+      orig_zip_bytes,
+      orig_zip_sha256,
+      cfg.consumer_path,
+      consumer_cmd,
+      cfg.upstream_cache_dir,
+      cfg.timeout_ms,
+      cfg.keep_work,
+    )
+    log.push(make_trial_record("original_baseline", [], orig_zip_sha256, res))
+    if !res.infra_error.is_empty() {
+      return make_report(
+        @core.TargetStatus::InfraError,
+        res.infra_error,
+        [],
+        [],
+        "",
+        res.exit_code,
+        res.signature,
+        false,
+        0,
+      )
+    }
+    if res.passed {
+      orig_pass_count = orig_pass_count + 1
+    } else {
+      orig_fail_count = orig_fail_count + 1
+      if orig_fail_count == 1 {
+        orig_exit = res.exit_code
+        orig_sig = res.signature
+      } else if !@core.rollback_matches(orig_exit, orig_sig, res.exit_code, res.signature) {
+        return make_report(
+          @core.TargetStatus::FlakyOracle,
+          "original ZIP produced inconsistent failure signatures across repeated baseline runs",
+          [],
+          [],
+          "",
+          orig_exit,
+          orig_sig,
+          false,
+          0,
+        )
+      }
+    }
+  }
+  if orig_pass_count > 0 && orig_fail_count > 0 {
+    return make_report(
+      @core.TargetStatus::FlakyOracle,
+      "original ZIP returned mixed pass/fail results across repeated baseline runs",
+      [],
+      [],
+      "",
+      orig_exit,
+      orig_sig,
+      false,
+      0,
+    )
+  }
+  if orig_fail_count == 0 {
+    return make_report(
+      @core.TargetStatus::OriginalAlreadyPasses,
+      "original ZIP already passes the fixed consumer case; no missing-file failure reproduced",
+      [],
+      [],
+      "",
+      0,
+      "",
+      false,
+      0,
+    )
+  }
+
+  // Stage 2: Full missing-only backfill baseline (repeat times)
+  if diff.missing_candidates.is_empty() {
+    let note = if !diff.content_drifted_paths.is_empty() {
+      "no missing files in tree relative to ZIP; content-drifted files exist and are not replaced in Phase 1"
+    } else {
+      "no missing files found in tree relative to ZIP; full missing-file backfill did not recover"
+    }
+    return make_report(
+      @core.TargetStatus::FullBackfillFailed,
+      note,
+      [],
+      [],
+      "",
+      orig_exit,
+      orig_sig,
+      false,
+      0,
+    )
+  }
+  let full_pairs = match collect_file_pairs(tree.files, diff.missing_candidates) {
+    Ok(p) => p
+    Err(e) =>
+      return make_report(
+        @core.TargetStatus::InfraError,
+        e,
+        [],
+        [],
+        "",
+        orig_exit,
+        orig_sig,
+        false,
+        0,
+      )
+  }
+  let (full_zip_bytes, full_zip_sha256) = match
+    @core.build_patched_zip(orig_zip_bytes, full_pairs) {
+    Ok(p) => p
+    Err(e) =>
+      return make_report(
+        @core.TargetStatus::InfraError,
+        e,
+        [],
+        [],
+        "",
+        orig_exit,
+        orig_sig,
+        false,
+        0,
+      )
+  }
+  let mut full_pass_count = 0
+  let mut full_fail_count = 0
+  for _r = 0; _r < repeat; _r = _r + 1 {
+    next_trial_id.val = next_trial_id.val + 1
+    cold_installs = cold_installs + 1
+    let res = run_isolated_trial(
+      work_root,
+      next_trial_id.val,
+      port,
+      registry,
+      manifest,
+      full_zip_bytes,
+      full_zip_sha256,
+      cfg.consumer_path,
+      consumer_cmd,
+      cfg.upstream_cache_dir,
+      cfg.timeout_ms,
+      cfg.keep_work,
+    )
+    log.push(
+      make_trial_record(
+        "full_backfill",
+        diff.missing_candidates,
+        full_zip_sha256,
+        res,
+      ),
+    )
+    if !res.infra_error.is_empty() {
+      return make_report(
+        @core.TargetStatus::InfraError,
+        res.infra_error,
+        [],
+        [],
+        "",
+        orig_exit,
+        orig_sig,
+        false,
+        0,
+      )
+    }
+    if res.passed {
+      full_pass_count = full_pass_count + 1
+    } else {
+      full_fail_count = full_fail_count + 1
+    }
+  }
+  if full_pass_count > 0 && full_fail_count > 0 {
+    return make_report(
+      @core.TargetStatus::FlakyOracle,
+      "full missing-file backfill returned mixed pass/fail results across repeated runs",
+      [],
+      [],
+      "",
+      orig_exit,
+      orig_sig,
+      false,
+      0,
+    )
+  }
+  if full_pass_count == 0 {
+    let extra = if !diff.content_drifted_paths.is_empty() {
+      " (note: content-drifted files detected and intentionally not replaced in Phase 1)"
+    } else {
+      ""
+    }
+    return make_report(
+      @core.TargetStatus::FullBackfillFailed,
+      "full missing-file backfill did not recover the fixed consumer case; does not assert non-missing-file root cause" +
+      extra,
+      [],
+      [],
+      "",
+      orig_exit,
+      orig_sig,
+      false,
+      0,
+    )
+  }
+
+  // Stage 3: Delta-debugging reduction under strict trial budget
+  let ddmin = @core.DdminState::new(diff.missing_candidates, cfg.budget)
+  let mut reduced_subset : Array[String] = []
+  while true {
+    match ddmin.next_step() {
+      @core.DdminStep::Probe(sub) => {
+        let pairs = match collect_file_pairs(tree.files, sub) {
+          Ok(p) => p
+          Err(e) =>
+            return make_report(
+              @core.TargetStatus::InfraError,
+              e,
+              [],
+              [],
+              "",
+              orig_exit,
+              orig_sig,
+              false,
+              ddmin.probes_used(),
+            )
+        }
+        let (pbytes, psha) = match @core.build_patched_zip(orig_zip_bytes, pairs) {
+          Ok(p) => p
+          Err(e) =>
+            return make_report(
+              @core.TargetStatus::InfraError,
+              e,
+              [],
+              [],
+              "",
+              orig_exit,
+              orig_sig,
+              false,
+              ddmin.probes_used(),
+            )
+        }
+        next_trial_id.val = next_trial_id.val + 1
+        cold_installs = cold_installs + 1
+        let res = run_isolated_trial(
+          work_root,
+          next_trial_id.val,
+          port,
+          registry,
+          manifest,
+          pbytes,
+          psha,
+          cfg.consumer_path,
+          consumer_cmd,
+          cfg.upstream_cache_dir,
+          cfg.timeout_ms,
+          cfg.keep_work,
+        )
+        log.push(make_trial_record("ddmin_probe", sub, psha, res))
+        if !res.infra_error.is_empty() {
+          return make_report(
+            @core.TargetStatus::InfraError,
+            res.infra_error,
+            [],
+            [],
+            "",
+            orig_exit,
+            orig_sig,
+            false,
+            ddmin.probes_used(),
+          )
+        }
+        ddmin.record_result(res.passed)
+      }
+      @core.DdminStep::BudgetExhausted(unconverged) =>
+        return make_report(
+          @core.TargetStatus::BudgetExhausted,
+          "search trial budget (" +
+          cfg.budget.to_string() +
+          ") exhausted before convergence; not reporting RECOVERED",
+          [],
+          unconverged,
+          "",
+          orig_exit,
+          orig_sig,
+          false,
+          ddmin.probes_used(),
+        )
+      @core.DdminStep::Done(res_subset) => {
+        reduced_subset = res_subset
+        break
+      }
+    }
+  }
+
+  // Stage 4: Independent re-verification (repeat times) + Rollback check
+  let rec_pairs = match collect_file_pairs(tree.files, reduced_subset) {
+    Ok(p) => p
+    Err(e) =>
+      return make_report(
+        @core.TargetStatus::InfraError,
+        e,
+        [],
+        [],
+        "",
+        orig_exit,
+        orig_sig,
+        false,
+        ddmin.probes_used(),
+      )
+  }
+  let (rec_zip_bytes, rec_zip_sha256) = match
+    @core.build_patched_zip(orig_zip_bytes, rec_pairs) {
+    Ok(p) => p
+    Err(e) =>
+      return make_report(
+        @core.TargetStatus::InfraError,
+        e,
+        [],
+        [],
+        "",
+        orig_exit,
+        orig_sig,
+        false,
+        ddmin.probes_used(),
+      )
+  }
+  for _r = 0; _r < repeat; _r = _r + 1 {
+    next_trial_id.val = next_trial_id.val + 1
+    cold_installs = cold_installs + 1
+    let res = run_isolated_trial(
+      work_root,
+      next_trial_id.val,
+      port,
+      registry,
+      manifest,
+      rec_zip_bytes,
+      rec_zip_sha256,
+      cfg.consumer_path,
+      consumer_cmd,
+      cfg.upstream_cache_dir,
+      cfg.timeout_ms,
+      cfg.keep_work,
+    )
+    log.push(
+      make_trial_record("reverify", reduced_subset, rec_zip_sha256, res),
+    )
+    if !res.infra_error.is_empty() {
+      return make_report(
+        @core.TargetStatus::InfraError,
+        res.infra_error,
+        [],
+        [],
+        "",
+        orig_exit,
+        orig_sig,
+        false,
+        ddmin.probes_used(),
+      )
+    }
+    if !res.passed {
+      return make_report(
+        @core.TargetStatus::FlakyOracle,
+        "recovered subset failed during independent repeat re-verification",
+        [],
+        [],
+        "",
+        orig_exit,
+        orig_sig,
+        false,
+        ddmin.probes_used(),
+      )
+    }
+  }
+  // Rollback check against exact original ZIP
+  next_trial_id.val = next_trial_id.val + 1
+  cold_installs = cold_installs + 1
+  let rb = run_isolated_trial(
+    work_root,
+    next_trial_id.val,
+    port,
+    registry,
+    manifest,
+    orig_zip_bytes,
+    orig_zip_sha256,
+    cfg.consumer_path,
+    consumer_cmd,
+    cfg.upstream_cache_dir,
+    cfg.timeout_ms,
+    cfg.keep_work,
+  )
+  log.push(make_trial_record("rollback", [], orig_zip_sha256, rb))
+  if !rb.infra_error.is_empty() {
+    return make_report(
+      @core.TargetStatus::InfraError,
+      rb.infra_error,
+      [],
+      [],
+      "",
+      orig_exit,
+      orig_sig,
+      false,
+      ddmin.probes_used(),
+    )
+  }
+  if rb.passed ||
+    !@core.rollback_matches(orig_exit, orig_sig, rb.exit_code, rb.signature) {
+    return make_report(
+      @core.TargetStatus::RollbackCheckFailed,
+      "rollback to original ZIP did not reproduce the original failure signature",
+      [],
+      [],
+      "",
+      orig_exit,
+      orig_sig,
+      false,
+      ddmin.probes_used(),
+    )
+  }
+  make_report(
+    @core.TargetStatus::Recovered,
+    "verified sufficient recovery subset via repeated isolated re-run and rollback check",
+    reduced_subset,
+    [],
+    rec_zip_sha256,
+    orig_exit,
+    orig_sig,
+    true,
+    ddmin.probes_used(),
+  )
+}
+
+///|
+///|
+///|
+fn strip_win_extended_prefix(p : String) -> String {
+  let chars = p.to_array()
+  if chars.length() >= 4 &&
+    chars[0] == '\\' &&
+    chars[1] == '\\' &&
+    chars[2] == '?' &&
+    chars[3] == '\\' {
+    let sb = StringBuilder()
+    for i = 4; i < chars.length(); i = i + 1 {
+      sb.write_char(chars[i])
+    }
+    sb.to_string()
+  } else {
+    p
+  }
+}
+
+///|
+async fn create_work_root(
+  work_dir : String?,
+  fallback_parent : String,
+  prefix : String,
+) -> Result[String, String] {
+  let raw_dir = match work_dir {
+    Some(w) => {
+      let run_sub = join_path(w, prefix + @env.now().to_string())
+      @fs.mkdir(run_sub, recursive=true, allow_exist=true) catch {
+        e => return Err("failed to create work dir '" + run_sub + "': " + e.to_string())
+      }
+      run_sub
+    }
+    None =>
+      try @fs.tmpdir(prefix~) catch {
+        _ => {
+          let base = if !fallback_parent.is_empty() {
+            fallback_parent
+          } else {
+            "."
+          }
+          let run_sub = join_path(
+            join_path(base, ".mpt_work"),
+            prefix + @env.now().to_string(),
+          )
+          @fs.mkdir(run_sub, recursive=true, allow_exist=true) catch {
+            e => return Err("failed to create fallback work dir '" + run_sub + "': " + e.to_string())
+          }
+          run_sub
+        }
+      }
+  }
+  let resolved = @fs.realpath(raw_dir) catch { _ => raw_dir }
+  Ok(strip_win_extended_prefix(resolved))
+}
+
+///|
+pub async fn run_diagnose(
+  cfg : RunConfig,
+) -> Result[@core.DiagnosisReport, String] {
+  let orig_zip_bytes = (@fs.read_file(cfg.zip_path) catch {
+    e => return Err("failed to read zip '" + cfg.zip_path + "': " + e.to_string())
+  }).binary()
+  let zip_snap = match @core.inspect_zip_bytes(orig_zip_bytes) {
+    Ok(s) => s
+    Err(e) => return Err(e)
+  }
+  let manifest = match @core.extract_manifest_from_zip(zip_snap) {
+    Ok(m) => m
+    Err(e) => return Err(e)
+  }
+  let (owner, pkg) = match @core.split_module_name(manifest.name) {
+    Ok(p) => p
+    Err(e) => return Err(e)
+  }
+  let tree = match scan_source_tree(cfg.tree_path) {
+    Ok(t) => t
+    Err(e) => return Err(e)
+  }
+  let diff = @core.compute_tree_diff(
+    zip_snap,
+    tree.files,
+    tree.noise_paths,
+    tree.unsafe_paths,
+  )
+  let base_report : @core.DiagnosisReport = {
+    schema_version: "1.0",
+    tool_version: "0.1.0",
+    scope_note: scope_disclaimer,
+    module_name: manifest.name,
+    module_version: manifest.version,
+    zip_path: cfg.zip_path,
+    tree_path: cfg.tree_path,
+    consumer_path: cfg.consumer_path,
+    original_zip_sha256: zip_snap.sha256,
+    budget: cfg.budget,
+    repeat: cfg.repeat,
+    missing_candidates: diff.missing_candidates,
+    content_drifted_paths: diff.content_drifted_paths,
+    excluded_noise_paths: diff.excluded_noise_paths,
+    rejected_unsafe_paths: diff.rejected_unsafe_paths,
+    targets: [],
+  }
+  if !diff.rejected_unsafe_paths.is_empty() && cfg.strict_unsafe_paths {
+    for target in cfg.targets {
+      base_report.targets.push({
+        target,
+        consumer_cmd: substitute_target(cfg.consumer_cmd_template, target),
+        status: @core.TargetStatus::UnsafePathRejected,
+        detail: "unsafe path detected in archive or source tree; aborting without reading escaped files",
+        recovered_files: [],
+        unconverged_passing_subset: [],
+        recovered_zip_sha256: "",
+        original_exit_code: 0,
+        original_error_signature: "",
+        rollback_verified: false,
+        trials_used: 0,
+        cold_installs: 0,
+        repro_commands: [],
+        trial_log: [],
+      })
+    }
+    ignore(write_report_outputs(cfg.out_dir, base_report))
+    return Ok(base_report)
+  }
+  let work_root = match create_work_root(cfg.work_dir, cfg.out_dir, "moonpacktrace-") {
+    Ok(w) => w
+    Err(e) => return Err(e)
+  }
+  let registry = LoopbackRegistry::new(
+    owner,
+    pkg,
+    manifest.version,
+    orig_zip_bytes,
+    zip_snap.sha256,
+    cfg.upstream_url,
+    cfg.upstream_cache_dir,
+  )
+  let addr = @socket.Addr::parse("127.0.0.1:0") catch {
+    e => return Err("failed to parse loopback addr: " + e.to_string())
+  }
+  let server = @http.Server(addr, reuse_addr=true) catch {
+    e => return Err("failed to bind loopback HTTP registry: " + e.to_string())
+  }
+  let port = server.addr.port()
+  let next_trial_id : Ref[Int] = { val: 0 }
+  let targets_out : Array[@core.TargetReport] = []
+  let run_err = try {
+    @async.with_task_group(async fn(group) {
+      group.spawn_bg(no_wait=true, allow_failure=true, async fn() {
+        server.run_forever(allow_failure=true, async fn(req, _reader, conn) {
+          handle_registry_request(registry, req, conn)
+        })
+      })
+      for target in cfg.targets {
+        let rep = diagnose_single_target(
+          cfg,
+          target,
+          work_root,
+          port,
+          registry,
+          manifest,
+          orig_zip_bytes,
+          zip_snap.sha256,
+          tree,
+          diff,
+          next_trial_id,
+        )
+        targets_out.push(rep)
+      }
+    })
+    None
+  } catch {
+    e => Some(e.to_string())
+  }
+  server.close()
+  if !cfg.keep_work {
+    safe_rmdir(work_root)
+  }
+  match run_err {
+    Some(e) => return Err("diagnosis runtime failure: " + e)
+    None => ()
+  }
+  for t in targets_out {
+    base_report.targets.push(t)
+  }
+  match write_report_outputs(cfg.out_dir, base_report) {
+    Ok(_) => Ok(base_report)
+    Err(e) => Err(e)
+  }
+}
+
+///|
+async fn write_report_outputs(
+  out_dir : String,
+  report : @core.DiagnosisReport,
+) -> Result[Unit, String] {
+  if out_dir.is_empty() {
+    return Ok(())
+  }
+  @fs.mkdir(out_dir, recursive=true, allow_exist=true) catch {
+    e => return Err("failed to create out dir '" + out_dir + "': " + e.to_string())
+  }
+  let json_path = join_path(out_dir, "report.json")
+  @fs.write_file(
+    json_path,
+    report.to_json_string() + "\n",
+    create_mode=CreateOrTruncate,
+  ) catch {
+    e => return Err("failed to write report.json: " + e.to_string())
+  }
+  let md_path = join_path(out_dir, "report.md")
+  @fs.write_file(
+    md_path,
+    report.render_markdown(),
+    create_mode=CreateOrTruncate,
+  ) catch {
+    e => return Err("failed to write report.md: " + e.to_string())
+  }
+  Ok(())
+}
+
+///|
+///|
+pub fn is_standard_moon_cmd(cmd : String) -> Bool {
+  if cmd.contains("\n") || cmd.contains("\r") || cmd.contains("\u{0000}") {
+    return false
+  }
+  if has_unquoted_shell_ops(cmd) || cmd.contains("$") || cmd.contains("`") {
+    return false
+  }
+  let tokens = parse_command_argv(cmd)
+  if tokens.length() < 2 {
+    return false
+  }
+  let prog = tokens[0]
+  let sub = tokens[1]
+  let prog_ok = prog == "moon" || prog == "moon.exe"
+  let sub_ok = sub == "run" || sub == "test" || sub == "check" || sub == "build"
+  prog_ok && sub_ok
+}
+
+///|
+pub async fn run_replay(
+  report_path : String,
+  repeat_override : Int?,
+  upstream_url : String,
+  upstream_cache_dir : String?,
+  work_dir : String?,
+  timeout_ms : Int,
+  trust_report_cmd? : Bool = false,
+) -> (Int, String) {
+  let report_text = @fs.read_file(report_path).text() catch {
+    e => return (2, "replay failed: cannot read report: " + e.to_string())
+  }
+  let report = match @core.parse_report_json(report_text) {
+    Ok(r) => r
+    Err(e) => return (2, "replay failed: invalid report JSON: " + e)
+  }
+  for t in report.targets {
+    if t.status == @core.TargetStatus::Recovered &&
+      !trust_report_cmd &&
+      !is_standard_moon_cmd(t.consumer_cmd) {
+      return (
+        2,
+        "replay refused untrusted custom consumer_cmd '" +
+        t.consumer_cmd +
+        "' (pass --trust-report-cmd only if you trust this report)",
+      )
+    }
+  }
+  let orig_bytes = (@fs.read_file(report.zip_path) catch {
+    e =>
+      return (
+        2,
+        "replay failed: cannot read zip '" +
+        report.zip_path +
+        "': " +
+        e.to_string(),
+      )
+  }).binary()
+  let actual_orig_sha = @core.sha256_hex(orig_bytes)
+  if actual_orig_sha != report.original_zip_sha256 {
+    return (
+      2,
+      "replay rejected: original ZIP SHA-256 mismatch (expected " +
+      report.original_zip_sha256 +
+      ", got " +
+      actual_orig_sha +
+      ")",
+    )
+  }
+  let zip_snap = match @core.inspect_zip_bytes(orig_bytes) {
+    Ok(s) => s
+    Err(e) => return (2, "replay failed: " + e)
+  }
+  if !zip_snap.unsafe_paths.is_empty() {
+    return (15, "replay rejected: original ZIP contains unsafe paths")
+  }
+  let manifest = match @core.extract_manifest_from_zip(zip_snap) {
+    Ok(m) => m
+    Err(e) => return (2, "replay failed: " + e)
+  }
+  let (owner, pkg) = match @core.split_module_name(manifest.name) {
+    Ok(p) => p
+    Err(e) => return (2, "replay failed: " + e)
+  }
+  let tree = match scan_source_tree(report.tree_path) {
+    Ok(t) => t
+    Err(e) => return (2, "replay failed: " + e)
+  }
+  if !tree.unsafe_paths.is_empty() {
+    return (15, "replay rejected: source tree contains unsafe paths")
+  }
+  let repeat = match repeat_override {
+    Some(r) => if r < 1 { 1 } else { r }
+    None => if report.repeat < 1 { 1 } else { report.repeat }
+  }
+  let work_root = match create_work_root(work_dir, "", "moonpacktrace-replay-") {
+    Ok(w) => w
+    Err(e) => return (2, "replay failed: " + e)
+  }
+  let registry = LoopbackRegistry::new(
+    owner,
+    pkg,
+    manifest.version,
+    orig_bytes,
+    actual_orig_sha,
+    upstream_url,
+    upstream_cache_dir,
+  )
+  let addr = @socket.Addr::parse("127.0.0.1:0") catch {
+    e => return (2, "replay failed: invalid addr: " + e.to_string())
+  }
+  let server = @http.Server(addr, reuse_addr=true) catch {
+    e => return (2, "replay failed: bind error: " + e.to_string())
+  }
+  let port = server.addr.port()
+  let next_trial_id : Ref[Int] = { val: 0 }
+  let mut all_ok = true
+  let mut verified_targets = 0
+  let details : Array[String] = []
+  let exec_err = try {
+    @async.with_task_group(async fn(group) {
+      group.spawn_bg(no_wait=true, allow_failure=true, async fn() {
+        server.run_forever(allow_failure=true, async fn(req, _reader, conn) {
+          handle_registry_request(registry, req, conn)
+        })
+      })
+      for t in report.targets {
+        if t.status != @core.TargetStatus::Recovered {
+          details.push(
+            t.target + ": skipped (recorded status=" + t.status.as_str() + ")",
+          )
+          continue
+        }
+        if t.recovered_files.is_empty() {
+          all_ok = false
+          verified_targets = verified_targets + 1
+          details.push(
+            t.target + ": FAIL (recorded status RECOVERED has empty recovered_files)",
+          )
+          continue
+        }
+        verified_targets = verified_targets + 1
+        let pairs = match collect_file_pairs(tree.files, t.recovered_files) {
+          Ok(p) => p
+          Err(e) => {
+            all_ok = false
+            details.push(t.target + ": FAIL (" + e + ")")
+            continue
+          }
+        }
+        let (rec_bytes, rec_sha) = match
+          @core.build_patched_zip(orig_bytes, pairs) {
+          Ok(p) => p
+          Err(e) => {
+            all_ok = false
+            details.push(t.target + ": FAIL (" + e + ")")
+            continue
+          }
+        }
+        if rec_sha != t.recovered_zip_sha256 {
+          all_ok = false
+          details.push(
+            t.target +
+            ": FAIL (recovered ZIP SHA-256 mismatch: expected " +
+            t.recovered_zip_sha256 +
+            ", got " +
+            rec_sha +
+            ")",
+          )
+          continue
+        }
+        // 1. Original fails
+        next_trial_id.val = next_trial_id.val + 1
+        let o1 = run_isolated_trial(
+          work_root,
+          next_trial_id.val,
+          port,
+          registry,
+          manifest,
+          orig_bytes,
+          actual_orig_sha,
+          report.consumer_path,
+          t.consumer_cmd,
+          upstream_cache_dir,
+          timeout_ms,
+          false,
+        )
+        if !o1.infra_error.is_empty() ||
+          o1.passed ||
+          !@core.rollback_matches(
+            t.original_exit_code,
+            t.original_error_signature,
+            o1.exit_code,
+            o1.signature,
+          ) {
+          all_ok = false
+          details.push(
+            t.target +
+            ": FAIL (original ZIP did not reproduce recorded failure: " +
+            o1.infra_error +
+            ")",
+          )
+          continue
+        }
+        // 2. Patched passes repeat times
+        let mut patch_ok = true
+        for _r = 0; _r < repeat; _r = _r + 1 {
+          next_trial_id.val = next_trial_id.val + 1
+          let pr = run_isolated_trial(
+            work_root,
+            next_trial_id.val,
+            port,
+            registry,
+            manifest,
+            rec_bytes,
+            rec_sha,
+            report.consumer_path,
+            t.consumer_cmd,
+            upstream_cache_dir,
+            timeout_ms,
+            false,
+          )
+          if !pr.infra_error.is_empty() || !pr.passed {
+            patch_ok = false
+            details.push(
+              t.target +
+              ": FAIL (recovered ZIP did not pass replay: " +
+              pr.infra_error +
+              ")",
+            )
+            break
+          }
+        }
+        if !patch_ok {
+          all_ok = false
+          continue
+        }
+        // 3. Rollback fails and matches original signature
+        next_trial_id.val = next_trial_id.val + 1
+        let rb = run_isolated_trial(
+          work_root,
+          next_trial_id.val,
+          port,
+          registry,
+          manifest,
+          orig_bytes,
+          actual_orig_sha,
+          report.consumer_path,
+          t.consumer_cmd,
+          upstream_cache_dir,
+          timeout_ms,
+          false,
+        )
+        if !rb.infra_error.is_empty() ||
+          rb.passed ||
+          !@core.rollback_matches(
+            t.original_exit_code,
+            t.original_error_signature,
+            rb.exit_code,
+            rb.signature,
+          ) {
+          all_ok = false
+          details.push(
+            t.target + ": FAIL (rollback did not reproduce recorded failure)",
+          )
+          continue
+        }
+        details.push(
+          t.target +
+          ": PASS (orig=" +
+          actual_orig_sha +
+          ", recovered=" +
+          rec_sha +
+          ", repeats=" +
+          repeat.to_string() +
+          ")",
+        )
+      }
+    })
+    None
+  } catch {
+    e => Some(e.to_string())
+  }
+  server.close()
+  safe_rmdir(work_root)
+  match exec_err {
+    Some(e) => return (2, "replay runtime error: " + e)
+    None => ()
+  }
+  if verified_targets == 0 {
+    return (2, "replay failed: report contains no RECOVERED targets to replay")
+  }
+  let sb = StringBuilder()
+  sb.write_string(if all_ok { "REPLAY PASS\n" } else { "REPLAY FAIL\n" })
+  for d in details {
+    sb.write_string("  - " + d + "\n")
+  }
+  (if all_ok { 0 } else { 2 }, sb.to_string())
+}

@@ -1,0 +1,661 @@
+///|
+///|
+async fn make_test_root(name : String) -> String {
+  let dir = join_path("_build/mpt_acc_tmp", name + "_" + @env.now().to_string())
+  safe_rmdir(dir)
+  @fs.mkdir(dir, recursive=true, allow_exist=true)
+  @fs.realpath(dir)
+}
+
+///|
+async fn write_text(path : String, content : String) -> Unit {
+  @fs.write_file(path, content, create_mode=CreateOrTruncate)
+}
+
+///|
+async fn write_bytes(path : String, content : Bytes) -> Unit {
+  @fs.write_file(path, content, create_mode=CreateOrTruncate)
+}
+
+///|
+fn str_to_bytes(s : String) -> Bytes {
+  let arr : Array[Byte] = []
+  for c in s.to_array() {
+    arr.push(c.to_int().to_byte())
+  }
+  Bytes::from_array(arr)
+}
+
+///|
+fn replace_str_once(s : String, needle : String, repl : String) -> String {
+  let parts : Array[String] = []
+  for p in s.split(needle) {
+    parts.push(p.to_owned())
+  }
+  if parts.length() < 2 {
+    return s
+  }
+  let sb = StringBuilder()
+  sb.write_string(parts[0])
+  sb.write_string(repl)
+  for i = 1; i < parts.length(); i = i + 1 {
+    if i > 1 {
+      sb.write_string(needle)
+    }
+    sb.write_string(parts[i])
+  }
+  sb.to_string()
+}
+
+///|
+async fn setup_dual_missing_fixture(
+  root : String,
+  include_parts_in_zip : Bool,
+  stale_part_x_in_zip : Bool,
+  break_consumer : Bool,
+) -> (String, String, String) {
+  let tree_dir = join_path(root, "tree")
+  let consumer_dir = join_path(root, "consumer")
+  let zip_path = join_path(root, "demo_alpha.zip")
+  @fs.mkdir(join_path(tree_dir, "_build"), recursive=true, allow_exist=true)
+  @fs.mkdir(consumer_dir, recursive=true, allow_exist=true)
+
+  let mod_content = "name = \"demo/alpha\"\nversion = \"0.1.0\"\n"
+  let pkg_content = ""
+  // Error only references unbound symbols (no file path leaked!)
+  let entry_content = "pub fn compute() -> Int { hidden_part_one() + hidden_part_two() }\n"
+  let part_x_content = "fn hidden_part_one() -> Int { 20 }\n"
+  let part_y_content = "fn hidden_part_two() -> Int { 22 }\n"
+
+  write_text(join_path(tree_dir, "moon.mod"), mod_content)
+  write_text(join_path(tree_dir, "moon.pkg"), pkg_content)
+  write_text(join_path(tree_dir, "entry.mbt"), entry_content)
+  write_text(join_path(tree_dir, "part_x.mbt"), part_x_content)
+  write_text(join_path(tree_dir, "part_y.mbt"), part_y_content)
+  // 20 decoy files including misleading names + _build noise
+  write_text(
+    join_path(tree_dir, "hidden_part_one_fake.mbt"),
+    "fn unrelated_fake_one() -> Int { 1 }\n",
+  )
+  for i = 0; i < 19; i = i + 1 {
+    write_text(
+      join_path(tree_dir, "decoy_" + i.to_string() + ".mbt"),
+      "fn decoy_fn_" + i.to_string() + "() -> Int { " + i.to_string() + " }\n",
+    )
+  }
+  write_text(join_path(join_path(tree_dir, "_build"), "stale_noise.mbt"), "junk")
+
+  let zip_entries : Array[(String, Bytes)] = [
+    ("moon.mod", str_to_bytes(mod_content)),
+    ("moon.pkg", str_to_bytes(pkg_content)),
+    ("entry.mbt", str_to_bytes(entry_content)),
+  ]
+  if include_parts_in_zip {
+    zip_entries.push(("part_x.mbt", str_to_bytes(part_x_content)))
+    zip_entries.push(("part_y.mbt", str_to_bytes(part_y_content)))
+  } else if stale_part_x_in_zip {
+    // Stale content for part_x.mbt (already in ZIP!), while part_y.mbt is present too
+    zip_entries.push(("part_x.mbt", str_to_bytes("fn hidden_part_one() -> Int { 0 }\n")))
+    zip_entries.push(("part_y.mbt", str_to_bytes(part_y_content)))
+  }
+  let (zbytes, _) = @core.build_zip_from_entries(zip_entries).unwrap()
+  write_bytes(zip_path, zbytes)
+
+  write_text(
+    join_path(consumer_dir, "moon.mod"),
+    "name = \"demo/app\"\nversion = \"0.1.0\"\nimport {\n  \"demo/alpha@0.1.0\",\n}\n",
+  )
+  write_text(
+    join_path(consumer_dir, "moon.pkg"),
+    "import {\n  \"demo/alpha\",\n}\npkgtype(kind: \"executable\")\n",
+  )
+  let main_src = if break_consumer {
+    "fn main {\n  let v = @alpha.compute()\n  if v != 9999 { abort(\"broken consumer expectation\") }\n}\n"
+  } else {
+    "fn main {\n  let v = @alpha.compute()\n  if v != 42 { abort(\"wrong value: \" + v.to_string()) }\n  println(\"OK=42\")\n}\n"
+  }
+  write_text(join_path(consumer_dir, "main.mbt"), main_src)
+  (zip_path, tree_dir, consumer_dir)
+}
+
+///|
+async test "acceptance 1: dual missing + 20 decoys on wasm-gc and native + replay + digest/cmd rejection" {
+  let root = make_test_root("mpt-acc1-")
+  let (zip_path, tree_dir, consumer_dir) = setup_dual_missing_fixture(
+    root,
+    false,
+    false,
+    false,
+  )
+  let out_dir = join_path(root, "out")
+  let cfg : RunConfig = {
+    zip_path,
+    tree_path: tree_dir,
+    consumer_path: consumer_dir,
+    targets: ["wasm-gc", "native"],
+    consumer_cmd_template: "moon run . --target {target}",
+    budget: 40,
+    repeat: 2,
+    upstream_url: "offline",
+    upstream_cache_dir: None,
+    work_dir: None,
+    out_dir,
+    timeout_ms: 120000,
+    strict_unsafe_paths: true,
+    keep_work: false,
+  }
+  let report = run_diagnose(cfg).unwrap()
+  assert_eq(report.overall_exit_code(), 0)
+  assert_eq(report.targets.length(), 2)
+  assert_true(report.excluded_noise_paths.contains("_build"))
+  for t in report.targets {
+    assert_eq(t.status, @core.TargetStatus::Recovered)
+    assert_eq(t.recovered_files, ["part_x.mbt", "part_y.mbt"])
+    assert_true(t.rollback_verified)
+    assert_true(t.cold_installs >= 6)
+  }
+
+  // Independent replay must PASS
+  let rep_path = join_path(out_dir, "report.json")
+  let (rc_ok, msg_ok) = run_replay(rep_path, Some(2), "offline", None, None, 120000)
+  assert_eq(rc_ok, 0)
+  assert_true(msg_ok.contains("REPLAY PASS"))
+
+  // Replay MUST reject tampered original ZIP SHA-256
+  let raw_json = @fs.read_file(rep_path).text()
+  let bad_sha_path = join_path(root, "report_bad_sha.json")
+  let tampered_sha = replace_str_once(
+    raw_json,
+    report.original_zip_sha256,
+    "0000000000000000000000000000000000000000000000000000000000000000",
+  )
+  write_text(bad_sha_path, tampered_sha)
+  let (rc_bad_sha, msg_bad_sha) = run_replay(
+    bad_sha_path,
+    Some(1),
+    "offline",
+    None,
+    None,
+    120000,
+  )
+  assert_eq(rc_bad_sha, 2)
+  assert_true(msg_bad_sha.contains("SHA-256 mismatch"))
+
+  // Replay MUST refuse untrusted custom consumer_cmd without --trust-report-cmd
+  let bad_cmd_path = join_path(root, "report_custom_cmd.json")
+  let tampered_cmd = replace_str_once(
+    raw_json,
+    "moon run . --target wasm-gc",
+    "echo untrusted_cmd",
+  )
+  write_text(bad_cmd_path, tampered_cmd)
+  let (rc_bad_cmd, msg_bad_cmd) = run_replay(
+    bad_cmd_path,
+    Some(1),
+    "offline",
+    None,
+    None,
+    120000,
+  )
+  assert_eq(rc_bad_cmd, 2)
+  assert_true(msg_bad_cmd.contains("refused untrusted custom consumer_cmd"))
+
+  safe_rmdir(root)
+}
+
+///|
+async test "acceptance 2: healthy original ZIP returns ORIGINAL_ALREADY_PASSES (exit 10)" {
+  let root = make_test_root("mpt-acc2-")
+  let (zip_path, tree_dir, consumer_dir) = setup_dual_missing_fixture(
+    root,
+    true,
+    false,
+    false,
+  )
+  let cfg : RunConfig = {
+    zip_path,
+    tree_path: tree_dir,
+    consumer_path: consumer_dir,
+    targets: ["wasm-gc"],
+    consumer_cmd_template: "moon run . --target {target}",
+    budget: 20,
+    repeat: 2,
+    upstream_url: "offline",
+    upstream_cache_dir: None,
+    work_dir: None,
+    out_dir: join_path(root, "out"),
+    timeout_ms: 120000,
+    strict_unsafe_paths: true,
+    keep_work: false,
+  }
+  let report = run_diagnose(cfg).unwrap()
+  assert_eq(report.overall_exit_code(), 10)
+  assert_eq(report.targets[0].status, @core.TargetStatus::OriginalAlreadyPasses)
+  assert_eq(report.targets[0].trials_used, 0)
+  safe_rmdir(root)
+}
+
+///|
+async test "acceptance 3: full backfill still fails returns FULL_BACKFILL_FAILED (exit 11)" {
+  let root = make_test_root("mpt-acc3-")
+  let (zip_path, tree_dir, consumer_dir) = setup_dual_missing_fixture(
+    root,
+    false,
+    false,
+    true,
+  )
+  let cfg : RunConfig = {
+    zip_path,
+    tree_path: tree_dir,
+    consumer_path: consumer_dir,
+    targets: ["wasm-gc"],
+    consumer_cmd_template: "moon run . --target {target}",
+    budget: 20,
+    repeat: 2,
+    upstream_url: "offline",
+    upstream_cache_dir: None,
+    work_dir: None,
+    out_dir: join_path(root, "out"),
+    timeout_ms: 120000,
+    strict_unsafe_paths: true,
+    keep_work: false,
+  }
+  let report = run_diagnose(cfg).unwrap()
+  assert_eq(report.overall_exit_code(), 11)
+  assert_eq(report.targets[0].status, @core.TargetStatus::FullBackfillFailed)
+  assert_true(report.targets[0].recovered_files.is_empty())
+  safe_rmdir(root)
+}
+
+///|
+async test "acceptance 4: content-drifted stale file is reported and NOT replaced" {
+  let root = make_test_root("mpt-acc4-")
+  let (zip_path, tree_dir, consumer_dir) = setup_dual_missing_fixture(
+    root,
+    false,
+    true,
+    false,
+  )
+  let cfg : RunConfig = {
+    zip_path,
+    tree_path: tree_dir,
+    consumer_path: consumer_dir,
+    targets: ["wasm-gc"],
+    consumer_cmd_template: "moon run . --target {target}",
+    budget: 20,
+    repeat: 2,
+    upstream_url: "offline",
+    upstream_cache_dir: None,
+    work_dir: None,
+    out_dir: join_path(root, "out"),
+    timeout_ms: 120000,
+    strict_unsafe_paths: true,
+    keep_work: false,
+  }
+  let report = run_diagnose(cfg).unwrap()
+  assert_eq(report.content_drifted_paths, ["part_x.mbt"])
+  assert_eq(report.overall_exit_code(), 11)
+  assert_eq(report.targets[0].status, @core.TargetStatus::FullBackfillFailed)
+  assert_true(report.targets[0].recovered_files.is_empty())
+  safe_rmdir(root)
+}
+
+///|
+async test "acceptance 5: unsafe path traversal and colliding ZIP entries rejected (exit 15)" {
+  let root = make_test_root("mpt-acc5-")
+  let (_, tree_dir, consumer_dir) = setup_dual_missing_fixture(
+    root,
+    false,
+    false,
+    false,
+  )
+  let bad_zip = join_path(root, "bad_collision.zip")
+  let (zbytes, _) = @core.build_zip_from_entries([
+    ("moon.mod", str_to_bytes("name = \"demo/alpha\"\nversion = \"0.1.0\"\n")),
+    ("moon.pkg", str_to_bytes("")),
+    ("entry.mbt", str_to_bytes("pub fn compute() -> Int { 42 }\n")),
+    ("./entry.mbt", str_to_bytes("pub fn compute() -> Int { 0 }\n")),
+  ]).unwrap()
+  write_bytes(bad_zip, zbytes)
+  let cfg : RunConfig = {
+    zip_path: bad_zip,
+    tree_path: tree_dir,
+    consumer_path: consumer_dir,
+    targets: ["wasm-gc"],
+    consumer_cmd_template: "moon run . --target {target}",
+    budget: 10,
+    repeat: 1,
+    upstream_url: "offline",
+    upstream_cache_dir: None,
+    work_dir: None,
+    out_dir: join_path(root, "out"),
+    timeout_ms: 120000,
+    strict_unsafe_paths: true,
+    keep_work: false,
+  }
+  let report = run_diagnose(cfg).unwrap()
+  assert_eq(report.overall_exit_code(), 15)
+  assert_eq(report.targets[0].status, @core.TargetStatus::UnsafePathRejected)
+  assert_false(report.rejected_unsafe_paths.is_empty())
+
+  // Also test escaping symlink in tree when OS permits symlink creation
+  let outside = join_path(root, "outside_secret.txt")
+  write_text(outside, "top secret")
+  let link_path = join_path(tree_dir, "escape_link.mbt")
+  let linked = try {
+    @fs.symlink(target=outside, link_path)
+    true
+  } catch {
+    _ => false
+  }
+  if linked {
+    let scanned = scan_source_tree(tree_dir).unwrap()
+    assert_false(scanned.unsafe_paths.is_empty())
+    assert_false(scanned.files.contains("escape_link.mbt"))
+  }
+  safe_rmdir(root)
+}
+
+///|
+async test "acceptance 6: tight budget returns BUDGET_EXHAUSTED (exit 12), never RECOVERED" {
+  let root = make_test_root("mpt-acc6-")
+  let (zip_path, tree_dir, consumer_dir) = setup_dual_missing_fixture(
+    root,
+    false,
+    false,
+    false,
+  )
+  let cfg : RunConfig = {
+    zip_path,
+    tree_path: tree_dir,
+    consumer_path: consumer_dir,
+    targets: ["wasm-gc"],
+    consumer_cmd_template: "moon run . --target {target}",
+    budget: 1,
+    repeat: 1,
+    upstream_url: "offline",
+    upstream_cache_dir: None,
+    work_dir: None,
+    out_dir: join_path(root, "out"),
+    timeout_ms: 120000,
+    strict_unsafe_paths: true,
+    keep_work: false,
+  }
+  let report = run_diagnose(cfg).unwrap()
+  assert_eq(report.overall_exit_code(), 12)
+  assert_eq(report.targets[0].status, @core.TargetStatus::BudgetExhausted)
+  assert_true(report.targets[0].recovered_files.is_empty())
+  assert_false(report.targets[0].unconverged_passing_subset.is_empty())
+  safe_rmdir(root)
+}
+
+///|
+async test "acceptance 7: flaky oracle (exit 13) and rollback failure (exit 14) never report RECOVERED" {
+  let root = make_test_root("mpt-acc7-")
+  // Build a tiny 1-missing-file package so ddmin finishes in 0 probes after full backfill!
+  let tree_dir = join_path(root, "tree")
+  let consumer_dir = join_path(root, "consumer")
+  let zip_path = join_path(root, "one.zip")
+  @fs.mkdir(tree_dir, recursive=true, allow_exist=true)
+  @fs.mkdir(consumer_dir, recursive=true, allow_exist=true)
+  let mod_s = "name = \"demo/one\"\nversion = \"0.1.0\"\n"
+  write_text(join_path(tree_dir, "moon.mod"), mod_s)
+  write_text(join_path(tree_dir, "moon.pkg"), "")
+  write_text(join_path(tree_dir, "a.mbt"), "pub fn val() -> Int { helper() }\n")
+  write_text(join_path(tree_dir, "b.mbt"), "fn helper() -> Int { 7 }\n")
+  let (zb, _) = @core.build_zip_from_entries([
+    ("moon.mod", str_to_bytes(mod_s)),
+    ("moon.pkg", str_to_bytes("")),
+    ("a.mbt", str_to_bytes("pub fn val() -> Int { helper() }\n")),
+  ]).unwrap()
+  write_bytes(zip_path, zb)
+  write_text(
+    join_path(consumer_dir, "moon.mod"),
+    "name = \"demo/c\"\nversion = \"0.1.0\"\nimport { \"demo/one@0.1.0\" }\n",
+  )
+  write_text(
+    join_path(consumer_dir, "moon.pkg"),
+    "import { \"demo/one\" }\npkgtype(kind: \"executable\")\n",
+  )
+  write_text(
+    join_path(consumer_dir, "main.mbt"),
+    "fn main { println(@one.val()) }\n",
+  )
+
+  // Flaky baseline: 1st run creates marker and exits 0; 2nd run sees marker and exits 1 (both fetch target zip via moon check)
+  let flaky_marker = join_path(root, "flaky.flag")
+  let flaky_cmd = match @async.platform {
+    Windows => {
+      let win_m = flaky_marker.replace_all(old="/", new="\\")
+      let bat = join_path(root, "flaky.cmd")
+      write_text(
+        bat,
+        "@echo off\r\nmoon check --target %1 >nul 2>&1\r\nif exist \"" +
+        win_m +
+        "\" (\r\n  exit /b 1\r\n)\r\necho x> \"" +
+        win_m +
+        "\"\r\nexit /b 0\r\n",
+      )
+      "cmd.exe /C \"" + bat.replace_all(old="/", new="\\") + "\" {target}"
+    }
+    _ => {
+      let sh = join_path(root, "flaky.sh")
+      write_text(
+        sh,
+        "#!/bin/sh\nmoon check --target \"$1\" >/dev/null 2>&1 || true\nif [ -f \"" +
+        flaky_marker +
+        "\" ]; then exit 1; else touch \"" +
+        flaky_marker +
+        "\"; exit 0; fi\n",
+      )
+      "/bin/sh \"" + sh + "\" {target}"
+    }
+  }
+  let cfg_flaky : RunConfig = {
+    zip_path,
+    tree_path: tree_dir,
+    consumer_path: consumer_dir,
+    targets: ["wasm-gc"],
+    consumer_cmd_template: flaky_cmd,
+    budget: 10,
+    repeat: 2,
+    upstream_url: "offline",
+    upstream_cache_dir: None,
+    work_dir: None,
+    out_dir: join_path(root, "out_flaky"),
+    timeout_ms: 120000,
+    strict_unsafe_paths: true,
+    keep_work: false,
+  }
+  let rep_flaky = run_diagnose(cfg_flaky).unwrap()
+  assert_eq(rep_flaky.overall_exit_code(), 13)
+  assert_eq(rep_flaky.targets[0].status, @core.TargetStatus::FlakyOracle)
+  assert_true(rep_flaky.targets[0].recovered_files.is_empty())
+
+  // Rollback failure: with repeat=1 and 1 missing file:
+  // call 1 = original baseline (fails naturally via moon run)
+  // call 2 = full backfill (passes naturally, creates marker!)
+  // call 3 = reverify (passes naturally)
+  // call 4 = rollback (marker exists -> forces exit 0 so rollback fails to reproduce!)
+  let rb_marker = join_path(root, "rb.flag")
+  let rb_cmd = match @async.platform {
+    Windows => {
+      let win_m = rb_marker.replace_all(old="/", new="\\")
+      let bat = join_path(root, "rb.cmd")
+      write_text(
+        bat,
+        "@echo off\r\nmoon run . --target %1\r\nif errorlevel 1 (\r\n  if exist \"" +
+        win_m +
+        "\" (\r\n    exit /b 0\r\n  )\r\n  exit /b 1\r\n)\r\necho x> \"" +
+        win_m +
+        "\"\r\nexit /b 0\r\n",
+      )
+      "cmd.exe /C \"" + bat.replace_all(old="/", new="\\") + "\" {target}"
+    }
+    _ => {
+      let sh = join_path(root, "rb.sh")
+      write_text(
+        sh,
+        "#!/bin/sh\nif moon run . --target \"$1\"; then\n  touch \"" +
+        rb_marker +
+        "\"\n  exit 0\nelif [ -f \"" +
+        rb_marker +
+        "\" ]; then\n  exit 0\nelse\n  exit 1\nfi\n",
+      )
+      "/bin/sh \"" + sh + "\" {target}"
+    }
+  }
+  let cfg_rb : RunConfig = {
+    zip_path,
+    tree_path: tree_dir,
+    consumer_path: consumer_dir,
+    targets: ["wasm-gc"],
+    consumer_cmd_template: rb_cmd,
+    budget: 10,
+    repeat: 1,
+    upstream_url: "offline",
+    upstream_cache_dir: None,
+    work_dir: None,
+    out_dir: join_path(root, "out_rb"),
+    timeout_ms: 120000,
+    strict_unsafe_paths: true,
+    keep_work: false,
+  }
+  let rep_rb = run_diagnose(cfg_rb).unwrap()
+  assert_eq(rep_rb.overall_exit_code(), 14)
+  assert_eq(rep_rb.targets[0].status, @core.TargetStatus::RollbackCheckFailed)
+  assert_false(rep_rb.targets[0].rollback_verified)
+  assert_true(rep_rb.targets[0].recovered_files.is_empty())
+
+  safe_rmdir(root)
+}
+
+///|
+async test "acceptance 8: unconsumed target package returns INFRA_ERROR (exit 2)" {
+  let root = make_test_root("mpt-acc8-")
+  let (zip_path, tree_dir, _) = setup_dual_missing_fixture(
+    root,
+    false,
+    false,
+    false,
+  )
+  let unlinked_consumer = join_path(root, "unlinked_consumer")
+  @fs.mkdir(unlinked_consumer, recursive=true, allow_exist=true)
+  write_text(
+    join_path(unlinked_consumer, "moon.mod"),
+    "name = \"demo/unrelated\"\nversion = \"0.1.0\"\n",
+  )
+  write_text(
+    join_path(unlinked_consumer, "moon.pkg"),
+    "pkgtype(kind: \"executable\")\n",
+  )
+  write_text(
+    join_path(unlinked_consumer, "main.mbt"),
+    "fn main { println(\"never imported target\") }\n",
+  )
+  let cfg : RunConfig = {
+    zip_path,
+    tree_path: tree_dir,
+    consumer_path: unlinked_consumer,
+    targets: ["wasm-gc"],
+    consumer_cmd_template: "moon run . --target {target}",
+    budget: 10,
+    repeat: 1,
+    upstream_url: "offline",
+    upstream_cache_dir: None,
+    work_dir: None,
+    out_dir: join_path(root, "out"),
+    timeout_ms: 120000,
+    strict_unsafe_paths: true,
+    keep_work: false,
+  }
+  let report = run_diagnose(cfg).unwrap()
+  assert_eq(report.overall_exit_code(), 2)
+  assert_eq(report.targets[0].status, @core.TargetStatus::InfraError)
+  assert_true(report.targets[0].detail.contains("was NOT fetched"))
+  safe_rmdir(root)
+}
+
+///|
+async test "acceptance 9: transitive dependency served via local upstream-cache" {
+  let root = make_test_root("mpt-acc9-")
+  let upstream_cache = join_path(root, "upstream_registry")
+  let idx_dir = join_path(join_path(join_path(upstream_cache, "index"), "user"), "demo")
+  let zip_cache_dir = join_path(join_path(join_path(upstream_cache, "cache"), "demo"), "dep")
+  @fs.mkdir(idx_dir, recursive=true, allow_exist=true)
+  @fs.mkdir(zip_cache_dir, recursive=true, allow_exist=true)
+
+  // Build transitive dependency demo/dep@0.1.0
+  let dep_mod = "name = \"demo/dep\"\nversion = \"0.1.0\"\n"
+  let (dep_zip, dep_sha) = @core.build_zip_from_entries([
+    ("moon.mod", str_to_bytes(dep_mod)),
+    ("moon.pkg", str_to_bytes("")),
+    ("dep.mbt", str_to_bytes("pub fn base_bonus() -> Int { 100 }\n")),
+  ]).unwrap()
+  write_bytes(join_path(zip_cache_dir, "0.1.0.zip"), dep_zip)
+  let dep_manifest = @core.parse_moon_mod(dep_mod).unwrap()
+  write_text(
+    join_path(idx_dir, "dep.index"),
+    @core.build_index_line(dep_manifest, dep_sha) + "\n",
+  )
+
+  // Build target package demo/mainlib@0.1.0 depending on demo/dep@0.1.0 and missing extra.mbt
+  let tree_dir = join_path(root, "tree")
+  let consumer_dir = join_path(root, "consumer")
+  let target_zip = join_path(root, "mainlib.zip")
+  @fs.mkdir(tree_dir, recursive=true, allow_exist=true)
+  @fs.mkdir(consumer_dir, recursive=true, allow_exist=true)
+
+  let t_mod = "name = \"demo/mainlib\"\nversion = \"0.1.0\"\nimport { \"demo/dep@0.1.0\" }\n"
+  let t_pkg = "import { \"demo/dep\" }\n"
+  let t_lib = "pub fn total() -> Int { @dep.base_bonus() + hidden_offset() }\n"
+  let t_extra = "fn hidden_offset() -> Int { 23 }\n"
+  write_text(join_path(tree_dir, "moon.mod"), t_mod)
+  write_text(join_path(tree_dir, "moon.pkg"), t_pkg)
+  write_text(join_path(tree_dir, "lib.mbt"), t_lib)
+  write_text(join_path(tree_dir, "extra.mbt"), t_extra)
+  write_text(join_path(tree_dir, "decoy_trans.mbt"), "fn nope() -> Int { 0 }\n")
+
+  let (tz_bytes, _) = @core.build_zip_from_entries([
+    ("moon.mod", str_to_bytes(t_mod)),
+    ("moon.pkg", str_to_bytes(t_pkg)),
+    ("lib.mbt", str_to_bytes(t_lib)),
+  ]).unwrap()
+  write_bytes(target_zip, tz_bytes)
+
+  write_text(
+    join_path(consumer_dir, "moon.mod"),
+    "name = \"demo/trans_app\"\nversion = \"0.1.0\"\nimport { \"demo/mainlib@0.1.0\" }\n",
+  )
+  write_text(
+    join_path(consumer_dir, "moon.pkg"),
+    "import { \"demo/mainlib\" }\npkgtype(kind: \"executable\")\n",
+  )
+  write_text(
+    join_path(consumer_dir, "main.mbt"),
+    "fn main { if @mainlib.total() != 123 { abort(\"bad total\") }; println(\"123\") }\n",
+  )
+
+  let cfg : RunConfig = {
+    zip_path: target_zip,
+    tree_path: tree_dir,
+    consumer_path: consumer_dir,
+    targets: ["wasm-gc"],
+    consumer_cmd_template: "moon run . --target {target}",
+    budget: 20,
+    repeat: 2,
+    upstream_url: "offline",
+    upstream_cache_dir: Some(upstream_cache),
+    work_dir: None,
+    out_dir: join_path(root, "out"),
+    timeout_ms: 120000,
+    strict_unsafe_paths: true,
+    keep_work: false,
+  }
+  let report = run_diagnose(cfg).unwrap()
+  assert_eq(report.overall_exit_code(), 0)
+  assert_eq(report.targets[0].status, @core.TargetStatus::Recovered)
+  assert_eq(report.targets[0].recovered_files, ["extra.mbt"])
+  assert_true(report.targets[0].rollback_verified)
+  safe_rmdir(root)
+}

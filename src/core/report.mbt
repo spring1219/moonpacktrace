@@ -1,0 +1,483 @@
+///|
+#derive(Debug, Eq)
+pub(all) enum TargetStatus {
+  Recovered
+  OriginalAlreadyPasses
+  FullBackfillFailed
+  BudgetExhausted
+  FlakyOracle
+  RollbackCheckFailed
+  UnsafePathRejected
+  InfraError
+}
+
+///|
+pub fn TargetStatus::as_str(self : TargetStatus) -> String {
+  match self {
+    Recovered => "RECOVERED"
+    OriginalAlreadyPasses => "ORIGINAL_ALREADY_PASSES"
+    FullBackfillFailed => "FULL_BACKFILL_FAILED"
+    BudgetExhausted => "BUDGET_EXHAUSTED"
+    FlakyOracle => "FLAKY_ORACLE"
+    RollbackCheckFailed => "ROLLBACK_CHECK_FAILED"
+    UnsafePathRejected => "UNSAFE_PATH_REJECTED"
+    InfraError => "INFRA_ERROR"
+  }
+}
+
+///|
+pub fn TargetStatus::from_str(s : String) -> TargetStatus? {
+  match s {
+    "RECOVERED" => Some(Recovered)
+    "ORIGINAL_ALREADY_PASSES" => Some(OriginalAlreadyPasses)
+    "FULL_BACKFILL_FAILED" => Some(FullBackfillFailed)
+    "BUDGET_EXHAUSTED" => Some(BudgetExhausted)
+    "FLAKY_ORACLE" => Some(FlakyOracle)
+    "ROLLBACK_CHECK_FAILED" => Some(RollbackCheckFailed)
+    "UNSAFE_PATH_REJECTED" => Some(UnsafePathRejected)
+    "INFRA_ERROR" => Some(InfraError)
+    _ => None
+  }
+}
+
+///|
+pub fn TargetStatus::exit_code(self : TargetStatus) -> Int {
+  match self {
+    Recovered => 0
+    OriginalAlreadyPasses => 10
+    FullBackfillFailed => 11
+    BudgetExhausted => 12
+    FlakyOracle => 13
+    RollbackCheckFailed => 14
+    UnsafePathRejected => 15
+    InfraError => 2
+  }
+}
+
+///|
+#derive(Debug, Eq)
+pub(all) struct TrialRecord {
+  phase : String
+  added_files : Array[String]
+  zip_sha256 : String
+  exit_code : Int
+  passed : Bool
+  target_zip_fetches : Int
+  infra_error : String
+  signature_preview : String
+}
+
+///|
+#derive(Debug, Eq)
+pub(all) struct TargetReport {
+  target : String
+  consumer_cmd : String
+  status : TargetStatus
+  detail : String
+  recovered_files : Array[String]
+  unconverged_passing_subset : Array[String]
+  recovered_zip_sha256 : String
+  original_exit_code : Int
+  original_error_signature : String
+  rollback_verified : Bool
+  trials_used : Int
+  cold_installs : Int
+  repro_commands : Array[String]
+  trial_log : Array[TrialRecord]
+}
+
+///|
+#derive(Debug, Eq)
+pub(all) struct DiagnosisReport {
+  schema_version : String
+  tool_version : String
+  scope_note : String
+  module_name : String
+  module_version : String
+  zip_path : String
+  tree_path : String
+  consumer_path : String
+  original_zip_sha256 : String
+  budget : Int
+  repeat : Int
+  missing_candidates : Array[String]
+  content_drifted_paths : Array[String]
+  excluded_noise_paths : Array[String]
+  rejected_unsafe_paths : Array[String]
+  targets : Array[TargetReport]
+}
+
+///|
+fn str_array_to_json(arr : Array[String]) -> Json {
+  let out : Array[Json] = []
+  for s in arr {
+    out.push(Json::string(s))
+  }
+  Json::array(out)
+}
+
+///|
+fn trial_to_json(t : TrialRecord) -> Json {
+  let obj : Map[String, Json] = Map([])
+  obj["phase"] = Json::string(t.phase)
+  obj["added_files"] = str_array_to_json(t.added_files)
+  obj["zip_sha256"] = Json::string(t.zip_sha256)
+  obj["exit_code"] = Json::number(t.exit_code.to_double())
+  obj["passed"] = Json::boolean(t.passed)
+  obj["target_zip_fetches"] = Json::number(t.target_zip_fetches.to_double())
+  obj["infra_error"] = Json::string(t.infra_error)
+  obj["signature_preview"] = Json::string(t.signature_preview)
+  Json::object(obj)
+}
+
+///|
+fn target_report_to_json(r : TargetReport) -> Json {
+  let obj : Map[String, Json] = Map([])
+  obj["target"] = Json::string(r.target)
+  obj["consumer_cmd"] = Json::string(r.consumer_cmd)
+  obj["status"] = Json::string(r.status.as_str())
+  obj["exit_code"] = Json::number(r.status.exit_code().to_double())
+  obj["detail"] = Json::string(r.detail)
+  obj["recovered_files"] = str_array_to_json(r.recovered_files)
+  obj["unconverged_passing_subset"] = str_array_to_json(
+    r.unconverged_passing_subset,
+  )
+  obj["recovered_zip_sha256"] = Json::string(r.recovered_zip_sha256)
+  obj["original_exit_code"] = Json::number(r.original_exit_code.to_double())
+  obj["original_error_signature"] = Json::string(r.original_error_signature)
+  obj["rollback_verified"] = Json::boolean(r.rollback_verified)
+  obj["trials_used"] = Json::number(r.trials_used.to_double())
+  obj["cold_installs"] = Json::number(r.cold_installs.to_double())
+  obj["repro_commands"] = str_array_to_json(r.repro_commands)
+  let log_arr : Array[Json] = []
+  for tr in r.trial_log {
+    log_arr.push(trial_to_json(tr))
+  }
+  obj["trial_log"] = Json::array(log_arr)
+  Json::object(obj)
+}
+
+///|
+pub fn DiagnosisReport::to_json_value(self : DiagnosisReport) -> Json {
+  let obj : Map[String, Json] = Map([])
+  obj["schema_version"] = Json::string(self.schema_version)
+  obj["tool_version"] = Json::string(self.tool_version)
+  obj["scope_note"] = Json::string(self.scope_note)
+  obj["module_name"] = Json::string(self.module_name)
+  obj["module_version"] = Json::string(self.module_version)
+  obj["zip_path"] = Json::string(self.zip_path)
+  obj["tree_path"] = Json::string(self.tree_path)
+  obj["consumer_path"] = Json::string(self.consumer_path)
+  obj["original_zip_sha256"] = Json::string(self.original_zip_sha256)
+  obj["budget"] = Json::number(self.budget.to_double())
+  obj["repeat"] = Json::number(self.repeat.to_double())
+  obj["missing_candidates"] = str_array_to_json(self.missing_candidates)
+  obj["content_drifted_paths"] = str_array_to_json(self.content_drifted_paths)
+  obj["excluded_noise_paths"] = str_array_to_json(self.excluded_noise_paths)
+  obj["rejected_unsafe_paths"] = str_array_to_json(self.rejected_unsafe_paths)
+  let targets_arr : Array[Json] = []
+  for t in self.targets {
+    targets_arr.push(target_report_to_json(t))
+  }
+  obj["targets"] = Json::array(targets_arr)
+  Json::object(obj)
+}
+
+///|
+pub fn DiagnosisReport::to_json_string(self : DiagnosisReport) -> String {
+  self.to_json_value().stringify(indent=2)
+}
+
+///|
+pub fn DiagnosisReport::overall_exit_code(self : DiagnosisReport) -> Int {
+  if self.targets.is_empty() {
+    return 2
+  }
+  let mut code = 0
+  for t in self.targets {
+    let tc = t.status.exit_code()
+    if tc != 0 {
+      if code == 0 || tc == 2 {
+        code = tc
+      }
+    }
+  }
+  code
+}
+
+///|
+fn req_str(obj : Map[String, Json], key : String) -> Result[String, String] {
+  match obj.get(key) {
+    Some(String(s)) => Ok(s)
+    _ => Err("missing or non-string field: " + key)
+  }
+}
+
+///|
+fn req_int(obj : Map[String, Json], key : String) -> Result[Int, String] {
+  match obj.get(key) {
+    Some(Number(n, ..)) => Ok(n.to_int())
+    _ => Err("missing or non-number field: " + key)
+  }
+}
+
+///|
+fn req_bool(obj : Map[String, Json], key : String) -> Result[Bool, String] {
+  match obj.get(key) {
+    Some(True) => Ok(true)
+    Some(False) => Ok(false)
+    _ => Err("missing or non-boolean field: " + key)
+  }
+}
+
+///|
+fn req_str_array(
+  obj : Map[String, Json],
+  key : String,
+) -> Result[Array[String], String] {
+  match obj.get(key) {
+    Some(Array(arr)) => {
+      let out : Array[String] = []
+      for item in arr {
+        match item {
+          String(s) => out.push(s)
+          _ => return Err("non-string item in array field: " + key)
+        }
+      }
+      Ok(out)
+    }
+    _ => Err("missing or non-array field: " + key)
+  }
+}
+
+///|
+pub fn parse_report_json(text : String) -> Result[DiagnosisReport, String] {
+  let parsed = @json.parse(text) catch {
+    e => return Err("invalid report JSON: " + e.to_string())
+  }
+  let obj = match parsed {
+    Object(o) => o
+    _ => return Err("report root must be a JSON object")
+  }
+  let schema_version = match req_str(obj, "schema_version") {
+    Ok(v) => v
+    Err(e) => return Err(e)
+  }
+  let tool_version = match req_str(obj, "tool_version") {
+    Ok(v) => v
+    Err(e) => return Err(e)
+  }
+  let scope_note = match req_str(obj, "scope_note") {
+    Ok(v) => v
+    Err(e) => return Err(e)
+  }
+  let module_name = match req_str(obj, "module_name") {
+    Ok(v) => v
+    Err(e) => return Err(e)
+  }
+  let module_version = match req_str(obj, "module_version") {
+    Ok(v) => v
+    Err(e) => return Err(e)
+  }
+  let zip_path = match req_str(obj, "zip_path") {
+    Ok(v) => v
+    Err(e) => return Err(e)
+  }
+  let tree_path = match req_str(obj, "tree_path") {
+    Ok(v) => v
+    Err(e) => return Err(e)
+  }
+  let consumer_path = match req_str(obj, "consumer_path") {
+    Ok(v) => v
+    Err(e) => return Err(e)
+  }
+  let original_zip_sha256 = match req_str(obj, "original_zip_sha256") {
+    Ok(v) => v
+    Err(e) => return Err(e)
+  }
+  let budget = match req_int(obj, "budget") {
+    Ok(v) => v
+    Err(e) => return Err(e)
+  }
+  let repeat = match req_int(obj, "repeat") {
+    Ok(v) => v
+    Err(e) => return Err(e)
+  }
+  let missing_candidates = match req_str_array(obj, "missing_candidates") {
+    Ok(v) => v
+    Err(e) => return Err(e)
+  }
+  let content_drifted_paths = match req_str_array(obj, "content_drifted_paths") {
+    Ok(v) => v
+    Err(e) => return Err(e)
+  }
+  let excluded_noise_paths = match req_str_array(obj, "excluded_noise_paths") {
+    Ok(v) => v
+    Err(e) => return Err(e)
+  }
+  let rejected_unsafe_paths = match req_str_array(obj, "rejected_unsafe_paths") {
+    Ok(v) => v
+    Err(e) => return Err(e)
+  }
+  let targets_json = match obj.get("targets") {
+    Some(Array(arr)) => arr
+    _ => return Err("missing or non-array field: targets")
+  }
+  let targets : Array[TargetReport] = []
+  for item in targets_json {
+    let tobj = match item {
+      Object(o) => o
+      _ => return Err("target entry must be object")
+    }
+    let target = match req_str(tobj, "target") {
+      Ok(v) => v
+      Err(e) => return Err(e)
+    }
+    let consumer_cmd = match req_str(tobj, "consumer_cmd") {
+      Ok(v) => v
+      Err(e) => return Err(e)
+    }
+    let status_str = match req_str(tobj, "status") {
+      Ok(v) => v
+      Err(e) => return Err(e)
+    }
+    let status = match TargetStatus::from_str(status_str) {
+      Some(s) => s
+      None => return Err("unknown target status: " + status_str)
+    }
+    let detail = match req_str(tobj, "detail") {
+      Ok(v) => v
+      Err(e) => return Err(e)
+    }
+    let recovered_files = match req_str_array(tobj, "recovered_files") {
+      Ok(v) => v
+      Err(e) => return Err(e)
+    }
+    let unconverged_passing_subset = match
+      req_str_array(tobj, "unconverged_passing_subset") {
+      Ok(v) => v
+      Err(e) => return Err(e)
+    }
+    let recovered_zip_sha256 = match req_str(tobj, "recovered_zip_sha256") {
+      Ok(v) => v
+      Err(e) => return Err(e)
+    }
+    let original_exit_code = match req_int(tobj, "original_exit_code") {
+      Ok(v) => v
+      Err(e) => return Err(e)
+    }
+    let original_error_signature = match
+      req_str(tobj, "original_error_signature") {
+      Ok(v) => v
+      Err(e) => return Err(e)
+    }
+    let rollback_verified = match req_bool(tobj, "rollback_verified") {
+      Ok(v) => v
+      Err(e) => return Err(e)
+    }
+    let trials_used = match req_int(tobj, "trials_used") {
+      Ok(v) => v
+      Err(e) => return Err(e)
+    }
+    let cold_installs = match req_int(tobj, "cold_installs") {
+      Ok(v) => v
+      Err(e) => return Err(e)
+    }
+    let repro_commands = match req_str_array(tobj, "repro_commands") {
+      Ok(v) => v
+      Err(e) => return Err(e)
+    }
+    targets.push({
+      target,
+      consumer_cmd,
+      status,
+      detail,
+      recovered_files,
+      unconverged_passing_subset,
+      recovered_zip_sha256,
+      original_exit_code,
+      original_error_signature,
+      rollback_verified,
+      trials_used,
+      cold_installs,
+      repro_commands,
+      trial_log: [],
+    })
+  }
+  Ok({
+    schema_version,
+    tool_version,
+    scope_note,
+    module_name,
+    module_version,
+    zip_path,
+    tree_path,
+    consumer_path,
+    original_zip_sha256,
+    budget,
+    repeat,
+    missing_candidates,
+    content_drifted_paths,
+    excluded_noise_paths,
+    rejected_unsafe_paths,
+    targets,
+  })
+}
+
+///|
+pub fn DiagnosisReport::render_markdown(self : DiagnosisReport) -> String {
+  let sb = StringBuilder()
+  sb.write_string("# MoonPackTrace Diagnosis Report\n\n")
+  sb.write_string("- **Module**: `" + self.module_name + "@" + self.module_version + "`\n")
+  sb.write_string("- **Original ZIP SHA-256**: `" + self.original_zip_sha256 + "`\n")
+  sb.write_string("- **Missing Candidates**: " + self.missing_candidates.length().to_string() + "\n")
+  sb.write_string("- **Content Drifted (not replaced)**: " + self.content_drifted_paths.length().to_string() + "\n")
+  sb.write_string("- **Excluded Noise Paths**: " + self.excluded_noise_paths.length().to_string() + "\n")
+  sb.write_string("- **Rejected Unsafe Paths**: " + self.rejected_unsafe_paths.length().to_string() + "\n")
+  sb.write_string("- **Scope**: " + self.scope_note + "\n\n")
+  if !self.content_drifted_paths.is_empty() {
+    sb.write_string("## Content-Drifted Paths (Negative Control, Not Replaced)\n")
+    for p in self.content_drifted_paths {
+      sb.write_string("- `" + p + "`\n")
+    }
+    sb.write_string("\n")
+  }
+  if !self.rejected_unsafe_paths.is_empty() {
+    sb.write_string("## Rejected Unsafe Paths\n")
+    for p in self.rejected_unsafe_paths {
+      sb.write_string("- `" + p + "`\n")
+    }
+    sb.write_string("\n")
+  }
+  sb.write_string("## Per-Target Results\n\n")
+  for t in self.targets {
+    sb.write_string("### Target `" + t.target + "` — `" + t.status.as_str() + "`\n")
+    sb.write_string("- **Command**: `" + t.consumer_cmd + "`\n")
+    sb.write_string("- **Detail**: " + t.detail + "\n")
+    sb.write_string("- **Trials Used / Cold Installs**: " + t.trials_used.to_string() + " / " + t.cold_installs.to_string() + "\n")
+    sb.write_string("- **Rollback Verified**: `" + t.rollback_verified.to_string() + "`\n")
+    if !t.recovered_zip_sha256.is_empty() {
+      sb.write_string("- **Recovered ZIP SHA-256**: `" + t.recovered_zip_sha256 + "`\n")
+    }
+    if !t.recovered_files.is_empty() {
+      sb.write_string("- **Recovered Files**:\n")
+      for f in t.recovered_files {
+        sb.write_string("  - `" + f + "`\n")
+      }
+    }
+    if !t.unconverged_passing_subset.is_empty() {
+      sb.write_string("- **Unconverged Passing Subset (Budget Exhausted)**:\n")
+      for f in t.unconverged_passing_subset {
+        sb.write_string("  - `" + f + "`\n")
+      }
+    }
+    if !t.repro_commands.is_empty() {
+      sb.write_string("- **Repro Commands**:\n")
+      for cmd in t.repro_commands {
+        sb.write_string("  - `" + cmd + "`\n")
+      }
+    }
+    sb.write_string("\n")
+  }
+  sb.to_string()
+}

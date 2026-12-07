@@ -1,0 +1,312 @@
+///|
+test "sha256 matches standard FIPS 180-4 vectors" {
+  assert_eq(
+    sha256_hex(b""),
+    "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  )
+  assert_eq(
+    sha256_hex(b"abc"),
+    "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+  )
+  assert_eq(
+    sha256_hex(b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"),
+    "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1",
+  )
+}
+
+///|
+test "path normalization rejects unsafe paths and filters noise" {
+  assert_eq(normalize_rel_path("src/a.mbt"), Ok("src/a.mbt"))
+  assert_eq(normalize_rel_path("./src\\sub\\b.mbt"), Ok("src/sub/b.mbt"))
+  assert_true(normalize_rel_path("../secret.txt") is Err(_))
+  assert_true(normalize_rel_path("src/../../etc/passwd") is Err(_))
+  assert_true(normalize_rel_path("/etc/passwd") is Err(_))
+  assert_true(normalize_rel_path("C:\\Windows\\win.ini") is Err(_))
+  assert_true(is_noise_path("_build/native/out.o"))
+  assert_true(is_noise_path(".mooncakes/foo/bar"))
+  assert_true(is_noise_path(".git/HEAD"))
+  assert_false(is_noise_path("src/generated/font_data.mbt"))
+  assert_true(is_safe_tree_target("/tmp/tree", "/tmp/tree/src/a.mbt"))
+  assert_false(is_safe_tree_target("/tmp/tree", "/tmp/tree2/src/a.mbt"))
+  assert_true(is_safe_tree_target("E:\\work\\tree", "e:/work/tree/src/a.mbt"))
+  assert_false(is_safe_tree_target("E:\\work\\tree", "E:\\outside\\secret.txt"))
+}
+
+///|
+test "manifest parser and index jsonl patcher" {
+  let mod_text =
+    #|name = "demo/sample"
+    #|version = "0.2.0"
+    #|import {
+    #|  "moonbitlang/async@0.22.10", // comment
+    #|  "demo/helper@0.1.0",
+    #|}
+  let m = parse_moon_mod(mod_text).unwrap()
+  assert_eq(m.name, "demo/sample")
+  assert_eq(m.version, "0.2.0")
+  assert_eq(m.imports.length(), 2)
+  assert_eq(split_module_name(m.name), Ok(("demo", "sample")))
+  let old_idx = "{\"name\":\"demo/sample\",\"version\":\"0.1.0\",\"checksum\":\"aaa\"}\n{\"name\":\"demo/sample\",\"version\":\"0.2.0\",\"checksum\":\"old\"}\n"
+  let patched = patch_index_jsonl(Some(old_idx), m, "newsha256")
+  assert_true(patched.contains("\"checksum\":\"aaa\""))
+  assert_true(patched.contains("\"checksum\":\"newsha256\""))
+  assert_false(patched.contains("\"checksum\":\"old\""))
+  assert_true(patched.contains("\"demo/helper\":\"0.1.0\""))
+}
+
+///|
+test "archive diff separates missing from content drifted and refuses overwrite" {
+  let base_archive = @zip.Archive::empty()
+  let f1 = @file.File::deflate_of_bytes(b"name = \"demo/a\"\nversion = \"0.1.0\"\n", 0, 34)
+  let m1 = @member.Member::make(@fpath.Fpath("moon.mod"), @member.MemberKind::File(f1), mtime=@member.dos_epoch)
+  let f2 = @file.File::deflate_of_bytes(b"old_bytes", 0, 9)
+  let m2 = @member.Member::make(@fpath.Fpath("src/gen.mbt"), @member.MemberKind::File(f2), mtime=@member.dos_epoch)
+  base_archive.add(m1)
+  base_archive.add(m2)
+  let orig_bytes = base_archive.to_bytes()
+  let snap = inspect_zip_bytes(orig_bytes).unwrap()
+  let tree : Map[String, Bytes] = Map([])
+  tree["moon.mod"] = b"name = \"demo/a\"\nversion = \"0.1.0\"\n"
+  tree["src/gen.mbt"] = b"new_bytes"
+  tree["src/missing_a.mbt"] = b"pub fn a() -> Int { 1 }"
+  tree["src/missing_b.mbt"] = b"pub fn b() -> Int { 2 }"
+  let diff = compute_tree_diff(snap, tree, ["_build/x"], ["tree:link -> /etc"])
+  assert_eq(diff.missing_candidates, ["src/missing_a.mbt", "src/missing_b.mbt"])
+  assert_eq(diff.content_drifted_paths, ["src/gen.mbt"])
+  assert_eq(diff.identical_paths, ["moon.mod"])
+  assert_eq(diff.excluded_noise_paths, ["_build/x"])
+  assert_eq(diff.rejected_unsafe_paths, ["tree:link -> /etc"])
+  // Refuses overwriting drifted existing entry
+  let bad = build_patched_zip(orig_bytes, [("src/gen.mbt", b"new_bytes")])
+  assert_true(bad is Err(_))
+  // Deterministic repack on missing-only additions
+  let (p1, s1) = build_patched_zip(orig_bytes, [
+    ("src/missing_b.mbt", b"pub fn b() -> Int { 2 }"),
+    ("src/missing_a.mbt", b"pub fn a() -> Int { 1 }"),
+  ]).unwrap()
+  let (p2, s2) = build_patched_zip(orig_bytes, [
+    ("src/missing_a.mbt", b"pub fn a() -> Int { 1 }"),
+    ("src/missing_b.mbt", b"pub fn b() -> Int { 2 }"),
+  ]).unwrap()
+  assert_eq(s1, s2)
+  assert_eq(p1, p2)
+}
+
+///|
+test "ddmin recovers dual coupled missing files among decoys and respects budget" {
+  let cands : Array[String] = []
+  for i = 0; i < 20; i = i + 1 {
+    cands.push("src/decoy_" + i.to_string() + ".mbt")
+  }
+  cands.push("src/secret_alpha.mbt")
+  cands.push("src/secret_beta.mbt")
+  let state = DdminState::new(cands, 40)
+  let mut final_res : Array[String] = []
+  while true {
+    match state.next_step() {
+      Probe(sub) => {
+        let has_a = sub.contains("src/secret_alpha.mbt")
+        let has_b = sub.contains("src/secret_beta.mbt")
+        state.record_result(has_a && has_b)
+      }
+      Done(res) => {
+        final_res = res
+        break
+      }
+      BudgetExhausted(_) => fail("unexpected budget exhaustion")
+    }
+  }
+  assert_eq(final_res, ["src/secret_alpha.mbt", "src/secret_beta.mbt"])
+  assert_true(state.probes_used() <= 30)
+
+  // Tight budget must report BudgetExhausted, never Done
+  let tight = DdminState::new(cands, 2)
+  let mut exhausted = false
+  while true {
+    match tight.next_step() {
+      Probe(sub) => {
+        let has_a = sub.contains("src/secret_alpha.mbt")
+        let has_b = sub.contains("src/secret_beta.mbt")
+        tight.record_result(has_a && has_b)
+      }
+      Done(_) => fail("should not finish within budget 2")
+      BudgetExhausted(_) => {
+        exhausted = true
+        break
+      }
+    }
+  }
+  assert_true(exhausted)
+}
+
+///|
+test "diagnostic signature strips temp paths and matches rollback" {
+  let sig1 = extract_error_signature(
+    255,
+    "",
+    "Error at /tmp/run-1/consumer/main.mbt:3:1: unbound ident foo (http://127.0.0.1:51234)\r\nFinished in 0.41s",
+    ["/tmp/run-1/consumer", "/tmp/run-1"],
+  )
+  let sig2 = extract_error_signature(
+    255,
+    "",
+    "Error at E:\\work\\run-9\\consumer\\main.mbt:3:1: unbound ident foo (http://127.0.0.1:60001)\nFinished in 0.88s",
+    ["E:\\work\\run-9\\consumer", "E:\\work\\run-9"],
+  )
+  assert_true(rollback_matches(255, sig1, 255, sig2))
+  assert_false(rollback_matches(255, sig1, 0, sig2))
+}
+
+///|
+test "regression WIN-GPT-61: 45 shared prefix lines + different failure after line 45 must not match" {
+  let prefix = StringBuilder()
+  for i = 0; i < 45; i = i + 1 {
+    prefix.write_string("info: building module step " + i.to_string() + "\n")
+  }
+  let p = prefix.to_string()
+  let sig_a = extract_error_signature(
+    255,
+    "",
+    p + "Error: unbound identifier alpha_fn (12ms)",
+    [],
+  )
+  let sig_b = extract_error_signature(
+    255,
+    "",
+    p + "Error: unbound identifier beta_fn (12ms)",
+    [],
+  )
+  assert_false(rollback_matches(255, sig_a, 255, sig_b))
+  // Error line with duration must NOT be dropped: different error with ms) still differs
+  let sig_c = extract_error_signature(
+    255,
+    "",
+    "Error: timeout exceeded (10ms) in alpha",
+    [],
+  )
+  let sig_d = extract_error_signature(
+    255,
+    "",
+    "Error: timeout exceeded (99ms) in beta",
+    [],
+  )
+  assert_false(rollback_matches(255, sig_c, 255, sig_d))
+  // Same error with only different elapsed time matches
+  let sig_e = extract_error_signature(
+    255,
+    "",
+    "Error: timeout exceeded (10ms) in alpha",
+    [],
+  )
+  let sig_f = extract_error_signature(
+    255,
+    "",
+    "Error: timeout exceeded (42ms) in alpha",
+    [],
+  )
+  assert_true(rollback_matches(255, sig_e, 255, sig_f))
+  // Parallel MSVC .c filename echo order on stdout must not cause false rollback mismatch
+  let sig_m1 = extract_error_signature(
+    1,
+    "openssl.c\nkqueue.c\nruntime.c\n",
+    "Error: [4021] unbound foo",
+    [],
+  )
+  let sig_m2 = extract_error_signature(
+    1,
+    "kqueue.c\nruntime.c\nopenssl.c\n",
+    "Error: [4021] unbound foo",
+    [],
+  )
+  assert_true(rollback_matches(1, sig_m1, 1, sig_m2))
+}
+
+///|
+test "regression WIN-GPT-60/61: reject traversal in module name, version, imports, and registry path" {
+  assert_true(split_module_name("../bad") is Err(_))
+  assert_true(split_module_name("good/..") is Err(_))
+  assert_true(split_module_name("./bad/pkg") is Err(_))
+  assert_true(split_module_name("bad\\owner/pkg") is Err(_))
+  assert_true(validate_version_str("../0.1.0") is Err(_))
+  assert_true(validate_version_str("0.1.0/../../x") is Err(_))
+  assert_true(
+    parse_moon_mod("name = \"../bad\"\nversion = \"0.1.0\"\n") is Err(_),
+  )
+  assert_true(
+    parse_moon_mod(
+      "name = \"ok/pkg\"\nversion = \"0.1.0\"\nimport { \"../evil@0.1.0\" }\n",
+    ) is Err(_),
+  )
+  assert_true(validate_registry_zip_rel_path("../etc/passwd.zip") is Err(_))
+  assert_true(validate_registry_zip_rel_path("a/b/../0.1.0.zip") is Err(_))
+  assert_eq(
+    validate_registry_zip_rel_path("demo/pkg/0.1.0.zip"),
+    Ok(("demo", "pkg", "0.1.0")),
+  )
+}
+
+///|
+test "regression WIN-GPT-60/61: reject duplicate or normalized-colliding ZIP entries" {
+  let a = @zip.Archive::empty()
+  let f_mod = @file.File::deflate_of_bytes(b"name = \"demo/dup\"\nversion = \"0.1.0\"\n", 0, 36)
+  a.add(@member.Member::make(@fpath.Fpath("moon.mod"), @member.MemberKind::File(f_mod), mtime=@member.dos_epoch))
+  let f1 = @file.File::deflate_of_bytes(b"v1", 0, 2)
+  let f2 = @file.File::deflate_of_bytes(b"v2", 0, 2)
+  a.add(@member.Member::make(@fpath.Fpath("src/x.mbt"), @member.MemberKind::File(f1), mtime=@member.dos_epoch))
+  a.add(@member.Member::make(@fpath.Fpath("src/./x.mbt"), @member.MemberKind::File(f2), mtime=@member.dos_epoch))
+  let snap = inspect_zip_bytes(a.to_bytes()).unwrap()
+  assert_false(snap.unsafe_paths.is_empty())
+  assert_true(build_patched_zip(a.to_bytes(), [("src/new.mbt", b"ok")]) is Err(_))
+
+  // Real ZIP containing parent traversal `../evil.mbt` must also be flagged unsafe
+  let (trav_bytes, _) = build_zip_from_entries([
+    ("moon.mod", b"name = \"demo/trav\"\nversion = \"0.1.0\"\n"),
+    ("../evil.mbt", b"bad"),
+  ]).unwrap()
+  let trav_snap = inspect_zip_bytes(trav_bytes).unwrap()
+  assert_false(trav_snap.unsafe_paths.is_empty())
+  assert_true(build_patched_zip(trav_bytes, [("src/a.mbt", b"ok")]) is Err(_))
+}
+
+///|
+test "report json roundtrip preserves fields" {
+  let rep : DiagnosisReport = {
+    schema_version: "1.0",
+    tool_version: "0.1.0",
+    scope_note: "fixed case only",
+    module_name: "demo/pkg",
+    module_version: "0.1.0",
+    zip_path: "pkg.zip",
+    tree_path: "tree",
+    consumer_path: "consumer",
+    original_zip_sha256: "abc123",
+    budget: 40,
+    repeat: 2,
+    missing_candidates: ["a.mbt", "b.mbt"],
+    content_drifted_paths: ["gen.mbt"],
+    excluded_noise_paths: ["_build/x"],
+    rejected_unsafe_paths: [],
+    targets: [
+      {
+        target: "wasm-gc",
+        consumer_cmd: "moon run . --target wasm-gc",
+        status: Recovered,
+        detail: "ok",
+        recovered_files: ["a.mbt", "b.mbt"],
+        unconverged_passing_subset: [],
+        recovered_zip_sha256: "def456",
+        original_exit_code: 255,
+        original_error_signature: "exit=255\nunbound",
+        rollback_verified: true,
+        trials_used: 5,
+        cold_installs: 10,
+        repro_commands: ["moonpacktrace replay --report report.json"],
+        trial_log: [],
+      },
+    ],
+  }
+  let text = rep.to_json_string()
+  let parsed = parse_report_json(text).unwrap()
+  assert_eq(parsed, rep)
+  assert_eq(parsed.overall_exit_code(), 0)
+}
