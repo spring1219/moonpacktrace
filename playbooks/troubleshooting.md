@@ -20,6 +20,38 @@
 - **场景**：在 `moon 0.1.20261119`（Windows）编译引入 `moonbitlang/x@0.5.10` 的项目时依赖解析失败。
 - **原因**：`moonbitlang/x@0.5.10` 引入了更高版本核心库的 `moonbitlang/core/simd`。
 - **✅ 解法**：不依赖 `moonbitlang/x/crypto`，在 `src/core/sha256.mbt` 内置零依赖纯 MoonBit SHA-256，核心外部依赖仅锁定 `moonbitlang/async@0.22.10` 与 `bobzhang/zip@0.1.4`。
-- **验证**：`moon 0.1.20261119`（Windows Native）与 `moon 0.1.20261126`（Linux）均正常解析依赖并编译。
+- **验证**：`moon 0.1.20261119`（Windows Native）与 `moon 0.1.20261126`（Linux Native / `wasm-gc`）均零警告通过编译与全量测试。
 - **❌ 避免**：引入仅在最新单日工具链可用的实验包导致跨机无法复现。
+- **日期**：2026-12-06
+
+### Windows 下 `@fs.rmdir(..., allow_missing=true)` 对缺失父目录抛出 `The system cannot find the path specified`
+- **场景**：在 Windows Native 运行 `moonbitlang/async/fs` 的 `@fs.rmdir(path, recursive=true, allow_missing=true)` 清理尚未创建父目录的路径时抛出 `OSError`。
+- **原因**：Windows 将缺失父目录返回 `ERROR_PATH_NOT_FOUND`，未被 `allow_missing` 当作普通不存在忽略。
+- **✅ 解法**：封装 `safe_rmdir`，先以 `@fs.exists` 检查，再在 `try ... catch { _ => () }` 内调用 `@fs.rmdir`。
+- **验证**：Windows Native 与 Linux Native 全量 19/19 测试清理路径均零异常。
+- **❌ 避免**：直接依赖 `ignore(@fs.rmdir(..., allow_missing=true))` 吞掉异常（`ignore` 不捕获 `raise` 错误）。
+- **日期**：2026-12-06
+
+### `moonbitlang/async/http` 回环服务器在 `with_task_group` 退出时挂起
+- **场景**：进程内回环 HTTP 注册表使用 `@http.Server::run_forever` 服务 `moon` 客户端下载 ZIP 后，主逻辑完成但 `with_task_group` 阻塞不返回。
+- **原因**：HTTP/1.1 Keep-Alive 连接未关闭且在任务组内提前调用 `server.close()` 干扰协程取消。
+- **✅ 解法**：响应头显式附带 `Connection: close`，在 `with_task_group` 内用 `group.spawn_bg(no_wait=true, allow_failure=true, ...)` 运行 `server.run_forever`，待 `with_task_group` 返回后再调用 `server.close()`。
+- **验证**：单次验收测试从无限挂起降为 3.5 秒完成，双平台 19/19 测试无挂起。
+- **❌ 避免**：在 `with_task_group` 体内先 `server.close()` 或省略 `Connection: close`。
+- **日期**：2026-12-06
+
+### 子进程 `MOON_HOME` 相对路径与宿主不可写 `%TEMP%` 导致回退联网或 `cl.exe` 失败
+- **场景**：以相对路径传入 `--work-dir` 导致子进程 `moon` 在 `cwd` 切换后找不到 `MOON_HOME/config.json` 而回退克隆官方索引；或宿主 `%TEMP%` 不可写导致 Windows MSVC `cl.exe` 编译 runtime 失败。
+- **原因**：相对 `MOON_HOME` 随子进程工作目录漂移；Windows `cl.exe` 依赖可写的 `TEMP`/`TMP`。
+- **✅ 解法**：`create_work_root` 始终通过 `@fs.realpath` 规范为绝对路径并去除 Windows `\\?\` 前缀，且每轮试验创建独立 `<trial_dir>/tmp` 注入 `TEMP`/`TMP`/`TMPDIR` 环境变量。
+- **验证**：Windows Native 与 Linux Native 双目标（`wasm-gc` + `native`）离线回环消费 19/19 全通过。
+- **❌ 避免**：向隔离 `moon` 子进程传递相对路径 `MOON_HOME` 或共享宿主 `%TEMP%`。
+- **日期**：2026-12-06
+
+### Windows Native `cl.exe` 并行编译 runtime 向 stdout 乱序打印裸 `.c` 文件名导致错误签名假抖动
+- **场景**：同一缺失文件包在 Windows `--target native` 下连续两次基线编译均报相同 `[4021]` 错误，但 `stdout` 中 `openssl.c`/`kqueue.c` 出现顺序随并行线程变化，误触发 `FLAKY_ORACLE`。
+- **原因**：MSVC `cl.exe` 编译每个 C runtime 源文件都会向 stdout 打印无序的裸文件名，直接拼入哈希会引入非确定性噪声。
+- **✅ 解法**：在 `src/core/diagnostic.mbt` 中仅过滤裸单 token `*.c` 文件名行及 MSVC `Creating library `/`正在创建库 ` 链接提示行，其余全部输出（不截断行）完整归一化后做 SHA-256 摘要。
+- **验证**：新增单元测试覆盖平行 `.c` 顺序与 45 行共享前缀后不同失败，Windows/Linux Native 双目标 `acceptance 1` 稳定 `RECOVERED`。
+- **❌ 避免**：截断长错误输出或粗暴丢弃整段 stdout/含耗时关键词的错误行。
 - **日期**：2026-12-06

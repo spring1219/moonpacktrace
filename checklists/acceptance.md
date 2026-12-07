@@ -1,14 +1,14 @@
 # 验收清单 — MoonPackTrace（一期 `MPT-01`）
 
-- [ ] **双漏件 + 高噪诱饵**：未知双漏件（仅报未绑定符号，不泄露路径）+ 诱饵文件，自动恢复并经复跑与撤回校验通过（退出码 `0`）
-- [ ] **正常包基线**：原 ZIP 本身通过消费，立即返回 `ORIGINAL_ALREADY_PASSES`（退出码 `10`），不执行无效缩减
-- [ ] **全补仍失败**：缺失文件全量回填后仍失败，返回 `FULL_BACKFILL_FAILED`（退出码 `11`），不宣称非漏件根因
-- [ ] **同路径漂移不替换**：ZIP 内同路径内容过期时仅在 `content_drifted_paths` 列出，不覆盖原 ZIP 成员
-- [ ] **越界路径拦截**：ZIP 或树中的 `..` / 绝对路径 / 逃逸符号链接被检测并安全拒绝或隔离，不读取/写入树外路径
-- [ ] **预算耗尽诚实返回**：极小 `--budget` 中止时返回 `BUDGET_EXHAUSTED`（退出码 `12`），绝不报 `RECOVERED`
-- [ ] **非确定性抖动拦截**：同一包多次运行结果不一致时返回 `FLAKY_ORACLE`（退出码 `13`），绝不报 `RECOVERED`
-- [ ] **撤回校验失败拦截**：撤回至原包后未重现同特征错误时返回 `ROLLBACK_CHECK_FAILED`（退出码 `14`），且正常撤回时正确去除临时路径差异
-- [ ] **基础设施/未消费目标包区分**：目标 ZIP 未被消费或消费命令配置错误时返回 `2`（非用例失败）
-- [ ] **真实依赖与传递依赖**：通过进程内回环注册表安装，校验 ZIP SHA-256，支持传递依赖与显式 `wasm-gc`/`native` 逐目标报告
-- [ ] **`replay` 独立复验与摘要拒假**：原报告复验通过；篡改原包或报告摘要时 `replay` 明确拒绝（非零退出）
-- [ ] **代码与文档质量**：`moon check --deny-warn`、`moon test` 全绿；`README.md` 含仅运行可信消费代码安全提醒且仓库零私人路径/缓存
+- [x] **双漏件 + 高噪诱饵**：未知双漏件（仅报未绑定符号，不泄露路径）+ 20 诱饵 + `_build` 噪声，在 `wasm-gc` 与 `native` 双目标下自动恢复并经复跑与撤回校验通过（退出码 `0`）—— `runner_wbtest.mbt` `acceptance 1`
+- [x] **正常包基线**：原 ZIP 本身通过消费，立即返回 `ORIGINAL_ALREADY_PASSES`（退出码 `10`），0 次搜索探测 —— `runner_wbtest.mbt` `acceptance 2`
+- [x] **全补仍失败**：缺失文件全量回填后仍失败，返回 `FULL_BACKFILL_FAILED`（退出码 `11`），不宣称非漏件根因 —— `runner_wbtest.mbt` `acceptance 3`
+- [x] **同路径漂移不替换**：ZIP 内同路径内容过期时仅在 `content_drifted_paths` 列出，不覆盖原 ZIP 成员 —— `core_wbtest.mbt` + `runner_wbtest.mbt` `acceptance 4`
+- [x] **越界路径拦截**：ZIP 中 `../` 穿越与规范化重名碰撞（`src/x.mbt` vs `src/./x.mbt`）、模块名/版本/HTTP 路径穿越、以及树中真实逃逸符号链接均被安全拒绝（退出码 `15`） —— `core_wbtest.mbt` + `runner_wbtest.mbt` `acceptance 5`
+- [x] **预算耗尽诚实返回**：极小 `--budget 1` 中止时返回 `BUDGET_EXHAUSTED`（退出码 `12`），`recovered_files` 为空，绝不报 `RECOVERED` —— `core_wbtest.mbt` + `runner_wbtest.mbt` `acceptance 6`
+- [x] **非确定性抖动拦截**：同一包多次运行结果不一致时返回 `FLAKY_ORACLE`（退出码 `13`），绝不报 `RECOVERED` —— `runner_wbtest.mbt` `acceptance 7`
+- [x] **撤回校验失败拦截与特征归一化**：撤回至原包后未重现原错返回 `ROLLBACK_CHECK_FAILED`（退出码 `14`）；完整输出哈希覆盖 45+ 行后差异、保留含耗时错误行、自动去除临时路径与 MSVC 并行 `.c` 噪声 —— `core_wbtest.mbt` + `runner_wbtest.mbt` `acceptance 7`
+- [x] **基础设施/未消费目标包区分**：目标 ZIP 未被消费返回 `INFRA_ERROR`（退出码 `2`） —— `runner_wbtest.mbt` `acceptance 8`
+- [x] **真实依赖与传递依赖**：进程内回环 HTTP 注册表真实安装并由 `moon` 强校验 SHA-256，支持传递依赖缓存/转发与显式 `wasm-gc`/`native` 逐目标报告 —— `runner_wbtest.mbt` `acceptance 1, 9`
+- [x] **`replay` 独立复验、摘要拒假与自定义命令信任门控**：正常报告 `REPLAY PASS`；篡改摘要或含未信任自定义命令时明确拒绝（退出码 `2`） —— `runner_wbtest.mbt` `acceptance 1`
+- [x] **代码、构建与仓库卫生**：Windows Native (`moon 0.1.20261119`) 19/19 与 Linux WSL Native (`moon 0.1.20261126`) 19/19 + `src/core` `wasm-gc` 10/10 均通过 `--deny-warn`；双端 Release CLI 可直接运行；`README.md` 含安全提醒且 `HEAD` 零私人路径/缓存

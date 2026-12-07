@@ -1,16 +1,16 @@
 # 项目状态 STATE — moonpacktrace
 
 - 项目：moonpacktrace（`MPT-01` 一期）
-- 阶段：P3 脚手架与核心开发启动
+- 阶段：P5 一期开发与独立自审完成（待复核与后续优化）
 - 分支：`agy/mpt-01`
 - 最后更新：2026-12-06 by WIN-AGY
 
 ## 当前
 
-- 进行中：[T-001] 完成 P0–P2 文档与骨架初始化，进入 [T-002] `src/core` 核心模块实现
-- 下一步：实现 `src/core`（SHA-256、安全过滤、ZIP 差集/重打包、ddmin、诊断归一化、报告）并跑通单测
-- 阻塞：无（WSL2 本地缺系统 `gcc`，Native 编译与集成测试通过同机 Windows `moon.exe` 及后续独立工具链验证；`src/core` 兼顾 `wasm-gc` 与 `native`）
+- 进行中：无（`MPT-01` 全部任务 T-001 至 T-006 已完成并自审通过）
+- 下一步：等待人类指令或 `WIN-GPT` 恢复额度后执行盲测/对照评审及二期优化，终验后统一上传 GitHub
+- 阻塞：无（`WIN-GPT` 与 `LNX-GPT` 当前额度暂停）
 
 ## 上下文提示（给下一棒 Agent）
 
-- `WIN-AGY` 独占 `moonpacktrace/`（分支 `agy/mpt-01`），本轮仅本地提交严禁推 GitHub；`WIN-GPT` 在独立 `moonpacktrace-review/` 验收。
+- `WIN-AGY` 已在 `agy/mpt-01` 完成纯 MoonBit Native 一期交付并修复 `#WIN-GPT-59/60/61` 全部反例，Windows Native 与 Linux Native 均 19/19 全绿、CLI 冒烟通过，本轮仅本地提交未推 GitHub。
