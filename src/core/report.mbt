@@ -75,6 +75,7 @@ pub(all) struct TargetReport {
   status : TargetStatus
   detail : String
   recovered_files : Array[String]
+  replaced_drifted_files : Array[String]
   unconverged_passing_subset : Array[String]
   recovered_zip_sha256 : String
   original_exit_code : Int
@@ -91,6 +92,7 @@ pub(all) struct TargetReport {
 pub(all) struct DiagnosisReport {
   schema_version : String
   tool_version : String
+  diagnosis_mode : String
   scope_note : String
   module_name : String
   module_version : String
@@ -104,6 +106,7 @@ pub(all) struct DiagnosisReport {
   content_drifted_paths : Array[String]
   excluded_noise_paths : Array[String]
   rejected_unsafe_paths : Array[String]
+  packaging_clues : Array[PackagingClue]
   targets : Array[TargetReport]
 }
 
@@ -131,6 +134,18 @@ fn trial_to_json(t : TrialRecord) -> Json {
 }
 
 ///|
+///|
+fn clue_to_json(c : PackagingClue) -> Json {
+  let obj : Map[String, Json] = Map([])
+  obj["path"] = Json::string(c.path)
+  obj["clue_kind"] = Json::string(c.clue_kind)
+  obj["source_file"] = Json::string(c.source_file)
+  obj["rule"] = Json::string(c.rule)
+  obj["note"] = Json::string(c.note)
+  Json::object(obj)
+}
+
+///|
 fn target_report_to_json(r : TargetReport) -> Json {
   let obj : Map[String, Json] = Map([])
   obj["target"] = Json::string(r.target)
@@ -139,6 +154,7 @@ fn target_report_to_json(r : TargetReport) -> Json {
   obj["exit_code"] = Json::number(r.status.exit_code().to_double())
   obj["detail"] = Json::string(r.detail)
   obj["recovered_files"] = str_array_to_json(r.recovered_files)
+  obj["replaced_drifted_files"] = str_array_to_json(r.replaced_drifted_files)
   obj["unconverged_passing_subset"] = str_array_to_json(
     r.unconverged_passing_subset,
   )
@@ -162,6 +178,7 @@ pub fn DiagnosisReport::to_json_value(self : DiagnosisReport) -> Json {
   let obj : Map[String, Json] = Map([])
   obj["schema_version"] = Json::string(self.schema_version)
   obj["tool_version"] = Json::string(self.tool_version)
+  obj["diagnosis_mode"] = Json::string(self.diagnosis_mode)
   obj["scope_note"] = Json::string(self.scope_note)
   obj["module_name"] = Json::string(self.module_name)
   obj["module_version"] = Json::string(self.module_version)
@@ -175,6 +192,11 @@ pub fn DiagnosisReport::to_json_value(self : DiagnosisReport) -> Json {
   obj["content_drifted_paths"] = str_array_to_json(self.content_drifted_paths)
   obj["excluded_noise_paths"] = str_array_to_json(self.excluded_noise_paths)
   obj["rejected_unsafe_paths"] = str_array_to_json(self.rejected_unsafe_paths)
+  let clues_arr : Array[Json] = []
+  for c in self.packaging_clues {
+    clues_arr.push(clue_to_json(c))
+  }
+  obj["packaging_clues"] = Json::array(clues_arr)
   let targets_arr : Array[Json] = []
   for t in self.targets {
     targets_arr.push(target_report_to_json(t))
@@ -267,6 +289,11 @@ pub fn parse_report_json(text : String) -> Result[DiagnosisReport, String] {
     Ok(v) => v
     Err(e) => return Err(e)
   }
+  let diagnosis_mode = match obj.get("diagnosis_mode") {
+    Some(String(s)) => s
+    None => "missing-only"
+    _ => return Err("non-string field: diagnosis_mode")
+  }
   let scope_note = match req_str(obj, "scope_note") {
     Ok(v) => v
     Err(e) => return Err(e)
@@ -319,6 +346,39 @@ pub fn parse_report_json(text : String) -> Result[DiagnosisReport, String] {
     Ok(v) => v
     Err(e) => return Err(e)
   }
+  let packaging_clues : Array[PackagingClue] = []
+  match obj.get("packaging_clues") {
+    None => ()
+    Some(Array(arr)) =>
+      for item in arr {
+        let cobj = match item {
+          Object(o) => o
+          _ => return Err("packaging_clues entry must be object")
+        }
+        let path = match req_str(cobj, "path") {
+          Ok(v) => v
+          Err(e) => return Err(e)
+        }
+        let clue_kind = match req_str(cobj, "clue_kind") {
+          Ok(v) => v
+          Err(e) => return Err(e)
+        }
+        let source_file = match req_str(cobj, "source_file") {
+          Ok(v) => v
+          Err(e) => return Err(e)
+        }
+        let rule = match req_str(cobj, "rule") {
+          Ok(v) => v
+          Err(e) => return Err(e)
+        }
+        let note = match req_str(cobj, "note") {
+          Ok(v) => v
+          Err(e) => return Err(e)
+        }
+        packaging_clues.push({ path, clue_kind, source_file, rule, note })
+      }
+    _ => return Err("non-array field: packaging_clues")
+  }
   let targets_json = match obj.get("targets") {
     Some(Array(arr)) => arr
     _ => return Err("missing or non-array field: targets")
@@ -352,6 +412,14 @@ pub fn parse_report_json(text : String) -> Result[DiagnosisReport, String] {
     let recovered_files = match req_str_array(tobj, "recovered_files") {
       Ok(v) => v
       Err(e) => return Err(e)
+    }
+    let replaced_drifted_files = match tobj.get("replaced_drifted_files") {
+      None => []
+      Some(_) =>
+        match req_str_array(tobj, "replaced_drifted_files") {
+          Ok(v) => v
+          Err(e) => return Err(e)
+        }
     }
     let unconverged_passing_subset = match
       req_str_array(tobj, "unconverged_passing_subset") {
@@ -393,6 +461,7 @@ pub fn parse_report_json(text : String) -> Result[DiagnosisReport, String] {
       status,
       detail,
       recovered_files,
+      replaced_drifted_files,
       unconverged_passing_subset,
       recovered_zip_sha256,
       original_exit_code,
@@ -407,6 +476,7 @@ pub fn parse_report_json(text : String) -> Result[DiagnosisReport, String] {
   Ok({
     schema_version,
     tool_version,
+    diagnosis_mode,
     scope_note,
     module_name,
     module_version,
@@ -420,6 +490,7 @@ pub fn parse_report_json(text : String) -> Result[DiagnosisReport, String] {
     content_drifted_paths,
     excluded_noise_paths,
     rejected_unsafe_paths,
+    packaging_clues,
     targets,
   })
 }
@@ -429,6 +500,7 @@ pub fn DiagnosisReport::render_markdown(self : DiagnosisReport) -> String {
   let sb = StringBuilder()
   sb.write_string("# MoonPackTrace Diagnosis Report\n\n")
   sb.write_string("- **Module**: `" + self.module_name + "@" + self.module_version + "`\n")
+  sb.write_string("- **Diagnosis Mode**: `" + self.diagnosis_mode + "`\n")
   sb.write_string("- **Original ZIP SHA-256**: `" + self.original_zip_sha256 + "`\n")
   sb.write_string("- **Missing Candidates**: " + self.missing_candidates.length().to_string() + "\n")
   sb.write_string("- **Content Drifted (not replaced)**: " + self.content_drifted_paths.length().to_string() + "\n")
@@ -460,8 +532,14 @@ pub fn DiagnosisReport::render_markdown(self : DiagnosisReport) -> String {
       sb.write_string("- **Recovered ZIP SHA-256**: `" + t.recovered_zip_sha256 + "`\n")
     }
     if !t.recovered_files.is_empty() {
-      sb.write_string("- **Recovered Files**:\n")
+      sb.write_string("- **Recovered Missing Files**:\n")
       for f in t.recovered_files {
+        sb.write_string("  - `" + f + "`\n")
+      }
+    }
+    if !t.replaced_drifted_files.is_empty() {
+      sb.write_string("- **Replaced Drifted Files**:\n")
+      for f in t.replaced_drifted_files {
         sb.write_string("  - `" + f + "`\n")
       }
     }
@@ -476,6 +554,25 @@ pub fn DiagnosisReport::render_markdown(self : DiagnosisReport) -> String {
       for cmd in t.repro_commands {
         sb.write_string("  - `" + cmd + "`\n")
       }
+    }
+    sb.write_string("\n")
+  }
+  if !self.packaging_clues.is_empty() {
+    sb.write_string("## Read-Only Packaging Clues (Heuristic Hints)\n\n")
+    for c in self.packaging_clues {
+      sb.write_string(
+        "- `" +
+        c.path +
+        "` [" +
+        c.clue_kind +
+        " via `" +
+        c.source_file +
+        "` rule `" +
+        c.rule +
+        "`]: " +
+        c.note +
+        "\n",
+      )
     }
     sb.write_string("\n")
   }

@@ -143,6 +143,7 @@ async test "acceptance 1: dual missing + 20 decoys on wasm-gc and native + repla
     timeout_ms: 120000,
     strict_unsafe_paths: true,
     keep_work: false,
+    allow_drift_replace: false,
   }
   let report = run_diagnose(cfg).unwrap()
   assert_eq(report.overall_exit_code(), 0)
@@ -227,6 +228,7 @@ async test "acceptance 2: healthy original ZIP returns ORIGINAL_ALREADY_PASSES (
     timeout_ms: 120000,
     strict_unsafe_paths: true,
     keep_work: false,
+    allow_drift_replace: false,
   }
   let report = run_diagnose(cfg).unwrap()
   assert_eq(report.overall_exit_code(), 10)
@@ -259,6 +261,7 @@ async test "acceptance 3: full backfill still fails returns FULL_BACKFILL_FAILED
     timeout_ms: 120000,
     strict_unsafe_paths: true,
     keep_work: false,
+    allow_drift_replace: false,
   }
   let report = run_diagnose(cfg).unwrap()
   assert_eq(report.overall_exit_code(), 11)
@@ -291,6 +294,7 @@ async test "acceptance 4: content-drifted stale file is reported and NOT replace
     timeout_ms: 120000,
     strict_unsafe_paths: true,
     keep_work: false,
+    allow_drift_replace: false,
   }
   let report = run_diagnose(cfg).unwrap()
   assert_eq(report.content_drifted_paths, ["part_x.mbt"])
@@ -332,6 +336,7 @@ async test "acceptance 5: unsafe path traversal and colliding ZIP entries reject
     timeout_ms: 120000,
     strict_unsafe_paths: true,
     keep_work: false,
+    allow_drift_replace: false,
   }
   let report = run_diagnose(cfg).unwrap()
   assert_eq(report.overall_exit_code(), 15)
@@ -380,6 +385,7 @@ async test "acceptance 6: tight budget returns BUDGET_EXHAUSTED (exit 12), never
     timeout_ms: 120000,
     strict_unsafe_paths: true,
     keep_work: false,
+    allow_drift_replace: false,
   }
   let report = run_diagnose(cfg).unwrap()
   assert_eq(report.overall_exit_code(), 12)
@@ -466,6 +472,7 @@ async test "acceptance 7: flaky oracle (exit 13) and rollback failure (exit 14) 
     timeout_ms: 120000,
     strict_unsafe_paths: true,
     keep_work: false,
+    allow_drift_replace: false,
   }
   let rep_flaky = run_diagnose(cfg_flaky).unwrap()
   assert_eq(rep_flaky.overall_exit_code(), 13)
@@ -520,6 +527,7 @@ async test "acceptance 7: flaky oracle (exit 13) and rollback failure (exit 14) 
     timeout_ms: 120000,
     strict_unsafe_paths: true,
     keep_work: false,
+    allow_drift_replace: false,
   }
   let rep_rb = run_diagnose(cfg_rb).unwrap()
   assert_eq(rep_rb.overall_exit_code(), 14)
@@ -568,6 +576,7 @@ async test "acceptance 8: unconsumed target package returns INFRA_ERROR (exit 2)
     timeout_ms: 120000,
     strict_unsafe_paths: true,
     keep_work: false,
+    allow_drift_replace: false,
   }
   let report = run_diagnose(cfg).unwrap()
   assert_eq(report.overall_exit_code(), 2)
@@ -651,6 +660,7 @@ async test "acceptance 9: transitive dependency served via local upstream-cache"
     timeout_ms: 120000,
     strict_unsafe_paths: true,
     keep_work: false,
+    allow_drift_replace: false,
   }
   let report = run_diagnose(cfg).unwrap()
   assert_eq(report.overall_exit_code(), 0)
@@ -715,11 +725,187 @@ async test "acceptance 10: host MOON_REGISTRY_API=1 is isolated to MOON_REGISTRY
     timeout_ms: 120000,
     strict_unsafe_paths: true,
     keep_work: false,
+    allow_drift_replace: false,
   }
   let report = run_diagnose(cfg).unwrap()
   assert_eq(report.overall_exit_code(), 0)
   assert_eq(report.targets[0].status, @core.TargetStatus::Recovered)
   assert_eq(report.targets[0].recovered_files, ["secret_k.mbt"])
   assert_true(report.targets[0].rollback_verified)
+  safe_rmdir(root)
+}
+
+///|
+async test "acceptance 11: opt-in missing-or-drifted mode recovers drifted + missing files and passes replay" {
+  let root = make_test_root("mpt-acc11-")
+  let tree_dir = join_path(root, "tree")
+  let consumer_dir = join_path(root, "consumer")
+  let zip_path = join_path(root, "drifted_pkg.zip")
+  @fs.mkdir(tree_dir, recursive=true, allow_exist=true)
+  @fs.mkdir(consumer_dir, recursive=true, allow_exist=true)
+
+  let mod_s = "name = \"demo/driftpkg\"\nversion = \"0.1.0\"\n"
+  write_text(join_path(tree_dir, "moon.mod"), mod_s)
+  write_text(join_path(tree_dir, "moon.pkg"), "")
+  write_text(
+    join_path(tree_dir, "entry.mbt"),
+    "pub fn sum() -> Int { stale_part() + missing_part() }\n",
+  )
+  write_text(join_path(tree_dir, "stale_gen.mbt"), "fn stale_part() -> Int { 30 }\n")
+  write_text(join_path(tree_dir, "missing_gen.mbt"), "fn missing_part() -> Int { 12 }\n")
+  write_text(join_path(tree_dir, "decoy_drift.mbt"), "fn unused_d() -> Int { 1 }\n")
+
+  // ZIP has stale_gen.mbt with OLD bytes (returns 0 instead of 30) and omits missing_gen.mbt
+  let (zb, _) = @core.build_zip_from_entries([
+    ("moon.mod", str_to_bytes(mod_s)),
+    ("moon.pkg", str_to_bytes("")),
+    ("entry.mbt", str_to_bytes("pub fn sum() -> Int { stale_part() + missing_part() }\n")),
+    ("stale_gen.mbt", str_to_bytes("fn stale_part() -> Int { 0 }\n")),
+  ]).unwrap()
+  write_bytes(zip_path, zb)
+
+  write_text(
+    join_path(consumer_dir, "moon.mod"),
+    "name = \"demo/drift_app\"\nversion = \"0.1.0\"\nimport { \"demo/driftpkg@0.1.0\" }\n",
+  )
+  write_text(
+    join_path(consumer_dir, "moon.pkg"),
+    "import { \"demo/driftpkg\" }\npkgtype(kind: \"executable\")\n",
+  )
+  write_text(
+    join_path(consumer_dir, "main.mbt"),
+    "fn main { if @driftpkg.sum() != 42 { abort(\"wrong sum\") }; println(\"42\") }\n",
+  )
+
+  // Default missing-only mode MUST fail full backfill without overwriting stale_gen.mbt
+  let cfg_default : RunConfig = {
+    zip_path,
+    tree_path: tree_dir,
+    consumer_path: consumer_dir,
+    targets: ["wasm-gc"],
+    consumer_cmd_template: "moon run . --target {target}",
+    budget: 20,
+    repeat: 1,
+    upstream_url: "offline",
+    upstream_cache_dir: None,
+    work_dir: None,
+    out_dir: join_path(root, "out_default"),
+    timeout_ms: 120000,
+    strict_unsafe_paths: true,
+    keep_work: false,
+    allow_drift_replace: false,
+  }
+  let rep_default = run_diagnose(cfg_default).unwrap()
+  assert_eq(rep_default.overall_exit_code(), 11)
+  assert_eq(rep_default.targets[0].status, @core.TargetStatus::FullBackfillFailed)
+  assert_eq(rep_default.content_drifted_paths, ["stale_gen.mbt"])
+
+  // Opt-in missing-or-drifted mode recovers BOTH missing_gen.mbt and stale_gen.mbt and passes replay!
+  let out_drift = join_path(root, "out_drift")
+  let cfg_drift : RunConfig = {
+    zip_path,
+    tree_path: tree_dir,
+    consumer_path: consumer_dir,
+    targets: ["wasm-gc"],
+    consumer_cmd_template: "moon run . --target {target}",
+    budget: 20,
+    repeat: 2,
+    upstream_url: "offline",
+    upstream_cache_dir: None,
+    work_dir: None,
+    out_dir: out_drift,
+    timeout_ms: 120000,
+    strict_unsafe_paths: true,
+    keep_work: false,
+    allow_drift_replace: true,
+  }
+  let rep_drift = run_diagnose(cfg_drift).unwrap()
+  assert_eq(rep_drift.overall_exit_code(), 0)
+  assert_eq(rep_drift.diagnosis_mode, "missing-or-drifted")
+  assert_eq(rep_drift.targets[0].status, @core.TargetStatus::Recovered)
+  assert_eq(rep_drift.targets[0].recovered_files, ["missing_gen.mbt"])
+  assert_eq(rep_drift.targets[0].replaced_drifted_files, ["stale_gen.mbt"])
+  assert_true(rep_drift.targets[0].rollback_verified)
+
+  let rep_path = join_path(out_drift, "report.json")
+  let (rc, msg) = run_replay(rep_path, Some(2), "offline", None, None, 120000)
+  assert_eq(rc, 0)
+  assert_true(msg.contains("REPLAY PASS"))
+  safe_rmdir(root)
+}
+
+///|
+async test "acceptance 12: packaging clues recorded in report for gitignore and pre-build generated files" {
+  let root = make_test_root("mpt-acc12-")
+  let tree_dir = join_path(root, "tree")
+  let consumer_dir = join_path(root, "consumer")
+  let zip_path = join_path(root, "clue_pkg.zip")
+  @fs.mkdir(tree_dir, recursive=true, allow_exist=true)
+  @fs.mkdir(consumer_dir, recursive=true, allow_exist=true)
+
+  let mod_s = "name = \"demo/cluepkg\"\nversion = \"0.1.0\"\n"
+  let pkg_s = "options(\n  \"pre-build\": [{\"input\": [], \"output\": [\"table_gen.mbt\"], \"command\": \"echo gen\"}],\n)\n"
+  write_text(join_path(tree_dir, "moon.mod"), mod_s)
+  write_text(join_path(tree_dir, "moon.pkg"), pkg_s)
+  write_text(join_path(tree_dir, ".gitignore"), "*_gen.mbt\n")
+  write_text(join_path(tree_dir, "api.mbt"), "pub fn v() -> Int { gen_val() }\n")
+  write_text(join_path(tree_dir, "table_gen.mbt"), "fn gen_val() -> Int { 77 }\n")
+
+  let (zb, _) = @core.build_zip_from_entries([
+    ("moon.mod", str_to_bytes(mod_s)),
+    ("moon.pkg", str_to_bytes(pkg_s)),
+    ("api.mbt", str_to_bytes("pub fn v() -> Int { gen_val() }\n")),
+  ]).unwrap()
+  write_bytes(zip_path, zb)
+
+  write_text(
+    join_path(consumer_dir, "moon.mod"),
+    "name = \"demo/clue_app\"\nversion = \"0.1.0\"\nimport { \"demo/cluepkg@0.1.0\" }\n",
+  )
+  write_text(
+    join_path(consumer_dir, "moon.pkg"),
+    "import { \"demo/cluepkg\" }\npkgtype(kind: \"executable\")\n",
+  )
+  write_text(
+    join_path(consumer_dir, "main.mbt"),
+    "fn main { if @cluepkg.v() != 77 { abort(\"bad\") }; println(\"77\") }\n",
+  )
+
+  let out_dir = join_path(root, "out")
+  let cfg : RunConfig = {
+    zip_path,
+    tree_path: tree_dir,
+    consumer_path: consumer_dir,
+    targets: ["wasm-gc"],
+    consumer_cmd_template: "moon run . --target {target}",
+    budget: 10,
+    repeat: 2,
+    upstream_url: "offline",
+    upstream_cache_dir: None,
+    work_dir: None,
+    out_dir,
+    timeout_ms: 120000,
+    strict_unsafe_paths: true,
+    keep_work: false,
+    allow_drift_replace: false,
+  }
+  let report = run_diagnose(cfg).unwrap()
+  assert_eq(report.overall_exit_code(), 0)
+  assert_eq(report.targets[0].recovered_files, ["table_gen.mbt"])
+  let mut saw_gitignore = false
+  let mut saw_prebuild = false
+  for c in report.packaging_clues {
+    if c.path == "table_gen.mbt" && c.clue_kind == "gitignore_match" {
+      saw_gitignore = true
+    }
+    if c.path == "table_gen.mbt" && c.clue_kind == "pre_build_output" {
+      saw_prebuild = true
+    }
+  }
+  assert_true(saw_gitignore)
+  assert_true(saw_prebuild)
+  let md_text = @fs.read_file(join_path(out_dir, "report.md")).text()
+  assert_true(md_text.contains("Read-Only Packaging Clues"))
+  assert_true(md_text.contains("gitignore_match"))
   safe_rmdir(root)
 }

@@ -17,6 +17,59 @@ fn collect_file_pairs(
 }
 
 ///|
+///|
+fn partition_candidate_subset(
+  subset : Array[String],
+  drifted_set : Map[String, Bool],
+) -> (Array[String], Array[String]) {
+  let missing_out : Array[String] = []
+  let drifted_out : Array[String] = []
+  for p in subset {
+    if drifted_set.contains(p) {
+      drifted_out.push(p)
+    } else {
+      missing_out.push(p)
+    }
+  }
+  @core.sort_strings_lex(missing_out)
+  @core.sort_strings_lex(drifted_out)
+  (missing_out, drifted_out)
+}
+
+///|
+fn build_trial_zip(
+  orig_zip_bytes : Bytes,
+  tree_files : Map[String, Bytes],
+  subset : Array[String],
+  drifted_set : Map[String, Bool],
+  allow_drift_replace : Bool,
+) -> Result[(Bytes, String), String] {
+  let (missing_paths, drifted_paths) = partition_candidate_subset(
+    subset,
+    drifted_set,
+  )
+  let missing_pairs = match collect_file_pairs(tree_files, missing_paths) {
+    Ok(p) => p
+    Err(e) => return Err(e)
+  }
+  if drifted_paths.is_empty() {
+    return @core.build_patched_zip(orig_zip_bytes, missing_pairs)
+  }
+  if !allow_drift_replace {
+    return Err("internal guard: drifted replacement attempted in missing-only mode")
+  }
+  let drifted_pairs = match collect_file_pairs(tree_files, drifted_paths) {
+    Ok(p) => p
+    Err(e) => return Err(e)
+  }
+  @core.build_patched_zip_with_replacements(
+    orig_zip_bytes,
+    missing_pairs,
+    drifted_pairs,
+  )
+}
+
+///|
 fn make_trial_record(
   phase : String,
   added_files : Array[String],
@@ -61,6 +114,7 @@ async fn diagnose_single_target(
     status : @core.TargetStatus,
     detail : String,
     recovered_files : Array[String],
+    replaced_drifted_files : Array[String],
     unconverged : Array[String],
     rec_sha : String,
     orig_exit : Int,
@@ -74,6 +128,7 @@ async fn diagnose_single_target(
       status,
       detail,
       recovered_files,
+      replaced_drifted_files,
       unconverged_passing_subset: unconverged,
       recovered_zip_sha256: rec_sha,
       original_exit_code: orig_exit,
@@ -85,6 +140,20 @@ async fn diagnose_single_target(
       trial_log: log,
     }
   }
+  let drifted_set : Map[String, Bool] = Map([])
+  for p in diff.content_drifted_paths {
+    drifted_set[p] = true
+  }
+  let search_pool : Array[String] = []
+  for p in diff.missing_candidates {
+    search_pool.push(p)
+  }
+  if cfg.allow_drift_replace {
+    for p in diff.content_drifted_paths {
+      search_pool.push(p)
+    }
+  }
+  @core.sort_strings_lex(search_pool)
 
   // Stage 1: Original ZIP baseline (repeat times)
   let mut orig_pass_count = 0
@@ -115,6 +184,7 @@ async fn diagnose_single_target(
         res.infra_error,
         [],
         [],
+        [],
         "",
         res.exit_code,
         res.signature,
@@ -135,6 +205,7 @@ async fn diagnose_single_target(
           "original ZIP produced inconsistent failure signatures across repeated baseline runs",
           [],
           [],
+          [],
           "",
           orig_exit,
           orig_sig,
@@ -150,6 +221,7 @@ async fn diagnose_single_target(
       "original ZIP returned mixed pass/fail results across repeated baseline runs",
       [],
       [],
+      [],
       "",
       orig_exit,
       orig_sig,
@@ -163,6 +235,7 @@ async fn diagnose_single_target(
       "original ZIP already passes the fixed consumer case; no missing-file failure reproduced",
       [],
       [],
+      [],
       "",
       0,
       "",
@@ -171,16 +244,17 @@ async fn diagnose_single_target(
     )
   }
 
-  // Stage 2: Full missing-only backfill baseline (repeat times)
-  if diff.missing_candidates.is_empty() {
+  // Stage 2: Full candidate backfill baseline (repeat times)
+  if search_pool.is_empty() {
     let note = if !diff.content_drifted_paths.is_empty() {
-      "no missing files in tree relative to ZIP; content-drifted files exist and are not replaced in Phase 1"
+      "no missing files in tree relative to ZIP; content-drifted files exist and are not replaced in missing-only mode (pass --mode missing-or-drifted to opt in)"
     } else {
-      "no missing files found in tree relative to ZIP; full missing-file backfill did not recover"
+      "no candidate files found in tree relative to ZIP; full backfill did not recover"
     }
     return make_report(
       @core.TargetStatus::FullBackfillFailed,
       note,
+      [],
       [],
       [],
       "",
@@ -190,28 +264,20 @@ async fn diagnose_single_target(
       0,
     )
   }
-  let full_pairs = match collect_file_pairs(tree.files, diff.missing_candidates) {
-    Ok(p) => p
-    Err(e) =>
-      return make_report(
-        @core.TargetStatus::InfraError,
-        e,
-        [],
-        [],
-        "",
-        orig_exit,
-        orig_sig,
-        false,
-        0,
-      )
-  }
   let (full_zip_bytes, full_zip_sha256) = match
-    @core.build_patched_zip(orig_zip_bytes, full_pairs) {
+    build_trial_zip(
+      orig_zip_bytes,
+      tree.files,
+      search_pool,
+      drifted_set,
+      cfg.allow_drift_replace,
+    ) {
     Ok(p) => p
     Err(e) =>
       return make_report(
         @core.TargetStatus::InfraError,
         e,
+        [],
         [],
         [],
         "",
@@ -243,7 +309,7 @@ async fn diagnose_single_target(
     log.push(
       make_trial_record(
         "full_backfill",
-        diff.missing_candidates,
+        search_pool,
         full_zip_sha256,
         res,
       ),
@@ -252,6 +318,7 @@ async fn diagnose_single_target(
       return make_report(
         @core.TargetStatus::InfraError,
         res.infra_error,
+        [],
         [],
         [],
         "",
@@ -270,7 +337,8 @@ async fn diagnose_single_target(
   if full_pass_count > 0 && full_fail_count > 0 {
     return make_report(
       @core.TargetStatus::FlakyOracle,
-      "full missing-file backfill returned mixed pass/fail results across repeated runs",
+      "full backfill returned mixed pass/fail results across repeated runs",
+      [],
       [],
       [],
       "",
@@ -281,15 +349,16 @@ async fn diagnose_single_target(
     )
   }
   if full_pass_count == 0 {
-    let extra = if !diff.content_drifted_paths.is_empty() {
-      " (note: content-drifted files detected and intentionally not replaced in Phase 1)"
+    let extra = if !cfg.allow_drift_replace && !diff.content_drifted_paths.is_empty() {
+      " (note: content-drifted files detected and intentionally not replaced in missing-only mode)"
     } else {
       ""
     }
     return make_report(
       @core.TargetStatus::FullBackfillFailed,
-      "full missing-file backfill did not recover the fixed consumer case; does not assert non-missing-file root cause" +
+      "full backfill did not recover the fixed consumer case; does not assert non-missing-file root cause" +
       extra,
+      [],
       [],
       [],
       "",
@@ -301,32 +370,25 @@ async fn diagnose_single_target(
   }
 
   // Stage 3: Delta-debugging reduction under strict trial budget
-  let ddmin = @core.DdminState::new(diff.missing_candidates, cfg.budget)
+  let ddmin = @core.DdminState::new(search_pool, cfg.budget)
   let mut reduced_subset : Array[String] = []
   while true {
     match ddmin.next_step() {
       @core.DdminStep::Probe(sub) => {
-        let pairs = match collect_file_pairs(tree.files, sub) {
+        let (pbytes, psha) = match
+          build_trial_zip(
+            orig_zip_bytes,
+            tree.files,
+            sub,
+            drifted_set,
+            cfg.allow_drift_replace,
+          ) {
           Ok(p) => p
           Err(e) =>
             return make_report(
               @core.TargetStatus::InfraError,
               e,
               [],
-              [],
-              "",
-              orig_exit,
-              orig_sig,
-              false,
-              ddmin.probes_used(),
-            )
-        }
-        let (pbytes, psha) = match @core.build_patched_zip(orig_zip_bytes, pairs) {
-          Ok(p) => p
-          Err(e) =>
-            return make_report(
-              @core.TargetStatus::InfraError,
-              e,
               [],
               [],
               "",
@@ -359,6 +421,7 @@ async fn diagnose_single_target(
             res.infra_error,
             [],
             [],
+            [],
             "",
             orig_exit,
             orig_sig,
@@ -375,6 +438,7 @@ async fn diagnose_single_target(
           cfg.budget.to_string() +
           ") exhausted before convergence; not reporting RECOVERED",
           [],
+          [],
           unconverged,
           "",
           orig_exit,
@@ -390,28 +454,24 @@ async fn diagnose_single_target(
   }
 
   // Stage 4: Independent re-verification (repeat times) + Rollback check
-  let rec_pairs = match collect_file_pairs(tree.files, reduced_subset) {
-    Ok(p) => p
-    Err(e) =>
-      return make_report(
-        @core.TargetStatus::InfraError,
-        e,
-        [],
-        [],
-        "",
-        orig_exit,
-        orig_sig,
-        false,
-        ddmin.probes_used(),
-      )
-  }
+  let (rec_missing, rec_drifted) = partition_candidate_subset(
+    reduced_subset,
+    drifted_set,
+  )
   let (rec_zip_bytes, rec_zip_sha256) = match
-    @core.build_patched_zip(orig_zip_bytes, rec_pairs) {
+    build_trial_zip(
+      orig_zip_bytes,
+      tree.files,
+      reduced_subset,
+      drifted_set,
+      cfg.allow_drift_replace,
+    ) {
     Ok(p) => p
     Err(e) =>
       return make_report(
         @core.TargetStatus::InfraError,
         e,
+        [],
         [],
         [],
         "",
@@ -447,6 +507,7 @@ async fn diagnose_single_target(
         res.infra_error,
         [],
         [],
+        [],
         "",
         orig_exit,
         orig_sig,
@@ -458,6 +519,7 @@ async fn diagnose_single_target(
       return make_report(
         @core.TargetStatus::FlakyOracle,
         "recovered subset failed during independent repeat re-verification",
+        [],
         [],
         [],
         "",
@@ -492,6 +554,7 @@ async fn diagnose_single_target(
       rb.infra_error,
       [],
       [],
+      [],
       "",
       orig_exit,
       orig_sig,
@@ -506,6 +569,7 @@ async fn diagnose_single_target(
       "rollback to original ZIP did not reproduce the original failure signature",
       [],
       [],
+      [],
       "",
       orig_exit,
       orig_sig,
@@ -516,7 +580,8 @@ async fn diagnose_single_target(
   make_report(
     @core.TargetStatus::Recovered,
     "verified sufficient recovery subset via repeated isolated re-run and rollback check",
-    reduced_subset,
+    rec_missing,
+    rec_drifted,
     [],
     rec_zip_sha256,
     orig_exit,
@@ -612,9 +677,23 @@ pub async fn run_diagnose(
     tree.noise_paths,
     tree.unsafe_paths,
   )
+  let clue_targets : Array[String] = []
+  for p in diff.missing_candidates {
+    clue_targets.push(p)
+  }
+  for p in diff.content_drifted_paths {
+    clue_targets.push(p)
+  }
+  let all_clues = @core.collect_packaging_clues(tree.files, clue_targets)
+  let diag_mode = if cfg.allow_drift_replace {
+    "missing-or-drifted"
+  } else {
+    "missing-only"
+  }
   let base_report : @core.DiagnosisReport = {
-    schema_version: "1.0",
-    tool_version: "0.1.0",
+    schema_version: "1.1",
+    tool_version: "0.2.0",
+    diagnosis_mode: diag_mode,
     scope_note: scope_disclaimer,
     module_name: manifest.name,
     module_version: manifest.version,
@@ -628,6 +707,7 @@ pub async fn run_diagnose(
     content_drifted_paths: diff.content_drifted_paths,
     excluded_noise_paths: diff.excluded_noise_paths,
     rejected_unsafe_paths: diff.rejected_unsafe_paths,
+    packaging_clues: all_clues,
     targets: [],
   }
   if !diff.rejected_unsafe_paths.is_empty() && cfg.strict_unsafe_paths {
@@ -638,6 +718,7 @@ pub async fn run_diagnose(
         status: @core.TargetStatus::UnsafePathRejected,
         detail: "unsafe path detected in archive or source tree; aborting without reading escaped files",
         recovered_files: [],
+        replaced_drifted_files: [],
         unconverged_passing_subset: [],
         recovered_zip_sha256: "",
         original_exit_code: 0,
@@ -883,16 +964,38 @@ pub async fn run_replay(
           )
           continue
         }
-        if t.recovered_files.is_empty() {
+        if t.recovered_files.is_empty() && t.replaced_drifted_files.is_empty() {
           all_ok = false
           verified_targets = verified_targets + 1
           details.push(
-            t.target + ": FAIL (recorded status RECOVERED has empty recovered_files)",
+            t.target +
+            ": FAIL (recorded status RECOVERED has empty recovered_files and replaced_drifted_files)",
+          )
+          continue
+        }
+        if !t.replaced_drifted_files.is_empty() &&
+          report.diagnosis_mode != "missing-or-drifted" {
+          all_ok = false
+          verified_targets = verified_targets + 1
+          details.push(
+            t.target +
+            ": FAIL (report contains replaced_drifted_files under diagnosis_mode=" +
+            report.diagnosis_mode +
+            ")",
           )
           continue
         }
         verified_targets = verified_targets + 1
-        let pairs = match collect_file_pairs(tree.files, t.recovered_files) {
+        let missing_pairs = match collect_file_pairs(tree.files, t.recovered_files) {
+          Ok(p) => p
+          Err(e) => {
+            all_ok = false
+            details.push(t.target + ": FAIL (" + e + ")")
+            continue
+          }
+        }
+        let drifted_pairs = match
+          collect_file_pairs(tree.files, t.replaced_drifted_files) {
           Ok(p) => p
           Err(e) => {
             all_ok = false
@@ -901,7 +1004,15 @@ pub async fn run_replay(
           }
         }
         let (rec_bytes, rec_sha) = match
-          @core.build_patched_zip(orig_bytes, pairs) {
+          (if drifted_pairs.is_empty() {
+            @core.build_patched_zip(orig_bytes, missing_pairs)
+          } else {
+            @core.build_patched_zip_with_replacements(
+              orig_bytes,
+              missing_pairs,
+              drifted_pairs,
+            )
+          }) {
           Ok(p) => p
           Err(e) => {
             all_ok = false

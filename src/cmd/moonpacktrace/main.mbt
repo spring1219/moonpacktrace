@@ -1,5 +1,5 @@
 ///|
-let tool_version : String = "0.1.0"
+let tool_version : String = "0.2.0"
 
 ///|
 fn print_help() -> Unit {
@@ -10,6 +10,7 @@ fn print_help() -> Unit {
   println("")
   println("Usage:")
   println("  moonpacktrace diagnose --zip <zip> --tree <dir> --consumer <dir> --target <wasm-gc|native> [--target ...]")
+  println("                         [--mode <missing-only|missing-or-drifted>]")
   println("                         [--consumer-cmd <cmd>] [--budget <N>] [--repeat <K>]")
   println("                         [--upstream <url|offline>] [--upstream-cache <dir>]")
   println("                         [--work-dir <dir>] [--timeout-ms <ms>] [--keep-work] --out <dir>")
@@ -109,6 +110,14 @@ async fn cmd_diff(args : Array[String]) -> Int {
     tree.noise_paths,
     tree.unsafe_paths,
   )
+  let clue_targets : Array[String] = []
+  for p in diff.missing_candidates {
+    clue_targets.push(p)
+  }
+  for p in diff.content_drifted_paths {
+    clue_targets.push(p)
+  }
+  let clues = @core.collect_packaging_clues(tree.files, clue_targets)
   if as_json {
     let to_arr = fn(xs : Array[String]) -> Json {
       let out : Array[Json] = []
@@ -116,6 +125,17 @@ async fn cmd_diff(args : Array[String]) -> Int {
         out.push(Json::string(x))
       }
       Json::array(out)
+    }
+    let clue_arr : Array[Json] = []
+    for c in clues {
+      let cobj : Map[String, Json] = Map([
+        ("path", Json::string(c.path)),
+        ("clue_kind", Json::string(c.clue_kind)),
+        ("source_file", Json::string(c.source_file)),
+        ("rule", Json::string(c.rule)),
+        ("note", Json::string(c.note)),
+      ])
+      clue_arr.push(Json::object(cobj))
     }
     let obj : Map[String, Json] = Map([
       ("zip_sha256", Json::string(snap.sha256)),
@@ -125,6 +145,7 @@ async fn cmd_diff(args : Array[String]) -> Int {
       ("excluded_noise_paths", to_arr(diff.excluded_noise_paths)),
       ("rejected_unsafe_paths", to_arr(diff.rejected_unsafe_paths)),
       ("zip_only_paths", to_arr(diff.zip_only_paths)),
+      ("packaging_clues", Json::array(clue_arr)),
     ])
     println(Json::object(obj).stringify(indent=2))
   } else {
@@ -133,7 +154,7 @@ async fn cmd_diff(args : Array[String]) -> Int {
     for p in diff.missing_candidates {
       println("  + " + p)
     }
-    println("Content drifted (not replaced in Phase 1) (" + diff.content_drifted_paths.length().to_string() + "):")
+    println("Content drifted (" + diff.content_drifted_paths.length().to_string() + "):")
     for p in diff.content_drifted_paths {
       println("  ~ " + p)
     }
@@ -144,6 +165,10 @@ async fn cmd_diff(args : Array[String]) -> Int {
     println("Rejected unsafe (" + diff.rejected_unsafe_paths.length().to_string() + "):")
     for p in diff.rejected_unsafe_paths {
       println("  ! " + p)
+    }
+    println("Packaging clues (" + clues.length().to_string() + "):")
+    for c in clues {
+      println("  ? " + c.path + " [" + c.clue_kind + " via " + c.source_file + ": " + c.rule + "]")
     }
   }
   if !diff.rejected_unsafe_paths.is_empty() {
@@ -168,6 +193,7 @@ async fn cmd_diagnose(args : Array[String]) -> Int {
   let mut out_dir = ""
   let mut timeout_ms = 120000
   let mut keep_work = false
+  let mut allow_drift_replace = false
   let mut i = 0
   while i < args.length() {
     let a = args[i]
@@ -236,6 +262,21 @@ async fn cmd_diagnose(args : Array[String]) -> Int {
         }
       }
       i = i + 2
+    } else if a == "--mode" && i + 1 < args.length() {
+      let m = args[i + 1]
+      if m == "missing-only" {
+        allow_drift_replace = false
+      } else if m == "missing-or-drifted" {
+        allow_drift_replace = true
+      } else {
+        println(
+          "Error: unsupported --mode value: " +
+          m +
+          " (expected missing-only or missing-or-drifted)",
+        )
+        return 2
+      }
+      i = i + 2
     } else if a == "--keep-work" {
       keep_work = true
       i = i + 1
@@ -269,6 +310,7 @@ async fn cmd_diagnose(args : Array[String]) -> Int {
     timeout_ms,
     strict_unsafe_paths: true,
     keep_work,
+    allow_drift_replace,
   }
   match @runner.run_diagnose(cfg) {
     Err(e) => {
@@ -277,6 +319,7 @@ async fn cmd_diagnose(args : Array[String]) -> Int {
     }
     Ok(report) => {
       println("Module: " + report.module_name + "@" + report.module_version)
+      println("Mode: " + report.diagnosis_mode)
       println("Original ZIP SHA-256: " + report.original_zip_sha256)
       for t in report.targets {
         println(
@@ -292,10 +335,18 @@ async fn cmd_diagnose(args : Array[String]) -> Int {
           t.rollback_verified.to_string() +
           ")",
         )
-        if !t.recovered_files.is_empty() {
-          println("  Recovered files:")
-          for f in t.recovered_files {
-            println("    - " + f)
+        if !t.recovered_files.is_empty() || !t.replaced_drifted_files.is_empty() {
+          if !t.recovered_files.is_empty() {
+            println("  Recovered missing files:")
+            for f in t.recovered_files {
+              println("    - " + f)
+            }
+          }
+          if !t.replaced_drifted_files.is_empty() {
+            println("  Replaced drifted files:")
+            for f in t.replaced_drifted_files {
+              println("    ~ " + f)
+            }
           }
           println("  Recovered ZIP SHA-256: " + t.recovered_zip_sha256)
         } else {

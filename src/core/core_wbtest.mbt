@@ -76,9 +76,25 @@ test "archive diff separates missing from content drifted and refuses overwrite"
   assert_eq(diff.identical_paths, ["moon.mod"])
   assert_eq(diff.excluded_noise_paths, ["_build/x"])
   assert_eq(diff.rejected_unsafe_paths, ["tree:link -> /etc"])
-  // Refuses overwriting drifted existing entry
+  // Refuses overwriting drifted existing entry in missing-only helper
   let bad = build_patched_zip(orig_bytes, [("src/gen.mbt", b"new_bytes")])
   assert_true(bad is Err(_))
+  // Opt-in replacement helper updates existing entry and refuses adding non-existent via replacements
+  let (rep_bytes, _) = build_patched_zip_with_replacements(
+    orig_bytes,
+    [("src/missing_a.mbt", b"pub fn a() -> Int { 1 }")],
+    [("src/gen.mbt", b"new_bytes")],
+  ).unwrap()
+  let rep_snap = inspect_zip_bytes(rep_bytes).unwrap()
+  assert_eq(rep_snap.entries["src/gen.mbt"], b"new_bytes")
+  assert_eq(rep_snap.entries["src/missing_a.mbt"], b"pub fn a() -> Int { 1 }")
+  assert_true(
+    build_patched_zip_with_replacements(
+      orig_bytes,
+      [],
+      [("src/does_not_exist.mbt", b"x")],
+    ) is Err(_),
+  )
   // Deterministic repack on missing-only additions
   let (p1, s1) = build_patched_zip(orig_bytes, [
     ("src/missing_b.mbt", b"pub fn b() -> Int { 2 }"),
@@ -271,8 +287,9 @@ test "regression WIN-GPT-60/61: reject duplicate or normalized-colliding ZIP ent
 ///|
 test "report json roundtrip preserves fields" {
   let rep : DiagnosisReport = {
-    schema_version: "1.0",
-    tool_version: "0.1.0",
+    schema_version: "1.1",
+    tool_version: "0.2.0",
+    diagnosis_mode: "missing-or-drifted",
     scope_note: "fixed case only",
     module_name: "demo/pkg",
     module_version: "0.1.0",
@@ -286,6 +303,15 @@ test "report json roundtrip preserves fields" {
     content_drifted_paths: ["gen.mbt"],
     excluded_noise_paths: ["_build/x"],
     rejected_unsafe_paths: [],
+    packaging_clues: [
+      {
+        path: "a.mbt",
+        clue_kind: "gitignore_match",
+        source_file: ".gitignore",
+        rule: "*.mbt",
+        note: "clue",
+      },
+    ],
     targets: [
       {
         target: "wasm-gc",
@@ -293,6 +319,7 @@ test "report json roundtrip preserves fields" {
         status: Recovered,
         detail: "ok",
         recovered_files: ["a.mbt", "b.mbt"],
+        replaced_drifted_files: ["gen.mbt"],
         unconverged_passing_subset: [],
         recovered_zip_sha256: "def456",
         original_exit_code: 255,
@@ -309,4 +336,61 @@ test "report json roundtrip preserves fields" {
   let parsed = parse_report_json(text).unwrap()
   assert_eq(parsed, rep)
   assert_eq(parsed.overall_exit_code(), 0)
+}
+
+///|
+test "packaging clues detect gitignore, moonignore negation, pre-build, native-stub, and target suffixes" {
+  let tree : Map[String, Bytes] = Map([])
+  tree[".gitignore"] = b"*_gen.mbt\n!keep_gen.mbt\ngenerated/\n"
+  tree[".moonignore"] = b"assets/*.dat\n"
+  tree["fonts/moon.pkg"] = b"options(\n  \"pre-build\": [{\"command\": \"gen\", \"output\": \"fonts_wasm_gen.mbt\"}],\n  \"native-stub\": [\"fonts_gen.c\"]\n)\n"
+  tree["fonts/fonts_wasm_gen.mbt"] = b"pub let x = 1\n"
+  tree["fonts/fonts_gen.c"] = b"int x = 1;\n"
+  tree["keep_gen.mbt"] = b"pub let k = 1\n"
+  tree["generated/table.mbt"] = b"pub let t = 1\n"
+  tree["assets/data.dat"] = b"bin"
+  let clues = collect_packaging_clues(tree, [
+    "fonts/fonts_wasm_gen.mbt",
+    "fonts/fonts_gen.c",
+    "keep_gen.mbt",
+    "generated/table.mbt",
+    "assets/data.dat",
+  ])
+  let has_clue = fn(path : String, kind : String) -> Bool {
+    for c in clues {
+      if c.path == path && c.clue_kind == kind {
+        return true
+      }
+    }
+    false
+  }
+  assert_true(has_clue("fonts/fonts_wasm_gen.mbt", "gitignore_match"))
+  assert_true(has_clue("fonts/fonts_wasm_gen.mbt", "pre_build_output"))
+  assert_true(has_clue("fonts/fonts_gen.c", "native_stub"))
+  assert_true(has_clue("fonts/fonts_gen.c", "target_specific_file"))
+  assert_false(has_clue("keep_gen.mbt", "gitignore_match"))
+  assert_true(has_clue("generated/table.mbt", "gitignore_match"))
+  assert_true(has_clue("assets/data.dat", "moonignore_match"))
+}
+
+///|
+test "regression LNX-GPT-76: large 400KB binary/source payload roundtrips cleanly via ZIP STORE" {
+  let big_len = 400000
+  let big = Bytes::makei(big_len, fn(i) { ((i * 31 + (i >> 7)) & 0xff).to_byte() })
+  let (base_bytes, _) = build_zip_from_entries([
+    ("moon.mod", b"name = \"demo/big\"\nversion = \"0.1.0\"\n"),
+    ("old.bin", b"old"),
+  ]).unwrap()
+  let (patched, sha1) = build_patched_zip(base_bytes, [("fonts_gen.bin", big)]).unwrap()
+  let snap = inspect_zip_bytes(patched).unwrap()
+  assert_eq(snap.entries["fonts_gen.bin"].length(), big_len)
+  assert_eq(sha256_hex(snap.entries["fonts_gen.bin"]), sha256_hex(big))
+  let (patched2, sha2) = build_patched_zip_with_replacements(
+    base_bytes,
+    [("fonts_gen.bin", big)],
+    [("old.bin", big)],
+  ).unwrap()
+  let snap2 = inspect_zip_bytes(patched2).unwrap()
+  assert_eq(sha256_hex(snap2.entries["old.bin"]), sha256_hex(big))
+  assert_true(sha1 != sha2)
 }

@@ -14,6 +14,7 @@ pub(all) struct RunConfig {
   timeout_ms : Int
   strict_unsafe_paths : Bool
   keep_work : Bool
+  allow_drift_replace : Bool
 }
 
 ///|
@@ -522,6 +523,8 @@ pub async fn run_isolated_trial(
           served_sha
       } else if stderr.contains("Checksum mismatch for ") {
         infra_err = "registry checksum mismatch reported by moon toolchain"
+      } else if stderr.contains("corrupt deflate stream") {
+        infra_err = "corrupt archive stream reported by moon toolchain during install"
       }
       {
         exit_code: code,
