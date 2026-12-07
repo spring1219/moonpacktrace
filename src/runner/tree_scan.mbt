@@ -7,16 +7,6 @@ pub(all) struct ScannedTree {
 }
 
 ///|
-///|
-pub async fn safe_rmdir(path : String) -> Unit {
-  if (@fs.exists(path) catch { _ => false }) {
-    try @fs.rmdir(path, recursive=true, allow_missing=true) catch {
-      _ => ()
-    }
-  }
-}
-
-///|
 pub fn join_path(a : String, b : String) -> String {
   if a.is_empty() {
     return b

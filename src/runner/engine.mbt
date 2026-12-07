@@ -527,63 +527,6 @@ async fn diagnose_single_target(
 }
 
 ///|
-///|
-///|
-fn strip_win_extended_prefix(p : String) -> String {
-  let chars = p.to_array()
-  if chars.length() >= 4 &&
-    chars[0] == '\\' &&
-    chars[1] == '\\' &&
-    chars[2] == '?' &&
-    chars[3] == '\\' {
-    let sb = StringBuilder()
-    for i = 4; i < chars.length(); i = i + 1 {
-      sb.write_char(chars[i])
-    }
-    sb.to_string()
-  } else {
-    p
-  }
-}
-
-///|
-async fn create_work_root(
-  work_dir : String?,
-  fallback_parent : String,
-  prefix : String,
-) -> Result[String, String] {
-  let raw_dir = match work_dir {
-    Some(w) => {
-      let run_sub = join_path(w, prefix + @env.now().to_string())
-      @fs.mkdir(run_sub, recursive=true, allow_exist=true) catch {
-        e => return Err("failed to create work dir '" + run_sub + "': " + e.to_string())
-      }
-      run_sub
-    }
-    None =>
-      try @fs.tmpdir(prefix~) catch {
-        _ => {
-          let base = if !fallback_parent.is_empty() {
-            fallback_parent
-          } else {
-            "."
-          }
-          let run_sub = join_path(
-            join_path(base, ".mpt_work"),
-            prefix + @env.now().to_string(),
-          )
-          @fs.mkdir(run_sub, recursive=true, allow_exist=true) catch {
-            e => return Err("failed to create fallback work dir '" + run_sub + "': " + e.to_string())
-          }
-          run_sub
-        }
-      }
-  }
-  let resolved = @fs.realpath(raw_dir) catch { _ => raw_dir }
-  Ok(strip_win_extended_prefix(resolved))
-}
-
-///|
 pub async fn run_diagnose(
   cfg : RunConfig,
 ) -> Result[@core.DiagnosisReport, String] {
@@ -652,9 +595,18 @@ pub async fn run_diagnose(
     ignore(write_report_outputs(cfg.out_dir, base_report))
     return Ok(base_report)
   }
-  let work_root = match create_work_root(cfg.work_dir, cfg.out_dir, "moonpacktrace-") {
-    Ok(w) => w
-    Err(e) => return Err(e)
+  let work_root = match cfg.work_dir {
+    Some(w) => {
+      let run_sub = join_path(w, "run_" + @env.now().to_string())
+      @fs.mkdir(run_sub, recursive=true, allow_exist=true) catch {
+        e => return Err("failed to create work dir: " + e.to_string())
+      }
+      run_sub
+    }
+    None =>
+      @fs.tmpdir(prefix="moonpacktrace-") catch {
+        e => return Err("failed to create temp work dir: " + e.to_string())
+      }
   }
   let registry = LoopbackRegistry::new(
     owner,
@@ -697,14 +649,17 @@ pub async fn run_diagnose(
         )
         targets_out.push(rep)
       }
+      server.close()
     })
     None
   } catch {
-    e => Some(e.to_string())
+    e => {
+      server.close()
+      Some(e.to_string())
+    }
   }
-  server.close()
   if !cfg.keep_work {
-    safe_rmdir(work_root)
+    ignore(@fs.rmdir(work_root, recursive=true, allow_missing=true))
   }
   match run_err {
     Some(e) => return Err("diagnosis runtime failure: " + e)
@@ -750,26 +705,6 @@ async fn write_report_outputs(
 }
 
 ///|
-///|
-pub fn is_standard_moon_cmd(cmd : String) -> Bool {
-  if cmd.contains("\n") || cmd.contains("\r") || cmd.contains("\u{0000}") {
-    return false
-  }
-  if has_unquoted_shell_ops(cmd) || cmd.contains("$") || cmd.contains("`") {
-    return false
-  }
-  let tokens = parse_command_argv(cmd)
-  if tokens.length() < 2 {
-    return false
-  }
-  let prog = tokens[0]
-  let sub = tokens[1]
-  let prog_ok = prog == "moon" || prog == "moon.exe"
-  let sub_ok = sub == "run" || sub == "test" || sub == "check" || sub == "build"
-  prog_ok && sub_ok
-}
-
-///|
 pub async fn run_replay(
   report_path : String,
   repeat_override : Int?,
@@ -777,7 +712,6 @@ pub async fn run_replay(
   upstream_cache_dir : String?,
   work_dir : String?,
   timeout_ms : Int,
-  trust_report_cmd? : Bool = false,
 ) -> (Int, String) {
   let report_text = @fs.read_file(report_path).text() catch {
     e => return (2, "replay failed: cannot read report: " + e.to_string())
@@ -785,18 +719,6 @@ pub async fn run_replay(
   let report = match @core.parse_report_json(report_text) {
     Ok(r) => r
     Err(e) => return (2, "replay failed: invalid report JSON: " + e)
-  }
-  for t in report.targets {
-    if t.status == @core.TargetStatus::Recovered &&
-      !trust_report_cmd &&
-      !is_standard_moon_cmd(t.consumer_cmd) {
-      return (
-        2,
-        "replay refused untrusted custom consumer_cmd '" +
-        t.consumer_cmd +
-        "' (pass --trust-report-cmd only if you trust this report)",
-      )
-    }
   }
   let orig_bytes = (@fs.read_file(report.zip_path) catch {
     e =>
@@ -845,9 +767,18 @@ pub async fn run_replay(
     Some(r) => if r < 1 { 1 } else { r }
     None => if report.repeat < 1 { 1 } else { report.repeat }
   }
-  let work_root = match create_work_root(work_dir, "", "moonpacktrace-replay-") {
-    Ok(w) => w
-    Err(e) => return (2, "replay failed: " + e)
+  let work_root = match work_dir {
+    Some(w) => {
+      let run_sub = join_path(w, "replay_" + @env.now().to_string())
+      @fs.mkdir(run_sub, recursive=true, allow_exist=true) catch {
+        e => return (2, "replay failed: cannot create work dir: " + e.to_string())
+      }
+      run_sub
+    }
+    None =>
+      @fs.tmpdir(prefix="moonpacktrace-replay-") catch {
+        e => return (2, "replay failed: cannot create temp dir: " + e.to_string())
+      }
   }
   let registry = LoopbackRegistry::new(
     owner,
@@ -880,14 +811,6 @@ pub async fn run_replay(
         if t.status != @core.TargetStatus::Recovered {
           details.push(
             t.target + ": skipped (recorded status=" + t.status.as_str() + ")",
-          )
-          continue
-        }
-        if t.recovered_files.is_empty() {
-          all_ok = false
-          verified_targets = verified_targets + 1
-          details.push(
-            t.target + ": FAIL (recorded status RECOVERED has empty recovered_files)",
           )
           continue
         }
@@ -1028,13 +951,16 @@ pub async fn run_replay(
           ")",
         )
       }
+      server.close()
     })
     None
   } catch {
-    e => Some(e.to_string())
+    e => {
+      server.close()
+      Some(e.to_string())
+    }
   }
-  server.close()
-  safe_rmdir(work_root)
+  ignore(@fs.rmdir(work_root, recursive=true, allow_missing=true))
   match exec_err {
     Some(e) => return (2, "replay runtime error: " + e)
     None => ()

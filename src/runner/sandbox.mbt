@@ -290,7 +290,7 @@ pub async fn run_isolated_trial(
       }
   }
   let trial_dir = join_path(work_root, "trial_" + trial_id.to_string())
-  safe_rmdir(trial_dir)
+  ignore(@fs.rmdir(trial_dir, recursive=true, allow_missing=true))
   @fs.mkdir(trial_dir, recursive=true, allow_exist=true) catch {
     e =>
       return {
@@ -403,29 +403,12 @@ pub async fn run_isolated_trial(
         infra_error: "failed to copy consumer: " + e,
       }
   }
-  let trial_tmp = join_path(trial_dir, "tmp")
-  @fs.mkdir(trial_tmp, recursive=true, allow_exist=true) catch {
-    e =>
-      return {
-        exit_code: 2,
-        passed: false,
-        stdout: "",
-        stderr: "",
-        signature: "",
-        target_zip_fetches: 0,
-        served_sha256: "",
-        infra_error: "failed to create trial tmp dir: " + e.to_string(),
-      }
-  }
   registry.set_trial_zip(trial_zip_bytes, trial_zip_sha256)
   let base_url = "http://127.0.0.1:" + port.to_string()
   let extra_env : Map[String, String] = Map([
     ("MOON_HOME", trial_moon_home),
     ("MOONCAKES_REGISTRY", base_url),
     ("NO_COLOR", "1"),
-    ("TMPDIR", trial_tmp),
-    ("TMP", trial_tmp),
-    ("TEMP", trial_tmp),
   ])
   let (prog, argv) : (String, Array[String]) = if has_unquoted_shell_ops(
       consumer_cmd,
@@ -487,7 +470,7 @@ pub async fn run_isolated_trial(
     None => ()
   }
   if !keep_work {
-    safe_rmdir(trial_dir)
+    ignore(@fs.rmdir(trial_dir, recursive=true, allow_missing=true))
   }
   match run_res {
     Err(err_msg) =>
