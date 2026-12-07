@@ -69,7 +69,11 @@ fn strip_user_prefix(path : String) -> String? {
   for i = 6; i < chars.length(); i = i + 1 {
     sb.write_char(chars[i])
   }
-  Some(sb.to_string())
+  let rel = sb.to_string()
+  match @core.validate_registry_zip_rel_path(rel) {
+    Ok((owner, pkg, ver)) => Some(owner + "/" + pkg + "/" + ver + ".zip")
+    Err(_) => None
+  }
 }
 
 ///|

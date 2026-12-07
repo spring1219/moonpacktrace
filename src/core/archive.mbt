@@ -38,6 +38,16 @@ pub fn inspect_zip_bytes(zip_bytes : Bytes) -> Result[ZipSnapshot, String] {
       Ok(norm) =>
         match m.kind() {
           @member.MemberKind::File(f) => {
+            if entries.contains(norm) {
+              unsafe_paths.push(
+                "zip:" +
+                raw +
+                " (duplicate or normalized-path collision -> " +
+                norm +
+                ")",
+              )
+              continue
+            }
             let content = f.to_bytes() catch {
               e =>
                 return Err(

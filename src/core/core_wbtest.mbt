@@ -158,6 +158,94 @@ test "diagnostic signature strips temp paths and matches rollback" {
 }
 
 ///|
+test "regression WIN-GPT-61: 45 shared prefix lines + different failure after line 45 must not match" {
+  let prefix = StringBuilder()
+  for i = 0; i < 45; i = i + 1 {
+    prefix.write_string("info: building module step " + i.to_string() + "\n")
+  }
+  let p = prefix.to_string()
+  let sig_a = extract_error_signature(
+    255,
+    "",
+    p + "Error: unbound identifier alpha_fn (12ms)",
+    [],
+  )
+  let sig_b = extract_error_signature(
+    255,
+    "",
+    p + "Error: unbound identifier beta_fn (12ms)",
+    [],
+  )
+  assert_false(rollback_matches(255, sig_a, 255, sig_b))
+  // Error line with duration must NOT be dropped: different error with ms) still differs
+  let sig_c = extract_error_signature(
+    255,
+    "",
+    "Error: timeout exceeded (10ms) in alpha",
+    [],
+  )
+  let sig_d = extract_error_signature(
+    255,
+    "",
+    "Error: timeout exceeded (99ms) in beta",
+    [],
+  )
+  assert_false(rollback_matches(255, sig_c, 255, sig_d))
+  // Same error with only different elapsed time matches
+  let sig_e = extract_error_signature(
+    255,
+    "",
+    "Error: timeout exceeded (10ms) in alpha",
+    [],
+  )
+  let sig_f = extract_error_signature(
+    255,
+    "",
+    "Error: timeout exceeded (42ms) in alpha",
+    [],
+  )
+  assert_true(rollback_matches(255, sig_e, 255, sig_f))
+}
+
+///|
+test "regression WIN-GPT-60/61: reject traversal in module name, version, imports, and registry path" {
+  assert_true(split_module_name("../bad") is Err(_))
+  assert_true(split_module_name("good/..") is Err(_))
+  assert_true(split_module_name("./bad/pkg") is Err(_))
+  assert_true(split_module_name("bad\\owner/pkg") is Err(_))
+  assert_true(validate_version_str("../0.1.0") is Err(_))
+  assert_true(validate_version_str("0.1.0/../../x") is Err(_))
+  assert_true(
+    parse_moon_mod("name = \"../bad\"\nversion = \"0.1.0\"\n") is Err(_),
+  )
+  assert_true(
+    parse_moon_mod(
+      "name = \"ok/pkg\"\nversion = \"0.1.0\"\nimport { \"../evil@0.1.0\" }\n",
+    ) is Err(_),
+  )
+  assert_true(validate_registry_zip_rel_path("../etc/passwd.zip") is Err(_))
+  assert_true(validate_registry_zip_rel_path("a/b/../0.1.0.zip") is Err(_))
+  assert_eq(
+    validate_registry_zip_rel_path("demo/pkg/0.1.0.zip"),
+    Ok(("demo", "pkg", "0.1.0")),
+  )
+}
+
+///|
+test "regression WIN-GPT-60/61: reject duplicate or normalized-colliding ZIP entries" {
+  let a = @zip.Archive::empty()
+  let f_mod = @file.File::deflate_of_bytes(b"name = \"demo/dup\"\nversion = \"0.1.0\"\n", 0, 36)
+  a.add(@member.Member::make(@fpath.Fpath("moon.mod"), @member.MemberKind::File(f_mod), mtime=@member.dos_epoch))
+  let f1 = @file.File::deflate_of_bytes(b"v1", 0, 2)
+  let f2 = @file.File::deflate_of_bytes(b"v2", 0, 2)
+  a.add(@member.Member::make(@fpath.Fpath("src/x.mbt"), @member.MemberKind::File(f1), mtime=@member.dos_epoch))
+  a.add(@member.Member::make(@fpath.Fpath("src/./x.mbt"), @member.MemberKind::File(f2), mtime=@member.dos_epoch))
+  let snap = inspect_zip_bytes(a.to_bytes()).unwrap()
+  assert_false(snap.unsafe_paths.is_empty())
+  assert_true(build_patched_zip(a.to_bytes(), [("src/new.mbt", b"ok")]) is Err(_))
+}
+
+///|
 test "report json roundtrip preserves fields" {
   let rep : DiagnosisReport = {
     schema_version: "1.0",

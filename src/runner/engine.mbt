@@ -705,6 +705,26 @@ async fn write_report_outputs(
 }
 
 ///|
+///|
+pub fn is_standard_moon_cmd(cmd : String) -> Bool {
+  if cmd.contains("\n") || cmd.contains("\r") || cmd.contains("\u{0000}") {
+    return false
+  }
+  if has_unquoted_shell_ops(cmd) || cmd.contains("$") || cmd.contains("`") {
+    return false
+  }
+  let tokens = parse_command_argv(cmd)
+  if tokens.length() < 2 {
+    return false
+  }
+  let prog = tokens[0]
+  let sub = tokens[1]
+  let prog_ok = prog == "moon" || prog == "moon.exe"
+  let sub_ok = sub == "run" || sub == "test" || sub == "check" || sub == "build"
+  prog_ok && sub_ok
+}
+
+///|
 pub async fn run_replay(
   report_path : String,
   repeat_override : Int?,
@@ -712,6 +732,7 @@ pub async fn run_replay(
   upstream_cache_dir : String?,
   work_dir : String?,
   timeout_ms : Int,
+  trust_report_cmd? : Bool = false,
 ) -> (Int, String) {
   let report_text = @fs.read_file(report_path).text() catch {
     e => return (2, "replay failed: cannot read report: " + e.to_string())
@@ -719,6 +740,18 @@ pub async fn run_replay(
   let report = match @core.parse_report_json(report_text) {
     Ok(r) => r
     Err(e) => return (2, "replay failed: invalid report JSON: " + e)
+  }
+  for t in report.targets {
+    if t.status == @core.TargetStatus::Recovered &&
+      !trust_report_cmd &&
+      !is_standard_moon_cmd(t.consumer_cmd) {
+      return (
+        2,
+        "replay refused untrusted custom consumer_cmd '" +
+        t.consumer_cmd +
+        "' (pass --trust-report-cmd only if you trust this report)",
+      )
+    }
   }
   let orig_bytes = (@fs.read_file(report.zip_path) catch {
     e =>
