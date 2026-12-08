@@ -152,61 +152,103 @@ pub fn compute_tree_diff(
 }
 
 ///|
+/// Keeps checked original entries and reuses their STORE members across trials.
+pub struct ZipPatcher {
+  priv original : ZipSnapshot
+  priv stored : Map[String, @member.Member]
+}
+
+///|
+pub fn ZipPatcher::new(original : ZipSnapshot) -> ZipPatcher {
+  { original, stored: Map([]) }
+}
+
+///|
+fn stored_member(path : String, data : Bytes) -> Result[@member.Member, String] {
+  let file = @file.File::stored_of_bytes(data, 0, data.length()) catch {
+    e => return Err("failed to store '" + path + "': " + e.to_string())
+  }
+  let entry = @member.Member::make(
+    @fpath.Fpath(path),
+    @member.MemberKind::File(file),
+    mtime=@member.dos_epoch,
+  ) catch {
+    e => return Err("failed to build entry '" + path + "': " + e.to_string())
+  }
+  Ok(entry)
+}
+
+///|
+pub fn ZipPatcher::build(
+  self : ZipPatcher,
+  additions : Array[(String, Bytes)],
+  replacements : Array[(String, Bytes)],
+) -> Result[(Bytes, String), String] {
+  if !self.original.unsafe_paths.is_empty() {
+    return Err("original zip contains unsafe paths")
+  }
+  let changed : Map[String, Bytes] = Map([])
+  let keys : Array[String] = []
+  for path, _ in self.original.entries {
+    keys.push(path)
+  }
+  for pair in additions {
+    let path = match normalize_rel_path(pair.0) {
+      Ok(path) => path
+      Err(e) => return Err("unsafe addition path '" + pair.0 + "': " + e)
+    }
+    if self.original.entries.contains(path) {
+      return Err("refusing to overwrite existing archive entry via additions: " + path)
+    }
+    if !changed.contains(path) {
+      keys.push(path)
+    }
+    changed[path] = pair.1
+  }
+  for pair in replacements {
+    let path = match normalize_rel_path(pair.0) {
+      Ok(path) => path
+      Err(e) => return Err("unsafe replacement path '" + pair.0 + "': " + e)
+    }
+    if !self.original.entries.contains(path) {
+      return Err("refusing to replace non-existent archive entry: " + path)
+    }
+    changed[path] = pair.1
+  }
+  sort_strings_lex(keys)
+  let archive = @zip.Archive::empty()
+  for path in keys {
+    let entry = match changed.get(path) {
+      Some(bytes) => stored_member(path, bytes)
+      None =>
+        match self.stored.get(path) {
+          Some(entry) => Ok(entry)
+          None => {
+            let result = stored_member(path, self.original.entries[path])
+            if result is Ok(entry) {
+              self.stored[path] = entry
+            }
+            result
+          }
+        }
+    }
+    match entry {
+      Ok(entry) => archive.add(entry)
+      Err(e) => return Err(e)
+    }
+  }
+  let bytes = archive.to_bytes() catch {
+    e => return Err("failed to encode patched zip: " + e.to_string())
+  }
+  Ok((bytes, sha256_hex(bytes)))
+}
+
+///|
 pub fn build_patched_zip(
   orig_zip_bytes : Bytes,
   additions : Array[(String, Bytes)],
 ) -> Result[(Bytes, String), String] {
-  if additions.is_empty() {
-    return Ok((orig_zip_bytes, sha256_hex(orig_zip_bytes)))
-  }
-  let orig = match inspect_zip_bytes(orig_zip_bytes) {
-    Ok(s) => s
-    Err(e) => return Err(e)
-  }
-  if !orig.unsafe_paths.is_empty() {
-    return Err("original zip contains unsafe paths")
-  }
-  let combined : Map[String, Bytes] = Map([])
-  for k, v in orig.entries {
-    combined[k] = v
-  }
-  for pair in additions {
-    let norm = match normalize_rel_path(pair.0) {
-      Ok(p) => p
-      Err(e) => return Err("unsafe addition path '" + pair.0 + "': " + e)
-    }
-    if orig.entries.contains(norm) {
-      return Err(
-        "refusing to overwrite existing archive entry (missing-only mode): " +
-        norm,
-      )
-    }
-    combined[norm] = pair.1
-  }
-  let keys : Array[String] = []
-  for k, _ in combined {
-    keys.push(k)
-  }
-  sort_strings_lex(keys)
-  let out_archive = @zip.Archive::empty()
-  for k in keys {
-    let data = combined[k]
-    let f = @file.File::stored_of_bytes(data, 0, data.length()) catch {
-      e => return Err("failed to store '" + k + "': " + e.to_string())
-    }
-    let m = @member.Member::make(
-      @fpath.Fpath(k),
-      @member.MemberKind::File(f),
-      mtime=@member.dos_epoch,
-    ) catch {
-      e => return Err("failed to build member '" + k + "': " + e.to_string())
-    }
-    out_archive.add(m)
-  }
-  let out_bytes = out_archive.to_bytes() catch {
-    e => return Err("failed to encode patched zip: " + e.to_string())
-  }
-  Ok((out_bytes, sha256_hex(out_bytes)))
+  build_patched_zip_with_replacements(orig_zip_bytes, additions, [])
 }
 
 ///|
@@ -218,65 +260,10 @@ pub fn build_patched_zip_with_replacements(
   if additions.is_empty() && replacements.is_empty() {
     return Ok((orig_zip_bytes, sha256_hex(orig_zip_bytes)))
   }
-  let orig = match inspect_zip_bytes(orig_zip_bytes) {
-    Ok(s) => s
-    Err(e) => return Err(e)
+  match inspect_zip_bytes(orig_zip_bytes) {
+    Ok(snapshot) => ZipPatcher::new(snapshot).build(additions, replacements)
+    Err(e) => Err(e)
   }
-  if !orig.unsafe_paths.is_empty() {
-    return Err("original zip contains unsafe paths")
-  }
-  let combined : Map[String, Bytes] = Map([])
-  for k, v in orig.entries {
-    combined[k] = v
-  }
-  for pair in additions {
-    let norm = match normalize_rel_path(pair.0) {
-      Ok(p) => p
-      Err(e) => return Err("unsafe addition path '" + pair.0 + "': " + e)
-    }
-    if orig.entries.contains(norm) {
-      return Err(
-        "refusing to overwrite existing archive entry via additions: " + norm,
-      )
-    }
-    combined[norm] = pair.1
-  }
-  for pair in replacements {
-    let norm = match normalize_rel_path(pair.0) {
-      Ok(p) => p
-      Err(e) => return Err("unsafe replacement path '" + pair.0 + "': " + e)
-    }
-    if !orig.entries.contains(norm) {
-      return Err(
-        "refusing to replace non-existent archive entry: " + norm,
-      )
-    }
-    combined[norm] = pair.1
-  }
-  let keys : Array[String] = []
-  for k, _ in combined {
-    keys.push(k)
-  }
-  sort_strings_lex(keys)
-  let out_archive = @zip.Archive::empty()
-  for k in keys {
-    let data = combined[k]
-    let f = @file.File::stored_of_bytes(data, 0, data.length()) catch {
-      e => return Err("failed to store '" + k + "': " + e.to_string())
-    }
-    let m = @member.Member::make(
-      @fpath.Fpath(k),
-      @member.MemberKind::File(f),
-      mtime=@member.dos_epoch,
-    ) catch {
-      e => return Err("failed to build member '" + k + "': " + e.to_string())
-    }
-    out_archive.add(m)
-  }
-  let out_bytes = out_archive.to_bytes() catch {
-    e => return Err("failed to encode patched zip: " + e.to_string())
-  }
-  Ok((out_bytes, sha256_hex(out_bytes)))
 }
 
 ///|
@@ -285,18 +272,10 @@ pub fn build_zip_from_entries(
 ) -> Result[(Bytes, String), String] {
   let out_archive = @zip.Archive::empty()
   for pair in entries {
-    let data = pair.1
-    let f = @file.File::stored_of_bytes(data, 0, data.length()) catch {
-      e => return Err("failed to store '" + pair.0 + "': " + e.to_string())
+    match stored_member(pair.0, pair.1) {
+      Ok(entry) => out_archive.add(entry)
+      Err(e) => return Err(e)
     }
-    let m = @member.Member::make(
-      @fpath.Fpath(pair.0),
-      @member.MemberKind::File(f),
-      mtime=@member.dos_epoch,
-    ) catch {
-      e => return Err("failed to build member '" + pair.0 + "': " + e.to_string())
-    }
-    out_archive.add(m)
   }
   let out_bytes = out_archive.to_bytes() catch {
     e => return Err("failed to encode zip: " + e.to_string())
