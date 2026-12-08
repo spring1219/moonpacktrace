@@ -6,13 +6,14 @@ MoonPackTrace（仓库：[spring1219/moonpacktrace](https://github.com/spring121
 
 > **安全提醒（重要）**：`check-pack`、`diagnose` 与 `replay` 会在隔离的临时工作目录中执行消费端命令（`--consumer-cmd` 或报告中记录的 `consumer_cmd`）。`check-pack` 还会在临时源树副本中运行 `moon package` 及其构建命令。请使用可信的源树、消费端和报告。对于包含非标准 `moon` 命令或 Shell 操作符的外部报告，`replay` 默认拒绝自动执行，除非调用方在确认可信后显式传入 `--trust-report-cmd`。
 
-## 核心能力（`v0.3.0`）
+## 核心能力（`v0.4.0`）
 
 - **纯 MoonBit Native 主导**：CLI、ZIP 解析/差集/ZIP STORE 确定性重打（基于 `bobzhang/zip`）、纯 MoonBit SHA-256、安全路径过滤、只读打包规则线索（`packaging_clues`）、ddmin 缩减搜索、进程内回环 HTTP 注册表（基于 `moonbitlang/async`）、隔离消费编排、JSON/Markdown 报告与独立 `replay` 复验全部由 MoonBit 实现（零 Python / Shell 主控胶水）。
-- **真实依赖语义**：每轮试验创建独立绝对路径 `MOON_HOME`、独立 `TEMP`/`TMP`/`TMPDIR` 与干净消费副本，强锁 `MOON_REGISTRY_API=0` 与 `NO_PROXY=127.0.0.1,localhost`，经 `127.0.0.1:0` 回环注册表真实下载目标 ZIP 并由 `moon` 工具链校验 SHA-256；支持传递依赖（本地缓存优先、上游转发兜底）；显式计量目标包拉取次数，区分「基础设施/未实际消费目标包」与「用例失败」。
+- **真实依赖语义**：每轮试验创建独立绝对路径 `MOON_HOME`、独立 `TEMP`/`TMP`/`TMPDIR` 与干净消费副本，强锁 `MOON_REGISTRY_API=0` 与 `NO_PROXY=127.0.0.1,localhost`，经 `127.0.0.1:0` 回环注册表真实下载目标 ZIP 并由 `moon` 工具链校验 SHA-256；支持传递依赖（同一诊断内只读索引快照与上游 ZIP 缓存，本地缓存优先、上游下载兜底）；显式计量目标包拉取次数，区分「基础设施/未实际消费目标包」与「用例失败」。
 - **发布门禁**：`check-pack` 调用真实 `moon package`，用独立下游消费刚生成的 ZIP。全目标稳定通过返回 `0`。原包缺陷经恢复和撤回复验后仍阻止发布，返回 `20` 并保留可重放报告。
 - **逐目标独立证据**：显式支持 `--target wasm-gc`、`--target native` 与 `--target js`（可重复或逗号分隔指定），每个目标独立执行「原包稳定失败 → 全量回填通过 → ddmin 缩减 → 独立复跑通过 → 撤回至原包重现去除临时路径后的同特征故障」。
-- **只读打包规则线索（`packaging_clues`）**：对候选/恢复文件输出只读规则线索（命中 `.gitignore`/`.moonignore` 含 `!` 反转规则、`moon.pkg` `pre-build` 与 `native-stub` 声明、目标后缀提示），严格保持线索级别、不武断宣称上游根因。
+- **只读打包规则线索（`packaging_clues`）**：对候选/恢复文件输出只读规则线索（旧清单 `include`、`exclude`、`source`，忽略规则、`moon.pkg` 的 `targets`、`pre-build`、`native-stub` 及目标后缀）。检测 `moon.work` 时显示警告，隔离试验禁用工作区依赖替换，严格保持线索级别、不武断宣称上游根因。
+- **可选引导搜索**：`--strategy guided` 使用打包线索、目标和原始错误中出现的路径或符号来重排候选。默认 `ddmin` 沿用字典序。两种策略均受同一预算及复跑、撤回校验约束。
 - **双模式与诚实边界**：
   - 默认 `--mode missing-only` 仅回填缺失文件，同路径字节漂移仅记录于 `content_drifted_paths` 作为负对照绝不覆盖；可选 `--mode missing-or-drifted` 支持诊断并恢复 ZIP 内同路径字节过期的生成物（并在报告与 `replay` 中显式区分 `recovered_files` 与 `replaced_drifted_files`）；
   - 结论严格限定于固定下游用例与指定目标下经复验足够恢复的文件组，**不宣称全局最小解或上游代码根因**；
@@ -25,7 +26,7 @@ MoonPackTrace（仓库：[spring1219/moonpacktrace](https://github.com/spring121
 # 纯逻辑包双后端单测（无需系统 C 编译器也可在 wasm-gc 上运行，12 项）
 moon test src/core --target wasm-gc --deny-warn
 
-# 全量 Native 检查、单测与端到端验收测试（13 核心 + 14 端到端 = 27 项）
+# 全量 Native 检查、单测与端到端验收测试（17 核心 + 17 端到端 = 34 项）
 moon check --target native --deny-warn
 moon test --target native --deny-warn
 
@@ -66,9 +67,10 @@ moonpacktrace diagnose \
 主要可选参数：
 - `--mode <missing-only|missing-or-drifted>`：诊断模式（默认 `missing-only`；传入 `missing-or-drifted` 显式允许替换 ZIP 内同路径字节漂移文件）。
 - `--consumer-cmd <cmd>`：消费端验证命令模板，`{target}` 会替换为当前目标（默认 `"moon test --target {target}"`）。
+- `--strategy <ddmin|guided>`：缩减顺序，默认 `ddmin`。`guided` 重新排序候选，保留完整搜索候选集。
 - `--budget <N>`：单目标 ddmin 最大探测次数预算（默认 `40`）。
 - `--repeat <K>`：基线与恢复集独立重复验证次数（默认 `2`）。
-- `--upstream <url|offline>`：传递依赖上游注册表基地址（默认 `https://mooncakes.io`，传 `offline` 强制纯离线）。
+- `--upstream <url|offline>`：传递依赖上游注册表基地址（默认 `https://download.mooncakes.io`，传 `offline` 强制纯离线）。
 - `--upstream-cache <dir>`：本地注册表缓存/索引根目录（默认自动探测 `$MOON_HOME/registry` 或 `~/.moon/registry`）。
 - `--work-dir <dir>`：隔离试验工作根目录（默认系统临时目录，不可写时自动回退至 `<out>/.mpt_work`）。
 - `--timeout-ms <ms>`：单次试验超时毫秒数（默认 `120000`）。
@@ -92,7 +94,7 @@ moonpacktrace replay --report path/to/report-dir/report.json --repeat 2
 ```
 
 - 强校验输入 ZIP 的 `original_zip_sha256` 及重建补包的 `recovered_zip_sha256`，拒绝空恢复集及模式不一致报告（退出码 `2`）。
-- 默认按报告记载读取输入，相对路径从调用目录解析。搬迁文件后可按需传 `--zip`、`--tree`、`--consumer` 覆盖对应路径。原 ZIP 和重建补包仍须匹配报告摘要，消费端仍须重现原故障并通过恢复与撤回验证。
+- 默认按报告记载读取输入，相对路径从调用目录解析。搬迁文件后可按需传 `--zip`、`--tree`、`--consumer` 覆盖对应路径。原 ZIP 和重建补包仍须匹配报告摘要，消费端仍须重现原故障并通过恢复与撤回验证。临时路径分隔符在 Windows 和 Linux 上统一。旧版 Windows 报告仍按完整输出摘要比对。
 - 若报告含自定义非标准 `moon` 命令，需在确认报告可信后显式附加 `--trust-report-cmd`。
 
 ## 退出码约定
@@ -113,6 +115,7 @@ moonpacktrace replay --report path/to/report-dir/report.json --repeat 2
 
 - [黑客松十二月赛项目申报书（详版）](HACKATHON_PROPOSAL.md)
 - [飞书申报表对应版（8 栏目）](docs/moonpacktrace_项目申报书.md)
+- [策略对照与两个额外生态包试验](docs/december-validation.md)
 - [完整验收清单](checklists/acceptance.md) · [项目踩坑笔记](playbooks/troubleshooting.md)
 
 ## 许可证
