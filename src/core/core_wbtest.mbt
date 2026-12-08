@@ -394,3 +394,23 @@ test "regression LNX-GPT-76: large 400KB binary/source payload roundtrips cleanl
   assert_eq(sha256_hex(snap2.entries["old.bin"]), sha256_hex(big))
   assert_true(sha1 != sha2)
 }
+
+///|
+test "reused ZIP members preserve STORE bytes across replacement and restoration" {
+  let (original, _) = build_zip_from_entries([
+    ("z.mbt", b"original"), ("a.mbt", b"keep"),
+  ]).unwrap()
+  let patcher = ZipPatcher::new(inspect_zip_bytes(original).unwrap())
+  let (restored, restored_sha) = build_zip_from_entries([
+    ("a.mbt", b"keep"), ("b.mbt", b"add"), ("z.mbt", b"original"),
+  ]).unwrap()
+  let (replaced, replaced_sha) = build_zip_from_entries([
+    ("a.mbt", b"keep"), ("b.mbt", b"add"), ("z.mbt", b"replace"),
+  ]).unwrap()
+  assert_eq(patcher.build([("b.mbt", b"add")], []).unwrap(), (restored, restored_sha))
+  assert_eq(
+    patcher.build([("b.mbt", b"add")], [("z.mbt", b"replace")]).unwrap(),
+    (replaced, replaced_sha),
+  )
+  assert_eq(patcher.build([("b.mbt", b"add")], []).unwrap(), (restored, restored_sha))
+}

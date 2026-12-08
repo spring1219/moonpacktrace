@@ -275,6 +275,7 @@ pub async fn run_isolated_trial(
   upstream_cache_dir : String?,
   timeout_ms : Int,
   keep_work : Bool,
+  target~ : String,
 ) -> TrialOutcome {
   let (owner, pkg) = match @core.split_module_name(manifest.name) {
     Ok(pair) => pair
@@ -521,6 +522,11 @@ pub async fn run_isolated_trial(
           trial_zip_sha256 +
           ", served " +
           served_sha
+      } else if target == "js" &&
+        code != 0 &&
+        stderr.contains("Failed to spawn command") &&
+        stderr.contains("\"node\"") {
+        infra_err = "Node.js could not be started for target js; put node on PATH or use moon check for compile-only validation"
       } else if stderr.contains("Checksum mismatch for ") {
         infra_err = "registry checksum mismatch reported by moon toolchain"
       } else if stderr.contains("corrupt deflate stream") {

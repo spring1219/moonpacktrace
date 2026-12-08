@@ -6,5 +6,6 @@ import {
   "moonbitlang/async/process",
   "moonbitlang/core/env",
   "moonbitlang/core/json",
+  "moonbitlang/core/path",
   "spring1219/moonpacktrace/core",
 }

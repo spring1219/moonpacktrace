@@ -1,0 +1,2 @@
+import { "demo/gauge" }
+pkgtype(kind: "executable")

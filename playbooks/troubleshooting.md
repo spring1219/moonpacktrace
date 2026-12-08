@@ -71,3 +71,7 @@
 - **验证**：`src/core` 400KB 回归通过；Linux 端真实 `typst@0.1.2` 双目标（`wasm-gc` + `native`）自动诊断与 `replay --repeat 2` 全 `PASS`。
 - **❌ 避免**：在本地回环临时试验 ZIP 上重复执行不必要的 DEFLATE 重压，或将归档解压损坏当作消费用例失败。
 - **日期**：2026-12-07
+
+### `check-pack` 临时目录位于 Git 工作区的 `_build` 下时产生空 ZIP
+
+`moon package` 会应用快照的祖先 Git 忽略规则。快照在工作区 `_build` 内时，外层 `.gitignore` 能过滤全部成员。`check-pack` 在快照内建立单独的 `.git` 目录作为规则边界，保留快照自身的 `.gitignore` 与 `.moonignore`。在 Git 工作区内的 `_build` 下运行门禁回归可验证产物包含模块清单。

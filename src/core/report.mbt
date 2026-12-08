@@ -1,4 +1,7 @@
 ///|
+pub let tool_version : String = "0.3.0"
+
+///|
 #derive(Debug, Eq)
 pub(all) enum TargetStatus {
   Recovered
@@ -225,6 +228,32 @@ pub fn DiagnosisReport::overall_exit_code(self : DiagnosisReport) -> Int {
     }
   }
   code
+}
+
+///|
+pub fn DiagnosisReport::pack_gate_result(self : DiagnosisReport) -> (Int, String) {
+  if self.targets.is_empty() {
+    return (2, "INFRA_ERROR")
+  }
+  let mut recovered = false
+  let mut failure : TargetStatus? = None
+  for t in self.targets {
+    match t.status {
+      Recovered => recovered = true
+      OriginalAlreadyPasses => ()
+      InfraError => return (2, "INFRA_ERROR")
+      status => if failure is None { failure = Some(status) }
+    }
+  }
+  match failure {
+    Some(status) => (status.exit_code(), status.as_str())
+    None =>
+      if recovered {
+        (20, "PACK_DEFECT_DIAGNOSED")
+      } else {
+        (0, "PACK_VERIFIED")
+      }
+  }
 }
 
 ///|

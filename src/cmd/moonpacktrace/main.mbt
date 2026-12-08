@@ -1,20 +1,20 @@
 ///|
-let tool_version : String = "0.2.0"
-
-///|
 fn print_help() -> Unit {
-  println("MoonPackTrace " + tool_version + " — MoonBit dependency-consumption missing-file diagnostic tool")
+  println("MoonPackTrace " + @core.tool_version + " — MoonBit dependency-consumption missing-file diagnostic tool")
   println("")
   println("SECURITY NOTICE: `diagnose` and `replay` execute consumer commands in isolated temp dirs.")
   println("Only run trusted consumer code and trusted reports.")
   println("")
   println("Usage:")
-  println("  moonpacktrace diagnose --zip <zip> --tree <dir> --consumer <dir> --target <wasm-gc|native> [--target ...]")
+  println("  moonpacktrace diagnose --zip <zip> --tree <dir> --consumer <dir> --target <wasm-gc|native|js> [--target ...]")
   println("                         [--mode <missing-only|missing-or-drifted>]")
   println("                         [--consumer-cmd <cmd>] [--budget <N>] [--repeat <K>]")
   println("                         [--upstream <url|offline>] [--upstream-cache <dir>]")
   println("                         [--work-dir <dir>] [--timeout-ms <ms>] [--keep-work] --out <dir>")
+  println("  moonpacktrace check-pack --tree <dir> --consumer <dir> --target <wasm-gc|native|js> [--target ...] --out <dir>")
+  println("                         accepts the same optional flags as diagnose")
   println("  moonpacktrace replay   --report <report.json> [--repeat <K>] [--trust-report-cmd]")
+  println("                         [--zip <zip>] [--tree <dir>] [--consumer <dir>]")
   println("                         [--upstream <url|offline>] [--upstream-cache <dir>] [--work-dir <dir>]")
   println("  moonpacktrace diff     --zip <zip> --tree <dir> [--json]")
   println("  moonpacktrace --version | --help")
@@ -27,6 +27,7 @@ fn print_help() -> Unit {
   println("  13 FLAKY_ORACLE")
   println("  14 ROLLBACK_CHECK_FAILED")
   println("  15 UNSAFE_PATH_REJECTED")
+  println("  20 PACK_DEFECT_DIAGNOSED (check-pack: recovery verified, original ZIP blocked)")
   println("  2  CLI/config/digest/infrastructure/unconsumed-target error")
 }
 
@@ -54,7 +55,7 @@ fn validate_target(t : String) -> Result[String, String] {
   if t == "wasm-gc" || t == "native" || t == "wasm" || t == "js" {
     Ok(t)
   } else {
-    Err("unsupported --target value: " + t + " (expected wasm-gc or native)")
+    Err("unsupported --target value: " + t + " (expected wasm-gc, native, js, or wasm)")
   }
 }
 
@@ -179,7 +180,7 @@ async fn cmd_diff(args : Array[String]) -> Int {
 }
 
 ///|
-async fn cmd_diagnose(args : Array[String]) -> Int {
+async fn cmd_diagnose(args : Array[String], pack_gate~ : Bool = false) -> Int {
   let mut zip_path = ""
   let mut tree_path = ""
   let mut consumer_path = ""
@@ -197,7 +198,7 @@ async fn cmd_diagnose(args : Array[String]) -> Int {
   let mut i = 0
   while i < args.length() {
     let a = args[i]
-    if a == "--zip" && i + 1 < args.length() {
+    if a == "--zip" && !pack_gate && i + 1 < args.length() {
       zip_path = args[i + 1]
       i = i + 2
     } else if a == "--tree" && i + 1 < args.length() {
@@ -210,6 +211,10 @@ async fn cmd_diagnose(args : Array[String]) -> Int {
       for part in args[i + 1].split(",") {
         let t = part.trim().to_owned()
         if !t.is_empty() {
+          if pack_gate && t == "wasm" {
+            println("Error: check-pack supports wasm-gc, native, or js")
+            return 2
+          }
           match validate_target(t) {
             Ok(vt) => targets.push(vt)
             Err(e) => {
@@ -285,14 +290,16 @@ async fn cmd_diagnose(args : Array[String]) -> Int {
       return 2
     }
   }
-  if zip_path.is_empty() ||
+  if (!pack_gate && zip_path.is_empty()) ||
     tree_path.is_empty() ||
     consumer_path.is_empty() ||
     out_dir.is_empty() ||
     targets.is_empty() {
-    println(
-      "Error: `diagnose` requires --zip, --tree, --consumer, --target (at least one), and --out",
-    )
+    if pack_gate {
+      println("Error: `check-pack` requires --tree, --consumer, --target (at least one), and --out")
+    } else {
+      println("Error: `diagnose` requires --zip, --tree, --consumer, --target (at least one), and --out")
+    }
     return 2
   }
   let cfg : @runner.RunConfig = {
@@ -312,10 +319,18 @@ async fn cmd_diagnose(args : Array[String]) -> Int {
     keep_work,
     allow_drift_replace,
   }
-  match @runner.run_diagnose(cfg) {
-    Err(e) => {
+  let result = if pack_gate {
+    @runner.run_check_pack(cfg)
+  } else {
+    match @runner.run_diagnose(cfg) {
+      Ok(report) => Ok(report)
+      Err(e) => Err((2, e))
+    }
+  }
+  match result {
+    Err((code, e)) => {
       println("Error: " + e)
-      2
+      code
     }
     Ok(report) => {
       println("Module: " + report.module_name + "@" + report.module_version)
@@ -354,7 +369,13 @@ async fn cmd_diagnose(args : Array[String]) -> Int {
         }
       }
       println("Report written to: " + @runner.join_path(out_dir, "report.json"))
-      report.overall_exit_code()
+      if pack_gate {
+        let (code, status) = report.pack_gate_result()
+        println("Pack gate: " + status)
+        code
+      } else {
+        report.overall_exit_code()
+      }
     }
   }
 }
@@ -362,6 +383,9 @@ async fn cmd_diagnose(args : Array[String]) -> Int {
 ///|
 async fn cmd_replay(args : Array[String]) -> Int {
   let mut report_path = ""
+  let mut zip_override : String? = None
+  let mut tree_override : String? = None
+  let mut consumer_override : String? = None
   let mut repeat_override : Int? = None
   let mut upstream_url = "https://mooncakes.io"
   let mut upstream_cache : String? = @runner.detect_default_registry_cache()
@@ -373,6 +397,15 @@ async fn cmd_replay(args : Array[String]) -> Int {
     let a = args[i]
     if a == "--report" && i + 1 < args.length() {
       report_path = args[i + 1]
+      i = i + 2
+    } else if a == "--zip" && i + 1 < args.length() {
+      zip_override = Some(args[i + 1])
+      i = i + 2
+    } else if a == "--tree" && i + 1 < args.length() {
+      tree_override = Some(args[i + 1])
+      i = i + 2
+    } else if a == "--consumer" && i + 1 < args.length() {
+      consumer_override = Some(args[i + 1])
       i = i + 2
     } else if a == "--repeat" && i + 1 < args.length() {
       match parse_positive_int(args[i + 1], "--repeat") {
@@ -421,6 +454,9 @@ async fn cmd_replay(args : Array[String]) -> Int {
     work_dir,
     timeout_ms,
     trust_report_cmd~,
+    zip_override?,
+    tree_override?,
+    consumer_override?,
   )
   println(msg)
   code
@@ -438,7 +474,7 @@ async fn main {
     return
   }
   if args[0] == "--version" || args[0] == "-V" {
-    println("moonpacktrace " + tool_version)
+    println("moonpacktrace " + @core.tool_version)
     return
   }
   let sub = args[0]
@@ -448,12 +484,14 @@ async fn main {
   }
   let code = if sub == "diagnose" {
     cmd_diagnose(rest)
+  } else if sub == "check-pack" {
+    cmd_diagnose(rest, pack_gate=true)
   } else if sub == "replay" {
     cmd_replay(rest)
   } else if sub == "diff" {
     cmd_diff(rest)
   } else {
-    println("Error: unknown subcommand '" + sub + "' (expected diagnose, replay, or diff)")
+    println("Error: unknown subcommand '" + sub + "' (expected diagnose, check-pack, replay, or diff)")
     2
   }
   if code != 0 {

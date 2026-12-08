@@ -909,3 +909,113 @@ async test "acceptance 12: packaging clues recorded in report for gitignore and 
   assert_true(md_text.contains("gitignore_match"))
   safe_rmdir(root)
 }
+
+///|
+async test "acceptance 13: check-pack validates a real ZIP and leaves source unchanged" {
+  let root = make_test_root("mpt pack spaces-")
+  let (_, tree, consumer) = setup_dual_missing_fixture(root, false, false, false)
+  @fs.rmdir(join_path(tree, "_build"), recursive=true)
+  let cfg : RunConfig = {
+    zip_path: "",
+    tree_path: tree,
+    consumer_path: consumer,
+    targets: ["wasm-gc", "js"],
+    consumer_cmd_template: "moon check --target {target}",
+    budget: 10,
+    repeat: 2,
+    upstream_url: "offline",
+    upstream_cache_dir: None,
+    work_dir: None,
+    out_dir: join_path(root, "output"),
+    timeout_ms: 120000,
+    strict_unsafe_paths: true,
+    keep_work: false,
+    allow_drift_replace: false,
+  }
+  let before = scan_source_tree(tree).unwrap()
+  let verified = match run_check_pack(cfg) {
+    Ok(report) => report
+    Err((code, message)) => fail("check-pack exit \{code}: \{message}")
+  }
+  assert_eq(verified.pack_gate_result(), (0, "PACK_VERIFIED"))
+  for t in verified.targets {
+    assert_eq(t.status, @core.TargetStatus::OriginalAlreadyPasses)
+    assert_eq(t.trial_log.length(), 2)
+    for trial in t.trial_log {
+      assert_true(trial.target_zip_fetches > 0)
+    }
+  }
+  let packed = @fs.read_file(join_path(cfg.out_dir, "packed.zip")).binary()
+  assert_eq(@core.sha256_hex(packed), verified.original_zip_sha256)
+  let after = scan_source_tree(tree).unwrap()
+  assert_eq(after.files, before.files)
+  assert_eq(after.noise_paths, before.noise_paths)
+  let nested = join_path(tree, "nested/out")
+  assert_true(run_check_pack({ ..cfg, out_dir: nested }) is Err((2, _)))
+  assert_false(@fs.exists(join_path(tree, "nested")))
+  assert_true(run_check_pack({ ..cfg, tree_path: root }) is Err((2, _)))
+  let failed_out = join_path(root, "bad package")
+  write_text(join_path(tree, "entry.mbt"), "pub fn broken =")
+  let failed = run_check_pack({ ..cfg, out_dir: failed_out })
+  assert_true(failed is Err((2, message)) && message.contains("moon package failed"))
+  assert_false(@fs.exists(join_path(failed_out, "packed.zip")))
+  safe_rmdir(root)
+}
+
+///|
+async test "acceptance 14: js diagnose and relocated replay recover missing sources" {
+  let root = make_test_root("mpt js-")
+  let (zip_path, tree, consumer) = setup_dual_missing_fixture(root, false, false, false)
+  let node_available = try {
+    let (code, _, _) = @process.collect_output("node", ["--version"], no_console_window=true)
+    code == 0
+  } catch {
+    _ => false
+  }
+  let out_dir = join_path(root, "report")
+  let report = run_diagnose({
+    zip_path,
+    tree_path: tree,
+    consumer_path: consumer,
+    targets: ["js"],
+    consumer_cmd_template: if node_available {
+      "moon run . --target {target}"
+    } else {
+      "moon check --target {target}"
+    },
+    budget: 40,
+    repeat: 1,
+    upstream_url: "offline",
+    upstream_cache_dir: None,
+    work_dir: None,
+    out_dir,
+    timeout_ms: 120000,
+    strict_unsafe_paths: true,
+    keep_work: false,
+    allow_drift_replace: false,
+  }).unwrap()
+  assert_eq(report.overall_exit_code(), 0)
+  assert_eq(report.targets[0].recovered_files, ["part_x.mbt", "part_y.mbt"])
+  assert_true(report.targets[0].rollback_verified)
+  let moved_tree = join_path(root, "relocated tree")
+  let moved_consumer = join_path(root, "relocated consumer")
+  let moved_zip = join_path(root, "relocated archive.zip")
+  @fs.rename(tree, moved_tree)
+  @fs.rename(consumer, moved_consumer)
+  @fs.rename(zip_path, moved_zip)
+  let report_path = join_path(out_dir, "report.json")
+  let (code, msg) = run_replay(
+    report_path, Some(1), "offline", None, None, 120000,
+    zip_override=moved_zip, tree_override=moved_tree, consumer_override=moved_consumer,
+  )
+  assert_eq(code, 0)
+  assert_true(msg.contains("REPLAY PASS"))
+  write_bytes(moved_zip, b"corrupted")
+  let (bad_code, bad_msg) = run_replay(
+    report_path, Some(1), "offline", None, None, 120000,
+    zip_override=moved_zip, tree_override=moved_tree, consumer_override=moved_consumer,
+  )
+  assert_eq(bad_code, 2)
+  assert_true(bad_msg.contains("original ZIP SHA-256 mismatch"))
+  safe_rmdir(root)
+}

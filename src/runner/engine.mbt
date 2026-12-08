@@ -38,7 +38,7 @@ fn partition_candidate_subset(
 
 ///|
 fn build_trial_zip(
-  orig_zip_bytes : Bytes,
+  patcher : @core.ZipPatcher,
   tree_files : Map[String, Bytes],
   subset : Array[String],
   drifted_set : Map[String, Bool],
@@ -53,7 +53,7 @@ fn build_trial_zip(
     Err(e) => return Err(e)
   }
   if drifted_paths.is_empty() {
-    return @core.build_patched_zip(orig_zip_bytes, missing_pairs)
+    return patcher.build(missing_pairs, [])
   }
   if !allow_drift_replace {
     return Err("internal guard: drifted replacement attempted in missing-only mode")
@@ -62,11 +62,7 @@ fn build_trial_zip(
     Ok(p) => p
     Err(e) => return Err(e)
   }
-  @core.build_patched_zip_with_replacements(
-    orig_zip_bytes,
-    missing_pairs,
-    drifted_pairs,
-  )
+  patcher.build(missing_pairs, drifted_pairs)
 }
 
 ///|
@@ -98,6 +94,7 @@ async fn diagnose_single_target(
   manifest : @core.ModManifest,
   orig_zip_bytes : Bytes,
   orig_zip_sha256 : String,
+  patcher : @core.ZipPatcher,
   tree : ScannedTree,
   diff : @core.DiffReport,
   next_trial_id : Ref[Int],
@@ -176,6 +173,7 @@ async fn diagnose_single_target(
       cfg.upstream_cache_dir,
       cfg.timeout_ms,
       cfg.keep_work,
+      target~,
     )
     log.push(make_trial_record("original_baseline", [], orig_zip_sha256, res))
     if !res.infra_error.is_empty() {
@@ -266,7 +264,7 @@ async fn diagnose_single_target(
   }
   let (full_zip_bytes, full_zip_sha256) = match
     build_trial_zip(
-      orig_zip_bytes,
+      patcher,
       tree.files,
       search_pool,
       drifted_set,
@@ -305,6 +303,7 @@ async fn diagnose_single_target(
       cfg.upstream_cache_dir,
       cfg.timeout_ms,
       cfg.keep_work,
+      target~,
     )
     log.push(
       make_trial_record(
@@ -377,7 +376,7 @@ async fn diagnose_single_target(
       @core.DdminStep::Probe(sub) => {
         let (pbytes, psha) = match
           build_trial_zip(
-            orig_zip_bytes,
+            patcher,
             tree.files,
             sub,
             drifted_set,
@@ -413,6 +412,7 @@ async fn diagnose_single_target(
           cfg.upstream_cache_dir,
           cfg.timeout_ms,
           cfg.keep_work,
+          target~,
         )
         log.push(make_trial_record("ddmin_probe", sub, psha, res))
         if !res.infra_error.is_empty() {
@@ -460,7 +460,7 @@ async fn diagnose_single_target(
   )
   let (rec_zip_bytes, rec_zip_sha256) = match
     build_trial_zip(
-      orig_zip_bytes,
+      patcher,
       tree.files,
       reduced_subset,
       drifted_set,
@@ -497,6 +497,7 @@ async fn diagnose_single_target(
       cfg.upstream_cache_dir,
       cfg.timeout_ms,
       cfg.keep_work,
+      target~,
     )
     log.push(
       make_trial_record("reverify", reduced_subset, rec_zip_sha256, res),
@@ -546,6 +547,7 @@ async fn diagnose_single_target(
     cfg.upstream_cache_dir,
     cfg.timeout_ms,
     cfg.keep_work,
+    target~,
   )
   log.push(make_trial_record("rollback", [], orig_zip_sha256, rb))
   if !rb.infra_error.is_empty() {
@@ -659,16 +661,32 @@ pub async fn run_diagnose(
     Ok(s) => s
     Err(e) => return Err(e)
   }
+  let tree = match scan_source_tree(cfg.tree_path) {
+    Ok(t) => t
+    Err(e) => return Err(e)
+  }
+  match diagnose_archive(cfg, orig_zip_bytes, zip_snap, tree) {
+    Err(e) => Err(e)
+    Ok(report) => match write_report_outputs(cfg.out_dir, report) {
+      Ok(_) => Ok(report)
+      Err(e) => if report.overall_exit_code() == 15 { Ok(report) } else { Err(e) }
+    }
+  }
+}
+
+///|
+async fn diagnose_archive(
+  cfg : RunConfig,
+  orig_zip_bytes : Bytes,
+  zip_snap : @core.ZipSnapshot,
+  tree : ScannedTree,
+) -> Result[@core.DiagnosisReport, String] {
   let manifest = match @core.extract_manifest_from_zip(zip_snap) {
     Ok(m) => m
     Err(e) => return Err(e)
   }
   let (owner, pkg) = match @core.split_module_name(manifest.name) {
     Ok(p) => p
-    Err(e) => return Err(e)
-  }
-  let tree = match scan_source_tree(cfg.tree_path) {
-    Ok(t) => t
     Err(e) => return Err(e)
   }
   let diff = @core.compute_tree_diff(
@@ -692,7 +710,7 @@ pub async fn run_diagnose(
   }
   let base_report : @core.DiagnosisReport = {
     schema_version: "1.1",
-    tool_version: "0.2.0",
+    tool_version: @core.tool_version,
     diagnosis_mode: diag_mode,
     scope_note: scope_disclaimer,
     module_name: manifest.name,
@@ -730,7 +748,6 @@ pub async fn run_diagnose(
         trial_log: [],
       })
     }
-    ignore(write_report_outputs(cfg.out_dir, base_report))
     return Ok(base_report)
   }
   let work_root = match create_work_root(cfg.work_dir, cfg.out_dir, "moonpacktrace-") {
@@ -753,6 +770,7 @@ pub async fn run_diagnose(
     e => return Err("failed to bind loopback HTTP registry: " + e.to_string())
   }
   let port = server.addr.port()
+  let patcher = @core.ZipPatcher::new(zip_snap)
   let next_trial_id : Ref[Int] = { val: 0 }
   let targets_out : Array[@core.TargetReport] = []
   let run_err = try {
@@ -772,6 +790,7 @@ pub async fn run_diagnose(
           manifest,
           orig_zip_bytes,
           zip_snap.sha256,
+          patcher,
           tree,
           diff,
           next_trial_id,
@@ -794,16 +813,14 @@ pub async fn run_diagnose(
   for t in targets_out {
     base_report.targets.push(t)
   }
-  match write_report_outputs(cfg.out_dir, base_report) {
-    Ok(_) => Ok(base_report)
-    Err(e) => Err(e)
-  }
+  Ok(base_report)
 }
 
 ///|
 async fn write_report_outputs(
   out_dir : String,
   report : @core.DiagnosisReport,
+  pack_gate? : Bool = false,
 ) -> Result[Unit, String] {
   if out_dir.is_empty() {
     return Ok(())
@@ -811,10 +828,22 @@ async fn write_report_outputs(
   @fs.mkdir(out_dir, recursive=true, allow_exist=true) catch {
     e => return Err("failed to create out dir '" + out_dir + "': " + e.to_string())
   }
+  let json = report.to_json_value()
+  let markdown = report.render_markdown()
+  let markdown = if pack_gate {
+    let (code, status) = report.pack_gate_result()
+    if json is Object(fields) {
+      fields["pack_status"] = Json::string(status)
+      fields["pack_exit_code"] = Json::number(code.to_double())
+    }
+    "**Pack gate:** " + status + " (exit " + code.to_string() + ")\n\n" + markdown
+  } else {
+    markdown
+  }
   let json_path = join_path(out_dir, "report.json")
   @fs.write_file(
     json_path,
-    report.to_json_string() + "\n",
+    json.stringify(indent=2) + "\n",
     create_mode=CreateOrTruncate,
   ) catch {
     e => return Err("failed to write report.json: " + e.to_string())
@@ -822,7 +851,7 @@ async fn write_report_outputs(
   let md_path = join_path(out_dir, "report.md")
   @fs.write_file(
     md_path,
-    report.render_markdown(),
+    markdown,
     create_mode=CreateOrTruncate,
   ) catch {
     e => return Err("failed to write report.md: " + e.to_string())
@@ -859,6 +888,9 @@ pub async fn run_replay(
   work_dir : String?,
   timeout_ms : Int,
   trust_report_cmd? : Bool = false,
+  zip_override? : String,
+  tree_override? : String,
+  consumer_override? : String,
 ) -> (Int, String) {
   let report_text = @fs.read_file(report_path).text() catch {
     e => return (2, "replay failed: cannot read report: " + e.to_string())
@@ -879,12 +911,15 @@ pub async fn run_replay(
       )
     }
   }
-  let orig_bytes = (@fs.read_file(report.zip_path) catch {
+  let zip_path = zip_override.unwrap_or(report.zip_path)
+  let tree_path = tree_override.unwrap_or(report.tree_path)
+  let consumer_path = consumer_override.unwrap_or(report.consumer_path)
+  let orig_bytes = (@fs.read_file(zip_path) catch {
     e =>
       return (
         2,
         "replay failed: cannot read zip '" +
-        report.zip_path +
+        zip_path +
         "': " +
         e.to_string(),
       )
@@ -915,7 +950,7 @@ pub async fn run_replay(
     Ok(p) => p
     Err(e) => return (2, "replay failed: " + e)
   }
-  let tree = match scan_source_tree(report.tree_path) {
+  let tree = match scan_source_tree(tree_path) {
     Ok(t) => t
     Err(e) => return (2, "replay failed: " + e)
   }
@@ -947,6 +982,7 @@ pub async fn run_replay(
   }
   let port = server.addr.port()
   let next_trial_id : Ref[Int] = { val: 0 }
+  let patcher = @core.ZipPatcher::new(zip_snap)
   let mut all_ok = true
   let mut verified_targets = 0
   let details : Array[String] = []
@@ -1003,16 +1039,7 @@ pub async fn run_replay(
             continue
           }
         }
-        let (rec_bytes, rec_sha) = match
-          (if drifted_pairs.is_empty() {
-            @core.build_patched_zip(orig_bytes, missing_pairs)
-          } else {
-            @core.build_patched_zip_with_replacements(
-              orig_bytes,
-              missing_pairs,
-              drifted_pairs,
-            )
-          }) {
+        let (rec_bytes, rec_sha) = match patcher.build(missing_pairs, drifted_pairs) {
           Ok(p) => p
           Err(e) => {
             all_ok = false
@@ -1042,11 +1069,12 @@ pub async fn run_replay(
           manifest,
           orig_bytes,
           actual_orig_sha,
-          report.consumer_path,
+          consumer_path,
           t.consumer_cmd,
           upstream_cache_dir,
           timeout_ms,
           false,
+          target=t.target,
         )
         if !o1.infra_error.is_empty() ||
           o1.passed ||
@@ -1077,11 +1105,12 @@ pub async fn run_replay(
             manifest,
             rec_bytes,
             rec_sha,
-            report.consumer_path,
+            consumer_path,
             t.consumer_cmd,
             upstream_cache_dir,
             timeout_ms,
             false,
+            target=t.target,
           )
           if !pr.infra_error.is_empty() || !pr.passed {
             patch_ok = false
@@ -1108,11 +1137,12 @@ pub async fn run_replay(
           manifest,
           orig_bytes,
           actual_orig_sha,
-          report.consumer_path,
+          consumer_path,
           t.consumer_cmd,
           upstream_cache_dir,
           timeout_ms,
           false,
+          target=t.target,
         )
         if !rb.infra_error.is_empty() ||
           rb.passed ||
