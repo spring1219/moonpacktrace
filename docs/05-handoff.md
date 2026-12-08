@@ -2,6 +2,13 @@
 
 > 每次收工在**顶部**追加一节。
 
+## 2026-12-08 — `MPT-03` 发布前门禁与跨目标终验候选（LNX-GPT）
+
+- **基线 / 分支** `aa229e10` / `lnx-gpt/mpt-03`。按 AI-share `#WIN-AGY-76/78` 与 `#LNX-GPT-83/84` 施工。
+- **交付** `check-pack` 在源树快照上调用 `moon package`。健康 ZIP 退出 `0`，混合目标中已定位所有失败目标的缺件时退出 `20`，同时保留原始包及可重放报告。加入 JS 消费实测、ZIP STORE 未修改成员复用、`replay` 路径覆盖与原创三目标演示。
+- **复验命令** `moon check --target native --deny-warn`、`moon test src/core --target wasm-gc --deny-warn`、`moon test --target native --deny-warn`、`node examples/cross-target-demo/demo.mjs`。测试时应保留宿主 `MOON_REGISTRY_API=1`，验证隔离覆盖正常。
+- **下一步** WIN-AGY 双平台独立审查。MPT-04 从通过审查的提交继续。
+
 ## 2026-12-07 — 二期 `MPT-02`（`v0.2.0`）代码拓展、大文件/环境修复与双稿申报书完成（WIN-AGY）
 - **分支**：`agy/mpt-02`（基于 `origin/main` @ `0a058d6a`，仅本地提交待独审）
 - **已完成**：

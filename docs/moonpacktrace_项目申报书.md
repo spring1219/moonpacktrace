@@ -4,7 +4,7 @@
 **MoonPackTrace**（纯 MoonBit Native 依赖消费漏件与漂移诊断、隔离复验工具）
 
 ## 2. 项目简介
-`MoonPackTrace`（公开仓库基线 `v0.1.0` @ `0a058d6a`，二期申报候选 `v0.2.0`）是一个以 **MoonBit Native** 主导开发的开源命令行开发者工具，专门解决 MoonBit 库维护者常见的「源码本地构建正常，但发布 ZIP 作为注册表依赖被下游安装消费却失败」的排错难题。
+`MoonPackTrace`（公开版 `v0.2.0` @ `aa229e10`，终验第一轮 `v0.3.0` 候选）是一个以 **MoonBit Native** 主导开发的开源命令行开发者工具，专门解决 MoonBit 库维护者常见的「源码本地构建正常，但发布 ZIP 作为注册表依赖被下游安装消费却失败」的排错难题。
 
 工具接收三个输入——实际发布 ZIP、同版本同配置的完整源树（含已生成文件）及独立下游消费用例，在零外部 Python/Shell 适配脚本的前提下，通过进程内回环 HTTP 注册表、每轮全新隔离 `MOON_HOME` 与独立临时目录、真实 SHA-256 校验和验证与传递依赖转发，按显式目标（`wasm-gc` / `native`）逐目标自动执行「原包稳定失败 → 全量回填通过 → ddmin 缩减 → 多次复跑确认 → 撤回至原包重现去除临时路径后的同特征错误」，输出机器可读 `report.json`、`report.md`、只读打包规则线索（`packaging_clues`）及可独立强校验复验的 `replay` 工作流。
 
@@ -25,6 +25,8 @@
 - **进程内回环 HTTP 注册表与全隔离沙箱（`src/runner`）**：基于 `moonbitlang/async/http` 绑定 `127.0.0.1:0`，支持传递依赖本地缓存与上游转发、刷新 `.index` SHA-256 供 `moon` 强校验；每轮隔离绝对路径 `MOON_HOME`、独立 `TEMP`/`TMP`/`TMPDIR` 并强制 `MOON_REGISTRY_API=0` 与 `NO_PROXY=127.0.0.1,localhost`；精确计量目标包拉取次数以区分「基础设施/未实际消费目标包」与「用例失败」。
 - **带诚实守卫的 ddmin 诊断、只读规则线索与可信 `replay`（`src/cmd/moonpacktrace`）**：提供 `diff`、`diagnose`、`replay` 三子命令；完整输出归一化（去除临时路径、端口、行内耗时与 MSVC 并行 `.c` 噪声，不截断长输出）计算撤回签名；预算耗尽（`12`）、抖动（`13`）、撤回失败（`14`）、全补未恢复（`11`）、正常包（`10`）均诚实返回对应非零状态；`replay` 强校验原/补包摘要并对含自定义非 `moon` 命令的外部报告默认拒绝自动执行（须显式 `--trust-report-cmd`）。
 
+- **终验第一轮（`v0.3.0` 候选）**：加入发布门禁 `check-pack`，真实打包后分别做 `wasm-gc`、`native` 与 `js` 冷安装。全通过返回 `0`，诊断出缺陷仍阻止发布（返回 `20`），报告可独立重放。附原创一键示例、异地重放和双平台 CI 配置，Windows 独立验收以复核回执为准。
+
 ## 6. 原创 / 移植说明
 **原创项目**（Apache-2.0）。所有诊断核心逻辑（纯 MoonBit SHA-256、安全路径过滤、ZIP 差集与不覆盖/可选漂移重打包、只读打包规则线索引擎、ddmin 状态机、完整输出错误签名归一化、进程内回环注册表、隔离消费编排及可信 `replay` 复验）均为从零以 MoonBit 编写，非已有工具直接移植。
 
@@ -40,5 +42,5 @@
 - **公开仓库**：https://github.com/spring1219/moonpacktrace
 - **验证状态说明**：
   - **已公开基线（`origin/main` @ `0a058d6a`，`v0.1.0`）**：GitHub Actions `ubuntu-latest` CI（[Run #47734538315](https://github.com/spring1219/moonpacktrace/actions/runs/47734538315)）全绿通过，覆盖 `--deny-warn`、`src/core` `wasm-gc` 10/10、全仓 Native 19/19 与 Release CLI 构建。
-  - **二期候选增量（`agy/mpt-02`，`v0.2.0`，待双端终审后推送至 `main`）**：新增 `MOON_REGISTRY_API=0`/`NO_PROXY` 环境隔离、ZIP STORE 大文件重打包修复、`packaging_clues` 只读线索与可选 `--mode missing-or-drifted` 漂移诊断；Linux WSL Native（`moon 0.1.20261126`）与 Windows Native（`moon 0.1.20261119`）在宿主 `MOON_REGISTRY_API=1` 下均通过 **24/24** 全量测试（12 核心 + 12 端到端集成）与 Release CLI 构建。
+  - **公开二期增量（`origin/main` @ `aa229e10`，`v0.2.0`）**：新增 `MOON_REGISTRY_API=0`/`NO_PROXY` 环境隔离、ZIP STORE 大文件重打包修复、`packaging_clues` 只读线索与可选 `--mode missing-or-drifted` 漂移诊断；Linux WSL Native（`moon 0.1.20261126`）与 Windows Native（`moon 0.1.20261119`）在宿主 `MOON_REGISTRY_API=1` 下均通过 **24/24** 全量测试（12 核心 + 12 端到端集成）与 Release CLI 构建。
   - **安全与边界提醒**：`diagnose` 与 `replay` 会执行消费端命令，请仅运行可信消费代码与可信报告；诊断结论仅针对固定下游用例与显式目标，不宣称全局最小解或上游代码根因。

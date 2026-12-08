@@ -1,4 +1,4 @@
-# 任务看板 — MoonPackTrace（一期 `MPT-01`）
+# 任务看板 — MoonPackTrace
 
 - [T-001] ✅ 项目初始化、P0–P2 文档与依赖验证 —— `5efc3f4`
 - [T-002] ✅ 实现 `src/core` 纯逻辑模块（SHA-256、路径安全过滤、ZIP 差集/不覆盖重打、manifest/index、ddmin、完整归一化错误签名、JSON/MD 报告）与 10 项单元测试（含 `#WIN-GPT-60/61` 专项回归） —— `moon test src/core` 双后端 10/10 通过
@@ -9,3 +9,7 @@
 - [T-007] ✅ `MPT-02` P0：`src/runner/sandbox.mbt` 强制隔离 `MOON_REGISTRY_API=0` / `NO_PROXY`，`src/core/archive.mbt` 切为 ZIP STORE（`File::stored_of_bytes`）解决大文件 `corrupt deflate stream`，新增 400KB 回归与 `acceptance 10`
 - [T-008] ✅ `MPT-02` A1/A2：实现只读打包规则线索引擎（`src/core/clues.mbt`）与可选 `--mode missing-or-drifted` 漂移替换及 `replay` 联动，新增 `acceptance 11`/`12`（双平台 24/24 全绿）
 - [T-009] ✅ `MPT-02` A3：按上月规范落盘 `HACKATHON_PROPOSAL.md` 与 `docs/moonpacktrace_项目申报书.md`（纳入 `typst@0.1.2` 与两套三方案对照实证），交付 `agy/mpt-02` 供 `WIN-GPT` 独审与终验
+
+- [T-010] ✅ `MPT-03` 真实打包门禁与 JS 消费 —— 健康 `0`、已诊断缺陷 `20`，非法源树和打包失败 `2`，源树扫描前后逐字节一致。
+- [T-011] ✅ `MPT-03` ZIP STORE 复用与重定位重放 —— 核心测试检查替换和撤回字节，恢复 Typst 原有补包摘要并复跑旧报告。
+- [T-012] ✅ `MPT-03` 原创三目标演示、双平台 CI 配置和申报文档 —— Linux 本地全量与 CLI 演示，WIN-AGY 独审待签收。

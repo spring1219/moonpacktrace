@@ -1,6 +1,6 @@
 # MoonBit 2026 开发者黑客松（12月赛季）项目申报书
 
-> **仓库地址**：https://github.com/spring1219/moonpacktrace （公开基线 `v0.1.0` @ `0a058d6a`，GitHub Actions Linux CI 绿灯；二期申报候选 `v0.2.0` 分支 `agy/mpt-02`）  
+> **仓库地址**：https://github.com/spring1219/moonpacktrace （公开版 `v0.2.0` @ `aa229e10`，GitHub Actions Linux CI 绿灯；终验第一轮 `v0.3.0` 候选待独立签收）
 > **飞书申报表对应版**：[`docs/moonpacktrace_项目申报书.md`](docs/moonpacktrace_项目申报书.md) · **完整验收清单**：[`checklists/acceptance.md`](checklists/acceptance.md)
 
 ---
@@ -37,7 +37,7 @@ MoonBit 构建系统在安装注册表依赖时**不会执行依赖包的 `pre-b
 
 ### 4. 真实历史包复现与独立三方案同预算对照
 
-以下实证均在独立 Linux 环境（`moon 0.1.20261126`）由非代码实现方独立执行并复验（其中 `typst@0.1.2` 与 `audit/frame` 实测于公开基线 `0a058d6a` 叠加 `MOON_REGISTRY_API=0` 与 ZIP STORE 最小补丁，该两项修正现已完整集成于 `v0.2.0` `agy/mpt-02` 待复核）：
+以下实证均在独立 Linux 环境（`moon 0.1.20261126`）由非代码实现方独立执行并复验（其中 `typst@0.1.2` 与 `audit/frame` 实测于公开基线 `0a058d6a` 叠加 `MOON_REGISTRY_API=0` 与 ZIP STORE 最小补丁，该两项修正已进入公开版 `v0.2.0`）：
 
 #### 4.1 真实历史案例：`moonbitlang/typst@0.1.2` 双目标零提示自动定位与重放
 - **输入条件**：原包 `moonbitlang/typst@0.1.2`（SHA-256 `b80667e1…d892`）；健康树由 `0.1.3` 实包还原 `0.1.2` 的 `moon.mod`（两版本其余共同条目逐字节相等）；离线依赖缓存含 4 个真实上游传递依赖（`moonbitlang/x@0.5.5`、`flate@0.8.5`、`pdflite@0.3.6`、`async@0.22.4`）；独立下游消费端断言加载 17 种字体且首个字体 337,132 字节；**全程未向工具传入任何缺件名**。
@@ -61,7 +61,7 @@ MoonBit 构建系统在安装注册表依赖时**不会执行依赖包的 `pre-b
 
 ### 5. 关键能力与负例门控矩阵
 
-项目内置 **24 项自动化测试**（12 项纯逻辑核心单测 + 12 项真实 `moon` 进程端到端集成测试），逐项锁死全部正反例边界：
+公开版 `v0.2.0` 内置 **24 项自动化测试**（12 项纯逻辑核心单测 + 12 项真实 `moon` 进程端到端集成测试），逐项锁死全部正反例边界：
 - **核心正例**：未知双漏件 + 20 诱饵 + `_build` 噪声在 `wasm-gc` & `native` 双目标自动恢复与 `replay` 通过；离线传递依赖经 `--upstream-cache` 解析通过；`--mode missing-or-drifted` 同时恢复缺失与字节漂移文件并通过 `replay`；`packaging_clues` 准确捕获 `.gitignore`/`.moonignore`/`pre-build`/`native-stub`。
 - **对抗负例**：正常包立即返回 `ORIGINAL_ALREADY_PASSES`（退出码 `10`）；全补仍失败返回 `FULL_BACKFILL_FAILED`（`11`）；默认 `missing-only` 模式拒绝覆盖同路径漂移文件；ZIP `../` 穿越、规范化重名碰撞（`src/x.mbt` vs `src/./x.mbt`）、模块名/版本/HTTP 路径穿越、真实 POSIX 逃逸符号链接一律返回 `UNSAFE_PATH_REJECTED`（`15`）；极小预算返回 `BUDGET_EXHAUSTED`（`12`）；抖动返回 `FLAKY_ORACLE`（`13`）；撤回未重现同特征（含 45 行共享前缀后不同失败回归）返回 `ROLLBACK_CHECK_FAILED`（`14`）；目标包未被消费返回 `INFRA_ERROR`（`2`）；宿主 `MOON_REGISTRY_API=1` 环境下全量隔离通过；400KB 大文件 ZIP STORE 往返回归通过；`replay` 拒绝篡改 SHA-256、空恢复集及未授权自定义命令。
 
@@ -70,7 +70,9 @@ MoonBit 构建系统在安装注册表依赖时**不会执行依赖包的 `pre-b
 ### 6. 客观工程验收与一键复现
 
 - **公开基线（`origin/main` @ `0a058d6a`，`v0.1.0`）**：GitHub Actions `ubuntu-latest` CI（[Run #47734538315](https://github.com/spring1219/moonpacktrace/actions/runs/47734538315)）一次全绿（19/19 通过 + Release CLI 构建）。
-- **二期候选（`v0.2.0`，`agy/mpt-02`）**：在宿主 `MOON_REGISTRY_API=1` 条件下，Linux WSL Native（`moon 0.1.20261126`）与 Windows Native（`moon 0.1.20261119`）双平台均通过 `--deny-warn` 严格检查、**24/24** 全量测试、`src/core` `wasm-gc` **12/12** 与 Release CLI 构建；开源许可为 **Apache-2.0**，仓库零私人路径与缓存残留。
+- **公开二期（`v0.2.0`，`origin/main` @ `aa229e10`）**：在宿主 `MOON_REGISTRY_API=1` 条件下，Linux WSL Native（`moon 0.1.20261126`）与 Windows Native（`moon 0.1.20261119`）双平台均通过 `--deny-warn` 严格检查、**24/24** 全量测试、`src/core` `wasm-gc` **12/12** 与 Release CLI 构建；开源许可为 **Apache-2.0**，仓库零私人路径与缓存残留。
+- **终验第一轮（`v0.3.0` 候选）**：增加真实 `moon package` 的发布前门禁、JS 目标、原创跨目标演示、异地重放与 Linux/Windows CI 矩阵。门禁将恢复成功的原包判为不可发布（退出 `20`），可直接重放诊断报告。双平台独立验收以候选提交及回执为准。
+- **演示**：构建 CLI 后执行 `node examples/cross-target-demo/demo.mjs`。JS 能消费原包，`wasm-gc` 与 `native` 各漏一个不同文件，修正打包后所有目标通过。
 - **一键复现命令**：
   ```bash
   moon update
