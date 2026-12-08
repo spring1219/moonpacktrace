@@ -257,6 +257,26 @@ fn build_config_json(port : Int) -> String {
 }
 
 ///|
+fn isolated_workspace_env(overrides : Map[String, String]) -> (Map[String, String], Bool) {
+  overrides["MOON_WORK"] = "off"
+  if @env.get_env_var("MOON_NO_WORKSPACE") is None {
+    return (overrides, true)
+  }
+  // Inheriting both flags prints a deprecation warning into the full error fingerprint.
+  let env : Map[String, String] = Map([])
+  for key, value in @env.get_env_vars() {
+    let canonical = if @async.platform is Windows { key.to_upper() } else { key }
+    if canonical != "MOON_NO_WORKSPACE" && canonical != "MOON_WORK" {
+      env[key] = value
+    }
+  }
+  for key, value in overrides {
+    env[key] = value
+  }
+  (env, false)
+}
+
+///|
 async fn run_isolated_trial(
   work_root : String,
   trial_id : Int,
@@ -399,19 +419,17 @@ async fn run_isolated_trial(
   }
   registry.set_trial_zip(trial_zip_bytes, trial_zip_sha256)
   let base_url = "http://127.0.0.1:" + port.to_string()
-  let extra_env : Map[String, String] = Map([
+  let (extra_env, inherit_env) = isolated_workspace_env(Map([
     ("MOON_HOME", trial_moon_home),
     ("MOONCAKES_REGISTRY", base_url),
     ("MOON_REGISTRY_API", "0"),
-    ("MOON_WORK", "off"),
-    ("MOON_NO_WORKSPACE", "1"),
     ("NO_PROXY", "127.0.0.1,localhost"),
     ("no_proxy", "127.0.0.1,localhost"),
     ("NO_COLOR", "1"),
     ("TMPDIR", trial_tmp),
     ("TMP", trial_tmp),
     ("TEMP", trial_tmp),
-  ])
+  ]))
   let (prog, argv) : (String, Array[String]) = if has_unquoted_shell_ops(
       consumer_cmd,
     ) {
@@ -447,7 +465,7 @@ async fn run_isolated_trial(
           prog,
           argv,
           extra_env=extra_env,
-          inherit_env=true,
+          inherit_env~,
           cwd=trial_consumer,
           no_console_window=true,
         )

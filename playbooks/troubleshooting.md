@@ -75,3 +75,7 @@
 ### `check-pack` 临时目录位于 Git 工作区的 `_build` 下时产生空 ZIP
 
 `moon package` 会应用快照的祖先 Git 忽略规则。快照在工作区 `_build` 内时，外层 `.gitignore` 能过滤全部成员。`check-pack` 在快照内建立单独的 `.git` 目录作为规则边界，保留快照自身的 `.gitignore` 与 `.moonignore`。在 Git 工作区内的 `_build` 下运行门禁回归可验证产物包含模块清单。
+
+### 工作区环境变量影响旧报告的完整错误签名
+
+Moon 在 `MOON_WORK` 与弃用的 `MOON_NO_WORKSPACE` 同时存在时会向错误输出写入警告。隔离打包和试验统一设置 `MOON_WORK=off`，并从子进程环境移除宿主遗留的变量。可以在宿主设置 `MOON_NO_WORKSPACE=1` 后重放公开版 Typst 报告，核对两个目标的旧摘要仍可复验。

@@ -48,16 +48,16 @@ async fn package_snapshot(
     let build = join_path(work_root, "build")
     let tmp = join_path(work_root, "tmp")
     @fs.mkdir(tmp)
+    let (extra_env, inherit_env) = isolated_workspace_env(Map([
+      ("TEMP", tmp), ("TMP", tmp), ("TMPDIR", tmp),
+    ]))
     let (code, stdout, stderr) = @async.with_timeout(timeout_ms, async fn() {
       @process.collect_output(
         "moon",
         ["package", "--target-dir", build],
         cwd=source,
-        extra_env=Map([
-          ("TEMP", tmp), ("TMP", tmp), ("TMPDIR", tmp),
-          ("MOON_WORK", "off"), ("MOON_NO_WORKSPACE", "1"),
-        ]),
-        inherit_env=true,
+        extra_env~,
+        inherit_env~,
         no_console_window=true,
       )
     })

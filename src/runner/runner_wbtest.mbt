@@ -1059,6 +1059,7 @@ async test "acceptance 15: source directory and workspace isolation survive guid
   assert_eq(report.overall_exit_code(), 0)
   assert_eq(report.targets[0].recovered_files, ["lib/z_generated.mbt"])
   assert_true(report.targets[0].rollback_verified)
+  assert_false(report.targets[0].original_error_signature.contains("MOON_NO_WORKSPACE"))
   assert_true(report.targets[0].trial_log.all(trial => trial.target_zip_fetches > 0))
   let (code, msg) = run_replay(join_path(out, "report.json"), Some(1), "offline", None, None, 120000)
   assert_eq(code, 0)
