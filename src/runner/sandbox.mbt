@@ -24,6 +24,7 @@ pub(all) struct TrialOutcome {
   stdout : String
   stderr : String
   signature : String
+  legacy_signatures : Array[String]
   target_zip_fetches : Int
   served_sha256 : String
   infra_error : String
@@ -276,6 +277,7 @@ pub async fn run_isolated_trial(
   timeout_ms : Int,
   keep_work : Bool,
   target~ : String,
+  legacy_replay? : Bool = false,
 ) -> TrialOutcome {
   let (owner, pkg) = match @core.split_module_name(manifest.name) {
     Ok(pair) => pair
@@ -286,6 +288,7 @@ pub async fn run_isolated_trial(
         stdout: "",
         stderr: "",
         signature: "",
+        legacy_signatures: [],
         target_zip_fetches: 0,
         served_sha256: "",
         infra_error: e,
@@ -301,6 +304,7 @@ pub async fn run_isolated_trial(
         stdout: "",
         stderr: "",
         signature: "",
+        legacy_signatures: [],
         target_zip_fetches: 0,
         served_sha256: "",
         infra_error: "failed to create trial dir: " + e.to_string(),
@@ -320,6 +324,7 @@ pub async fn run_isolated_trial(
         stdout: "",
         stderr: "",
         signature: "",
+        legacy_signatures: [],
         target_zip_fetches: 0,
         served_sha256: "",
         infra_error: "failed to create trial index dir: " + e.to_string(),
@@ -367,6 +372,7 @@ pub async fn run_isolated_trial(
         stdout: "",
         stderr: "",
         signature: "",
+        legacy_signatures: [],
         target_zip_fetches: 0,
         served_sha256: "",
         infra_error: "failed to write target index: " + e.to_string(),
@@ -385,6 +391,7 @@ pub async fn run_isolated_trial(
         stdout: "",
         stderr: "",
         signature: "",
+        legacy_signatures: [],
         target_zip_fetches: 0,
         served_sha256: "",
         infra_error: "failed to write config.json: " + e.to_string(),
@@ -400,6 +407,7 @@ pub async fn run_isolated_trial(
         stdout: "",
         stderr: "",
         signature: "",
+        legacy_signatures: [],
         target_zip_fetches: 0,
         served_sha256: "",
         infra_error: "failed to copy consumer: " + e,
@@ -414,6 +422,7 @@ pub async fn run_isolated_trial(
         stdout: "",
         stderr: "",
         signature: "",
+        legacy_signatures: [],
         target_zip_fetches: 0,
         served_sha256: "",
         infra_error: "failed to create trial tmp dir: " + e.to_string(),
@@ -448,6 +457,7 @@ pub async fn run_isolated_trial(
         stdout: "",
         stderr: "",
         signature: "",
+        legacy_signatures: [],
         target_zip_fetches: 0,
         served_sha256: "",
         infra_error: "empty consumer command",
@@ -502,6 +512,7 @@ pub async fn run_isolated_trial(
         stdout: "",
         stderr: err_msg,
         signature: "",
+        legacy_signatures: [],
         target_zip_fetches: fetches,
         served_sha256: served_sha,
         infra_error: "consumer process execution failed: " + err_msg,
@@ -538,6 +549,11 @@ pub async fn run_isolated_trial(
         stdout,
         stderr,
         signature: sig,
+        legacy_signatures: if legacy_replay && code != 0 {
+          @core.legacy_error_signatures(code, stdout, stderr, strip_paths)
+        } else {
+          []
+        },
         target_zip_fetches: fetches,
         served_sha256: served_sha,
         infra_error: infra_err,

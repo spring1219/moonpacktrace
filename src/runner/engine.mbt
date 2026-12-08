@@ -880,6 +880,15 @@ pub fn is_standard_moon_cmd(cmd : String) -> Bool {
 }
 
 ///|
+fn matches_replay_failure(record : @core.TargetReport, trial : TrialOutcome) -> Bool {
+  let original = record.original_error_signature
+  @core.rollback_matches(record.original_exit_code, original, trial.exit_code, trial.signature) ||
+  trial.legacy_signatures.any(signature =>
+    @core.rollback_matches(record.original_exit_code, original, trial.exit_code, signature),
+  )
+}
+
+///|
 pub async fn run_replay(
   report_path : String,
   repeat_override : Int?,
@@ -911,6 +920,8 @@ pub async fn run_replay(
       )
     }
   }
+  let legacy_replay = report.tool_version == "0.3.0" ||
+    report.tool_version == "0.2.0" || report.tool_version == "0.1.0"
   let zip_path = zip_override.unwrap_or(report.zip_path)
   let tree_path = tree_override.unwrap_or(report.tree_path)
   let consumer_path = consumer_override.unwrap_or(report.consumer_path)
@@ -1075,15 +1086,11 @@ pub async fn run_replay(
           timeout_ms,
           false,
           target=t.target,
+          legacy_replay~,
         )
         if !o1.infra_error.is_empty() ||
           o1.passed ||
-          !@core.rollback_matches(
-            t.original_exit_code,
-            t.original_error_signature,
-            o1.exit_code,
-            o1.signature,
-          ) {
+          !matches_replay_failure(t, o1) {
           all_ok = false
           details.push(
             t.target +
@@ -1143,15 +1150,11 @@ pub async fn run_replay(
           timeout_ms,
           false,
           target=t.target,
+          legacy_replay~,
         )
         if !rb.infra_error.is_empty() ||
           rb.passed ||
-          !@core.rollback_matches(
-            t.original_exit_code,
-            t.original_error_signature,
-            rb.exit_code,
-            rb.signature,
-          ) {
+          !matches_replay_failure(t, rb) {
           all_ok = false
           details.push(
             t.target + ": FAIL (rollback did not reproduce recorded failure)",

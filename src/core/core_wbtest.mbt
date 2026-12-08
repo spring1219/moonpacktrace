@@ -414,3 +414,18 @@ test "reused ZIP members preserve STORE bytes across replacement and restoration
   )
   assert_eq(patcher.build([("b.mbt", b"add")], []).unwrap(), (restored, restored_sha))
 }
+
+///|
+test "cross-platform fingerprints normalize the complete temporary path" {
+  let linux = "Error: <TMP>/.mooncakes/demo/test/source/file name.mbt:3:1: unknown symbol\\literal\n"
+  let windows = "Error: C:\\Temp\\trial/.mooncakes\\demo\\test\\source\\file name.mbt:3:1: unknown symbol\\literal\r\n"
+  let windows_paths = ["C:\\Temp\\trial"]
+  let linux_sig = extract_error_signature(255, "", linux, [])
+  assert_eq(normalize_diagnostic(linux, []), linux.trim().to_owned())
+  assert_eq(extract_error_signature(255, "", windows, windows_paths), linux_sig)
+  let old_windows = legacy_error_signatures(255, "", windows, windows_paths)[0]
+  assert_true(legacy_error_signatures(255, "", linux, []).contains(old_windows))
+  assert_false(
+    legacy_error_signatures(255, "", linux + "different final error", []).contains(old_windows),
+  )
+}

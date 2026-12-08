@@ -169,9 +169,47 @@ fn is_msvc_parallel_noise_line(line : String) -> Bool {
 }
 
 ///|
+fn tmp_tail_end(c : Char) -> Bool {
+  c == '\n' || c == '\r' || c == '\t' || c == ':' || c == '"' ||
+  c == '\'' || c == '<' || c == '>' || c == '|' || c == '│' || c == ')' ||
+  c == ']'
+}
+
+///|
+fn normalize_tmp_tails(s : String, separator : Char) -> String {
+  let out = StringBuilder()
+  let mut first = true
+  for part in s.split("<TMP>/") {
+    if first {
+      out.write_string(part.to_owned())
+      first = false
+      continue
+    }
+    out.write_string("<TMP>/")
+    let mut in_path = true
+    for c in part.to_owned().to_array() {
+      if tmp_tail_end(c) {
+        in_path = false
+      }
+      out.write_char(if in_path && (c == '\\' || c == '/') { separator } else { c })
+    }
+  }
+  out.to_string()
+}
+
+///|
 pub fn normalize_diagnostic(
   text : String,
   strip_paths : Array[String],
+) -> String {
+  normalize_diagnostic_impl(text, strip_paths, Some('/'))
+}
+
+///|
+fn normalize_diagnostic_impl(
+  text : String,
+  strip_paths : Array[String],
+  separator : Char?,
 ) -> String {
   let mut s = strip_ansi(text)
   s = replace_all_str(s, "\r\n", "\n")
@@ -187,6 +225,9 @@ pub fn normalize_diagnostic(
     s = replace_all_str(s, p, "<TMP>")
   }
   s = replace_all_str(s, "<TMP>\\", "<TMP>/")
+  if separator is Some(slash) {
+    s = normalize_tmp_tails(s, slash)
+  }
   s = replace_loopback_ports(s)
   let lines : Array[String] = []
   for raw in s.split("\n") {
@@ -212,14 +253,38 @@ pub fn extract_error_signature(
   stderr : String,
   strip_paths : Array[String],
 ) -> String {
-  let combined = if stderr.trim().is_empty() {
+  let text = combine_diagnostic(stdout, stderr)
+  render_error_signature(exit_code, normalize_diagnostic(text, strip_paths))
+}
+
+///|
+fn combine_diagnostic(stdout : String, stderr : String) -> String {
+  if stderr.trim().is_empty() {
     stdout
   } else if stdout.trim().is_empty() {
     stderr
   } else {
     stderr + "\n" + stdout
   }
-  let full_norm = normalize_diagnostic(combined, strip_paths)
+}
+
+///|
+/// Older reports stored the full-output hash before Windows path normalization.
+pub fn legacy_error_signatures(
+  exit_code : Int,
+  stdout : String,
+  stderr : String,
+  strip_paths : Array[String],
+) -> Array[String] {
+  let text = combine_diagnostic(stdout, stderr)
+  [
+    render_error_signature(exit_code, normalize_diagnostic_impl(text, strip_paths, None)),
+    render_error_signature(exit_code, normalize_diagnostic_impl(text, strip_paths, Some('\\'))),
+  ]
+}
+
+///|
+fn render_error_signature(exit_code : Int, full_norm : String) -> String {
   let digest = sha256_hex(@utf8.encode(full_norm[:]))
   // Preview keeps first 16 lines for readability, while digest hashes the FULL normalized output
   let preview = StringBuilder()
