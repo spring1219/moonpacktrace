@@ -1019,3 +1019,94 @@ async test "acceptance 14: js diagnose and relocated replay recover missing sour
   assert_true(bad_msg.contains("original ZIP SHA-256 mismatch"))
   safe_rmdir(root)
 }
+
+///|
+async test "acceptance 15: source directory and workspace isolation survive guided recovery" {
+  let root = make_test_root("mpt workspace-")
+  let tree = join_path(root, "tree")
+  let library = join_path(tree, "lib")
+  let consumer = join_path(root, "consumer")
+  @fs.mkdir(library, recursive=true, allow_exist=true)
+  @fs.mkdir(consumer, recursive=true, allow_exist=true)
+  let manifest = "name = \"demo/workspace_lib\"\nversion = \"0.1.0\"\nsource = \"lib\"\n"
+  let entry = "pub fn value() -> Int { real_value() }\n"
+  write_text(join_path(tree, "moon.mod"), manifest)
+  write_text(join_path(library, "moon.pkg"), "")
+  write_text(join_path(library, "value.mbt"), entry)
+  write_text(join_path(library, "z_generated.mbt"), "fn real_value() -> Int { 42 }\n")
+  write_text(join_path(library, "a_decoy.mbt"), "fn dummy() -> Int { 0 }\n")
+  write_text(join_path(root, "moon.work"), "members = [\"tree\", \"consumer\"]\n")
+  write_text(join_path(consumer, "moon.work"), "members = [\".\", \"../tree\"]\n")
+  write_text(join_path(consumer, "moon.mod"), "name = \"demo/consumer_ws\"\nimport { \"demo/workspace_lib@0.1.0\" }\n")
+  write_text(join_path(consumer, "moon.pkg"), "import { \"demo/workspace_lib\" }\npkgtype(kind: \"executable\")\n")
+  write_text(join_path(consumer, "main.mbt"), "fn main { if @workspace_lib.value() != 42 { abort(\"unexpected value\") } }\n")
+  let zip = join_path(root, "in.zip")
+  let (bytes, _) = @core.build_zip_from_entries([
+    ("moon.mod", str_to_bytes(manifest)),
+    ("lib/moon.pkg", b""), ("lib/value.mbt", str_to_bytes(entry)),
+  ]).unwrap()
+  write_bytes(zip, bytes)
+  let out = join_path(root, "result")
+  let report = run_diagnose({
+    zip_path: zip, tree_path: tree, consumer_path: consumer,
+    targets: ["wasm-gc"], consumer_cmd_template: "moon run . --target {target}",
+    budget: 8, repeat: 1, upstream_url: "offline", upstream_cache_dir: None,
+    work_dir: Some(join_path(root, "work")), out_dir: out, timeout_ms: 120000,
+    strict_unsafe_paths: true, keep_work: false, allow_drift_replace: false,
+  }, guided=true).unwrap()
+  assert_eq(report.search_strategy, "guided")
+  assert_eq(report.workspace_warnings.length(), 2)
+  assert_eq(report.overall_exit_code(), 0)
+  assert_eq(report.targets[0].recovered_files, ["lib/z_generated.mbt"])
+  assert_true(report.targets[0].rollback_verified)
+  assert_true(report.targets[0].trial_log.all(trial => trial.target_zip_fetches > 0))
+  let (code, msg) = run_replay(join_path(out, "report.json"), Some(1), "offline", None, None, 120000)
+  assert_eq(code, 0)
+  assert_true(msg.contains("workspace warning"))
+  safe_rmdir(root)
+}
+
+///|
+async test "acceptance 16: directory links to ancestors stop both scanning and copying" {
+  let root = make_test_root("mpt cycle-")
+  let origin = join_path(root, "origin")
+  let child = join_path(origin, "child")
+  @fs.mkdir(child, recursive=true, allow_exist=true)
+  let linked = try {
+    @fs.symlink(target=origin, join_path(child, "cycle"))
+    true
+  } catch {
+    _ => false
+  }
+  if linked {
+    let scan = scan_source_tree(origin).unwrap()
+    assert_true(scan.unsafe_paths.any(path => path.contains("directory symlink cycle")))
+    let copied = copy_dir_clean(origin, join_path(root, "consumer"))
+    assert_true(copied is Err(message) && message.contains("symlink cycle"))
+  }
+  safe_rmdir(root)
+}
+
+///|
+async test "acceptance 17: isolated trials materialize the same read-only registry index snapshot" {
+  let root = make_test_root("mpt registry snapshot-")
+  let upstream = join_path(root, "mirror")
+  let owner = join_path(upstream, "index/user/demo")
+  @fs.mkdir(owner, recursive=true, allow_exist=true)
+  let dep = join_path(owner, "dep.index")
+  let original = "{\"name\":\"demo/dep\",\"version\":\"0.1.0\",\"deps\":{\"demo/sub\":\"0.1.0\"}}\n"
+  let leaf = "{\"name\":\"demo/sub\",\"version\":\"0.1.0\",\"deps\":{}}\n"
+  write_text(dep, original)
+  write_text(join_path(owner, "sub.index"), leaf)
+  let manifest = @core.parse_moon_mod("name = \"demo/top\"\nversion = \"0.1.0\"\nimport { \"demo/dep@0.1.0\" }").unwrap()
+  let snapshot = prepare_registry_index(Some(upstream), root, manifest, "demo", "top")
+  write_text(dep, "changed upstream index")
+  for trial in ["trial_one", "trial_two"] {
+    let output = join_path(root, trial)
+    seed_transitive_indices(output, snapshot)
+    assert_eq(@fs.read_file(join_path(output, "demo/dep.index")).text(), original)
+    assert_eq(@fs.read_file(join_path(output, "demo/sub.index")).text(), leaf)
+  }
+  assert_eq(@fs.read_file(dep).text(), "changed upstream index")
+  safe_rmdir(root)
+}

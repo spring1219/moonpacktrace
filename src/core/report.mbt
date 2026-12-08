@@ -1,5 +1,5 @@
 ///|
-pub let tool_version : String = "0.3.0"
+pub let tool_version : String = "0.4.0"
 
 ///|
 #derive(Debug, Eq)
@@ -96,6 +96,8 @@ pub(all) struct DiagnosisReport {
   schema_version : String
   tool_version : String
   diagnosis_mode : String
+  search_strategy : String
+  workspace_warnings : Array[String]
   scope_note : String
   module_name : String
   module_version : String
@@ -182,6 +184,8 @@ pub fn DiagnosisReport::to_json_value(self : DiagnosisReport) -> Json {
   obj["schema_version"] = Json::string(self.schema_version)
   obj["tool_version"] = Json::string(self.tool_version)
   obj["diagnosis_mode"] = Json::string(self.diagnosis_mode)
+  obj["search_strategy"] = Json::string(self.search_strategy)
+  obj["workspace_warnings"] = str_array_to_json(self.workspace_warnings)
   obj["scope_note"] = Json::string(self.scope_note)
   obj["module_name"] = Json::string(self.module_name)
   obj["module_version"] = Json::string(self.module_version)
@@ -322,6 +326,19 @@ pub fn parse_report_json(text : String) -> Result[DiagnosisReport, String] {
     Some(String(s)) => s
     None => "missing-only"
     _ => return Err("non-string field: diagnosis_mode")
+  }
+  let search_strategy = match obj.get("search_strategy") {
+    Some(String(s)) => s
+    None => "ddmin"
+    _ => return Err("non-string field: search_strategy")
+  }
+  let workspace_warnings = if obj.contains("workspace_warnings") {
+    match req_str_array(obj, "workspace_warnings") {
+      Ok(items) => items
+      Err(e) => return Err(e)
+    }
+  } else {
+    []
   }
   let scope_note = match req_str(obj, "scope_note") {
     Ok(v) => v
@@ -506,6 +523,8 @@ pub fn parse_report_json(text : String) -> Result[DiagnosisReport, String] {
     schema_version,
     tool_version,
     diagnosis_mode,
+    search_strategy,
+    workspace_warnings,
     scope_note,
     module_name,
     module_version,
@@ -530,6 +549,10 @@ pub fn DiagnosisReport::render_markdown(self : DiagnosisReport) -> String {
   sb.write_string("# MoonPackTrace Diagnosis Report\n\n")
   sb.write_string("- **Module**: `" + self.module_name + "@" + self.module_version + "`\n")
   sb.write_string("- **Diagnosis Mode**: `" + self.diagnosis_mode + "`\n")
+  sb.write_string("- **Search strategy**: `" + self.search_strategy + "`\n")
+  for warning in self.workspace_warnings {
+    sb.write_string("- **Workspace warning**: " + warning + "\n")
+  }
   sb.write_string("- **Original ZIP SHA-256**: `" + self.original_zip_sha256 + "`\n")
   sb.write_string("- **Missing Candidates**: " + self.missing_candidates.length().to_string() + "\n")
   sb.write_string("- **Content Drifted (not replaced)**: " + self.content_drifted_paths.length().to_string() + "\n")

@@ -53,7 +53,10 @@ async fn package_snapshot(
         "moon",
         ["package", "--target-dir", build],
         cwd=source,
-        extra_env=Map([("TEMP", tmp), ("TMP", tmp), ("TMPDIR", tmp)]),
+        extra_env=Map([
+          ("TEMP", tmp), ("TMP", tmp), ("TMPDIR", tmp),
+          ("MOON_WORK", "off"), ("MOON_NO_WORKSPACE", "1"),
+        ]),
         inherit_env=true,
         no_console_window=true,
       )
@@ -113,6 +116,7 @@ async fn export_pack_outputs(
 ///|
 pub async fn run_check_pack(
   cfg : RunConfig,
+  guided? : Bool = false,
 ) -> Result[@core.DiagnosisReport, (Int32, String)] {
   let tree = match scan_source_tree(cfg.tree_path) {
     Ok(tree) => tree
@@ -156,7 +160,7 @@ pub async fn run_check_pack(
         (2, "could not create isolated pack workspace: " + e.to_string()),
       )
   }
-  let result = check_packed_snapshot(cfg, tree, consumer, work_root, out_dir)
+  let result = check_packed_snapshot(cfg, tree, consumer, work_root, out_dir, guided~)
   if !cfg.keep_work {
     safe_rmdir(work_root)
   }
@@ -170,6 +174,7 @@ async fn check_packed_snapshot(
   consumer : String,
   work_root : String,
   out_dir : String,
+  guided~ : Bool,
 ) -> Result[@core.DiagnosisReport, (Int32, String)] {
   let bytes = match package_snapshot(tree, work_root, cfg.timeout_ms) {
     Ok(bytes) => bytes
@@ -190,7 +195,7 @@ async fn check_packed_snapshot(
     out_dir,
     work_dir: Some(work_root),
   }
-  match diagnose_archive(cfg, bytes, zip, tree) {
+  match diagnose_archive(cfg, bytes, zip, tree, guided~) {
     Err(e) => Err((2, e))
     Ok(report) =>
       match export_pack_outputs(out_dir, bytes, report) {

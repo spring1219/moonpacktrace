@@ -7,7 +7,7 @@ fn print_help() -> Unit {
   println("")
   println("Usage:")
   println("  moonpacktrace diagnose --zip <zip> --tree <dir> --consumer <dir> --target <wasm-gc|native|js> [--target ...]")
-  println("                         [--mode <missing-only|missing-or-drifted>]")
+  println("                         [--mode <missing-only|missing-or-drifted>] [--strategy <ddmin|guided>]")
   println("                         [--consumer-cmd <cmd>] [--budget <N>] [--repeat <K>]")
   println("                         [--upstream <url|offline>] [--upstream-cache <dir>]")
   println("                         [--work-dir <dir>] [--timeout-ms <ms>] [--keep-work] --out <dir>")
@@ -188,13 +188,14 @@ async fn cmd_diagnose(args : Array[String], pack_gate~ : Bool = false) -> Int {
   let mut consumer_cmd = "moon test --target {target}"
   let mut budget = 40
   let mut repeat = 2
-  let mut upstream_url = "https://mooncakes.io"
+  let mut upstream_url = "https://download.mooncakes.io"
   let mut upstream_cache : String? = @runner.detect_default_registry_cache()
   let mut work_dir : String? = None
   let mut out_dir = ""
   let mut timeout_ms = 120000
   let mut keep_work = false
   let mut allow_drift_replace = false
+  let mut guided = false
   let mut i = 0
   while i < args.length() {
     let a = args[i]
@@ -267,6 +268,16 @@ async fn cmd_diagnose(args : Array[String], pack_gate~ : Bool = false) -> Int {
         }
       }
       i = i + 2
+    } else if a == "--strategy" && i + 1 < args.length() {
+      match args[i + 1] {
+        "ddmin" => guided = false
+        "guided" => guided = true
+        _ => {
+          println("Error: --strategy must be ddmin or guided")
+          return 2
+        }
+      }
+      i = i + 2
     } else if a == "--mode" && i + 1 < args.length() {
       let m = args[i + 1]
       if m == "missing-only" {
@@ -320,9 +331,9 @@ async fn cmd_diagnose(args : Array[String], pack_gate~ : Bool = false) -> Int {
     allow_drift_replace,
   }
   let result = if pack_gate {
-    @runner.run_check_pack(cfg)
+    @runner.run_check_pack(cfg, guided~)
   } else {
-    match @runner.run_diagnose(cfg) {
+    match @runner.run_diagnose(cfg, guided~) {
       Ok(report) => Ok(report)
       Err(e) => Err((2, e))
     }
@@ -335,6 +346,10 @@ async fn cmd_diagnose(args : Array[String], pack_gate~ : Bool = false) -> Int {
     Ok(report) => {
       println("Module: " + report.module_name + "@" + report.module_version)
       println("Mode: " + report.diagnosis_mode)
+      println("Search strategy: " + report.search_strategy)
+      for warning in report.workspace_warnings {
+        println("Warning: " + warning)
+      }
       println("Original ZIP SHA-256: " + report.original_zip_sha256)
       for t in report.targets {
         println(
@@ -387,7 +402,7 @@ async fn cmd_replay(args : Array[String]) -> Int {
   let mut tree_override : String? = None
   let mut consumer_override : String? = None
   let mut repeat_override : Int? = None
-  let mut upstream_url = "https://mooncakes.io"
+  let mut upstream_url = "https://download.mooncakes.io"
   let mut upstream_cache : String? = @runner.detect_default_registry_cache()
   let mut work_dir : String? = None
   let mut timeout_ms = 120000

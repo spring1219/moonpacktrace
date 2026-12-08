@@ -98,6 +98,9 @@ async fn diagnose_single_target(
   tree : ScannedTree,
   diff : @core.DiffReport,
   next_trial_id : Ref[Int],
+  index_snapshot : RegistryIndexSnapshot,
+  clues : Array[@core.PackagingClue],
+  guided : Bool,
 ) -> @core.TargetReport {
   let consumer_cmd = substitute_target(cfg.consumer_cmd_template, target)
   let log : Array[@core.TrialRecord] = []
@@ -157,6 +160,7 @@ async fn diagnose_single_target(
   let mut orig_fail_count = 0
   let mut orig_exit = 0
   let mut orig_sig = ""
+  let mut orig_output = ""
   for _r = 0; _r < repeat; _r = _r + 1 {
     next_trial_id.val = next_trial_id.val + 1
     cold_installs = cold_installs + 1
@@ -170,7 +174,7 @@ async fn diagnose_single_target(
       orig_zip_sha256,
       cfg.consumer_path,
       consumer_cmd,
-      cfg.upstream_cache_dir,
+      index_snapshot,
       cfg.timeout_ms,
       cfg.keep_work,
       target~,
@@ -197,6 +201,7 @@ async fn diagnose_single_target(
       if orig_fail_count == 1 {
         orig_exit = res.exit_code
         orig_sig = res.signature
+        orig_output = res.stderr + "\n" + res.stdout
       } else if !@core.rollback_matches(orig_exit, orig_sig, res.exit_code, res.signature) {
         return make_report(
           @core.TargetStatus::FlakyOracle,
@@ -300,7 +305,7 @@ async fn diagnose_single_target(
       full_zip_sha256,
       cfg.consumer_path,
       consumer_cmd,
-      cfg.upstream_cache_dir,
+      index_snapshot,
       cfg.timeout_ms,
       cfg.keep_work,
       target~,
@@ -369,7 +374,12 @@ async fn diagnose_single_target(
   }
 
   // Stage 3: Delta-debugging reduction under strict trial budget
-  let ddmin = @core.DdminState::new(search_pool, cfg.budget)
+  let candidates = if guided {
+    @core.rank_candidates(search_pool, tree.files, clues, target, orig_output)
+  } else {
+    search_pool
+  }
+  let ddmin = @core.DdminState::new(candidates, cfg.budget, preserve_order=guided)
   let mut reduced_subset : Array[String] = []
   while true {
     match ddmin.next_step() {
@@ -409,7 +419,7 @@ async fn diagnose_single_target(
           psha,
           cfg.consumer_path,
           consumer_cmd,
-          cfg.upstream_cache_dir,
+          index_snapshot,
           cfg.timeout_ms,
           cfg.keep_work,
           target~,
@@ -494,7 +504,7 @@ async fn diagnose_single_target(
       rec_zip_sha256,
       cfg.consumer_path,
       consumer_cmd,
-      cfg.upstream_cache_dir,
+      index_snapshot,
       cfg.timeout_ms,
       cfg.keep_work,
       target~,
@@ -544,7 +554,7 @@ async fn diagnose_single_target(
     orig_zip_sha256,
     cfg.consumer_path,
     consumer_cmd,
-    cfg.upstream_cache_dir,
+    index_snapshot,
     cfg.timeout_ms,
     cfg.keep_work,
     target~,
@@ -653,6 +663,7 @@ async fn create_work_root(
 ///|
 pub async fn run_diagnose(
   cfg : RunConfig,
+  guided? : Bool = false,
 ) -> Result[@core.DiagnosisReport, String] {
   let orig_zip_bytes = (@fs.read_file(cfg.zip_path) catch {
     e => return Err("failed to read zip '" + cfg.zip_path + "': " + e.to_string())
@@ -665,7 +676,7 @@ pub async fn run_diagnose(
     Ok(t) => t
     Err(e) => return Err(e)
   }
-  match diagnose_archive(cfg, orig_zip_bytes, zip_snap, tree) {
+  match diagnose_archive(cfg, orig_zip_bytes, zip_snap, tree, guided~) {
     Err(e) => Err(e)
     Ok(report) => match write_report_outputs(cfg.out_dir, report) {
       Ok(_) => Ok(report)
@@ -680,6 +691,7 @@ async fn diagnose_archive(
   orig_zip_bytes : Bytes,
   zip_snap : @core.ZipSnapshot,
   tree : ScannedTree,
+  guided~ : Bool,
 ) -> Result[@core.DiagnosisReport, String] {
   let manifest = match @core.extract_manifest_from_zip(zip_snap) {
     Ok(m) => m
@@ -703,6 +715,14 @@ async fn diagnose_archive(
     clue_targets.push(p)
   }
   let all_clues = @core.collect_packaging_clues(tree.files, clue_targets)
+  let workspace_warnings : Array[String] = []
+  if tree.files.keys().any(path => path == "moon.work" || path.has_suffix("/moon.work")) ||
+    has_workspace_manifest(cfg.tree_path) {
+    workspace_warnings.push("source tree has a moon.work workspace; workspace builds can mask missing registry files")
+  }
+  if has_workspace_manifest(cfg.consumer_path) {
+    workspace_warnings.push("consumer is in a moon.work workspace; isolated trials use registry dependencies")
+  }
   let diag_mode = if cfg.allow_drift_replace {
     "missing-or-drifted"
   } else {
@@ -712,6 +732,8 @@ async fn diagnose_archive(
     schema_version: "1.1",
     tool_version: @core.tool_version,
     diagnosis_mode: diag_mode,
+    search_strategy: if guided { "guided" } else { "ddmin" },
+    workspace_warnings,
     scope_note: scope_disclaimer,
     module_name: manifest.name,
     module_version: manifest.version,
@@ -771,6 +793,7 @@ async fn diagnose_archive(
   }
   let port = server.addr.port()
   let patcher = @core.ZipPatcher::new(zip_snap)
+  let index_snapshot = prepare_registry_index(cfg.upstream_cache_dir, cfg.consumer_path, manifest, owner, pkg)
   let next_trial_id : Ref[Int] = { val: 0 }
   let targets_out : Array[@core.TargetReport] = []
   let run_err = try {
@@ -794,6 +817,9 @@ async fn diagnose_archive(
           tree,
           diff,
           next_trial_id,
+          index_snapshot,
+          all_clues,
+          guided,
         )
         targets_out.push(rep)
       }
@@ -994,9 +1020,13 @@ pub async fn run_replay(
   let port = server.addr.port()
   let next_trial_id : Ref[Int] = { val: 0 }
   let patcher = @core.ZipPatcher::new(zip_snap)
+  let index_snapshot = prepare_registry_index(upstream_cache_dir, consumer_path, manifest, owner, pkg)
   let mut all_ok = true
   let mut verified_targets = 0
   let details : Array[String] = []
+  if has_workspace_manifest(tree_path) || has_workspace_manifest(consumer_path) {
+    details.push("workspace warning: moon.work detected; replay uses isolated registry dependencies")
+  }
   let exec_err = try {
     @async.with_task_group(async fn(group) {
       group.spawn_bg(no_wait=true, allow_failure=true, async fn() {
@@ -1082,7 +1112,7 @@ pub async fn run_replay(
           actual_orig_sha,
           consumer_path,
           t.consumer_cmd,
-          upstream_cache_dir,
+          index_snapshot,
           timeout_ms,
           false,
           target=t.target,
@@ -1114,7 +1144,7 @@ pub async fn run_replay(
             rec_sha,
             consumer_path,
             t.consumer_cmd,
-            upstream_cache_dir,
+            index_snapshot,
             timeout_ms,
             false,
             target=t.target,
@@ -1146,7 +1176,7 @@ pub async fn run_replay(
           actual_orig_sha,
           consumer_path,
           t.consumer_cmd,
-          upstream_cache_dir,
+          index_snapshot,
           timeout_ms,
           false,
           target=t.target,

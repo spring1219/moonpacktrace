@@ -73,9 +73,15 @@ fn slice_complement(
 }
 
 ///|
-pub fn DdminState::new(candidates : Array[String], budget : Int) -> DdminState {
+pub fn DdminState::new(
+  candidates : Array[String],
+  budget : Int,
+  preserve_order? : Bool = false,
+) -> DdminState {
   let sorted = candidates.copy()
-  sort_strings_lex(sorted)
+  if !preserve_order {
+    sort_strings_lex(sorted)
+  }
   let seen : Map[String, Bool] = Map([])
   // Empty set already verified failing; full set already verified passing.
   seen[""] = false

@@ -160,66 +160,60 @@ fn parse_deps_from_index_jsonl(jsonl : String) -> Array[String] {
 }
 
 ///|
-async fn seed_transitive_indices(
-  trial_index_user_dir : String,
+priv struct RegistryIndexSnapshot {
+  dependencies : Array[(String, String, String)]
+  previous_target_index : String?
+}
+
+///|
+async fn prepare_registry_index(
   upstream_cache_dir : String?,
-  initial_deps : Array[String],
-  target_mod_name : String,
-) -> Unit {
-  let cache_root = match upstream_cache_dir {
-    Some(r) => r
-    None => return
+  consumer_dir : String,
+  manifest : @core.ModManifest,
+  owner : String,
+  pkg : String,
+) -> RegistryIndexSnapshot {
+  let entries : Array[(String, String, String)] = []
+  guard upstream_cache_dir is Some(root) else {
+    return { dependencies: entries, previous_target_index: None }
   }
-  let src_index_user = join_path(join_path(cache_root, "index"), "user")
-  if !(@fs.exists(src_index_user) catch { _ => false }) {
-    return
+  let src = join_path(join_path(root, "index"), "user")
+  let previous = try Some(@fs.read_file(join_path(join_path(src, owner), pkg + ".index")).text()) catch {
+    _ => None
   }
-  let queue : Array[String] = []
-  let visited : Map[String, Bool] = Map([])
-  visited[target_mod_name] = true
-  for dep in initial_deps {
-    if !visited.contains(dep) {
-      visited[dep] = true
-      queue.push(dep)
-    }
+  let queue = read_consumer_imports(consumer_dir)
+  for dep in manifest.imports {
+    queue.push(dep.0)
   }
-  let mut head = 0
-  let max_nodes = 128
-  while head < queue.length() && head < max_nodes {
-    let mod_name = queue[head]
-    head = head + 1
-    let (owner, pkg) = match @core.split_module_name(mod_name) {
-      Ok(pair) => pair
-      Err(_) => continue
-    }
-    let src_file = join_path(join_path(src_index_user, owner), pkg + ".index")
-    if !(@fs.exists(src_file) catch { _ => false }) {
+  let visited : Map[String, Bool] = Map([(manifest.name, true)])
+  for head = 0; head < queue.length(); head = head + 1 {
+    let name = queue[head]
+    if visited.contains(name) {
       continue
     }
-    let content = try Some(@fs.read_file(src_file).text()) catch { _ => None }
-    match content {
-      None => ()
-      Some(text) => {
-        let dst_owner_dir = join_path(trial_index_user_dir, owner)
-        ignore(
-          try Some(@fs.mkdir(dst_owner_dir, recursive=true, allow_exist=true)) catch {
-            _ => None
-          },
-        )
-        let dst_file = join_path(dst_owner_dir, pkg + ".index")
-        ignore(
-          try Some(@fs.write_file(dst_file, text, create_mode=CreateOrTruncate)) catch {
-            _ => None
-          },
-        )
-        for next_dep in parse_deps_from_index_jsonl(text) {
-          if !visited.contains(next_dep) {
-            visited[next_dep] = true
-            queue.push(next_dep)
-          }
-        }
+    visited[name] = true
+    guard @core.split_module_name(name) is Ok((dep_owner, dep_pkg)) else { continue }
+    let file = join_path(join_path(src, dep_owner), dep_pkg + ".index")
+    let content = @fs.read_file(file).text() catch { _ => continue }
+    entries.push((dep_owner, dep_pkg, content))
+    for dep in parse_deps_from_index_jsonl(content) {
+      if !visited.contains(dep) {
+        queue.push(dep)
       }
     }
+  }
+  { dependencies: entries, previous_target_index: previous }
+}
+
+///|
+async fn seed_transitive_indices(
+  trial_index_user_dir : String,
+  snapshot : RegistryIndexSnapshot,
+) -> Unit {
+  for entry in snapshot.dependencies {
+    let owner = join_path(trial_index_user_dir, entry.0)
+    @fs.mkdir(owner, recursive=true, allow_exist=true)
+    @fs.write_file(join_path(owner, entry.1 + ".index"), entry.2, create_mode=CreateOrTruncate)
   }
 }
 
@@ -263,7 +257,7 @@ fn build_config_json(port : Int) -> String {
 }
 
 ///|
-pub async fn run_isolated_trial(
+async fn run_isolated_trial(
   work_root : String,
   trial_id : Int,
   port : Int,
@@ -273,7 +267,7 @@ pub async fn run_isolated_trial(
   trial_zip_sha256 : String,
   consumer_src_dir : String,
   consumer_cmd : String,
-  upstream_cache_dir : String?,
+  index_snapshot : RegistryIndexSnapshot,
   timeout_ms : Int,
   keep_work : Bool,
   target~ : String,
@@ -330,41 +324,16 @@ pub async fn run_isolated_trial(
         infra_error: "failed to create trial index dir: " + e.to_string(),
       }
   }
-  let initial_deps : Array[String] = []
-  for pair in manifest.imports {
-    initial_deps.push(pair.0)
-  }
-  for dep in read_consumer_imports(consumer_src_dir) {
-    initial_deps.push(dep)
-  }
-  seed_transitive_indices(
-    trial_index_user,
-    upstream_cache_dir,
-    initial_deps,
-    manifest.name,
-  )
-  // Also preserve any existing versions in host index for target module while overriding target version checksum
-  let existing_target_idx : String? = match upstream_cache_dir {
-    Some(cr) => {
-      let p = join_path(
-        join_path(join_path(join_path(cr, "index"), "user"), owner),
-        pkg + ".index",
-      )
-      if (@fs.exists(p) catch { _ => false }) {
-        try Some(@fs.read_file(p).text()) catch { _ => None }
-      } else {
-        None
-      }
-    }
-    None => None
-  }
   let target_idx_content = @core.patch_index_jsonl(
-    existing_target_idx,
+    index_snapshot.previous_target_index,
     manifest,
     trial_zip_sha256,
   )
   let target_idx_path = join_path(target_owner_dir, pkg + ".index")
-  @fs.write_file(target_idx_path, target_idx_content, create_mode=CreateOrTruncate) catch {
+  try {
+    seed_transitive_indices(trial_index_user, index_snapshot)
+    @fs.write_file(target_idx_path, target_idx_content, create_mode=CreateOrTruncate)
+  } catch {
     e =>
       return {
         exit_code: 2,
@@ -375,7 +344,7 @@ pub async fn run_isolated_trial(
         legacy_signatures: [],
         target_zip_fetches: 0,
         served_sha256: "",
-        infra_error: "failed to write target index: " + e.to_string(),
+        infra_error: "failed to seed trial registry index: " + e.to_string(),
       }
   }
   let cfg_path = join_path(trial_moon_home, "config.json")
@@ -434,6 +403,8 @@ pub async fn run_isolated_trial(
     ("MOON_HOME", trial_moon_home),
     ("MOONCAKES_REGISTRY", base_url),
     ("MOON_REGISTRY_API", "0"),
+    ("MOON_WORK", "off"),
+    ("MOON_NO_WORKSPACE", "1"),
     ("NO_PROXY", "127.0.0.1,localhost"),
     ("no_proxy", "127.0.0.1,localhost"),
     ("NO_COLOR", "1"),

@@ -90,7 +90,9 @@ async fn scan_dir_rec(
         }
         match target_kind {
           @fs.FileKind::Directory =>
-            if !visited_dirs.contains(resolved) {
+            if visited_dirs.contains(resolved) {
+              unsafe_paths.push("tree:" + norm + " (directory symlink cycle)")
+            } else {
               visited_dirs[resolved] = true
               scan_dir_rec(
                 root_real,
@@ -101,6 +103,7 @@ async fn scan_dir_rec(
                 unsafe_paths,
                 visited_dirs,
               )
+              visited_dirs.remove(resolved)
             }
           @fs.FileKind::Regular => {
             let data = @fs.read_file(full) catch {
@@ -136,6 +139,7 @@ async fn scan_dir_rec(
             unsafe_paths,
             visited_dirs,
           )
+          visited_dirs.remove(resolved)
         }
       }
       @fs.FileKind::Regular => {
@@ -193,7 +197,36 @@ pub async fn scan_source_tree(tree_dir : String) -> Result[ScannedTree, String] 
 }
 
 ///|
+async fn has_workspace_manifest(path : String) -> Bool {
+  let mut dir = @path.Path(@fs.realpath(path) catch { _ => return false })
+  while true {
+    if (try @fs.kind(join_path(dir.to_string(), "moon.work")) is @fs.FileKind::Regular catch { _ => false }) {
+      return true
+    }
+    let parent = dir.dirname()
+    if parent == dir {
+      return false
+    }
+    dir = parent
+  }
+  false
+}
+
+///|
 pub async fn copy_dir_clean(src : String, dst : String) -> Result[Unit, String] {
+  let root = @fs.realpath(src) catch {
+    e => return Err("cannot resolve consumer root: " + e.to_string())
+  }
+  copy_dir_clean_rec(root, dst, root, Map([(root, true)]))
+}
+
+///|
+async fn copy_dir_clean_rec(
+  src : String,
+  dst : String,
+  root : String,
+  ancestors : Map[String, Bool],
+) -> Result[Unit, String] {
   @fs.mkdir(dst, recursive=true, allow_exist=true) catch {
     e => return Err("mkdir failed for '" + dst + "': " + e.to_string())
   }
@@ -206,15 +239,25 @@ pub async fn copy_dir_clean(src : String, dst : String) -> Result[Unit, String] 
     }
     let s = join_path(src, name)
     let d = join_path(dst, name)
+    let resolved = @fs.realpath(s) catch {
+      e => return Err("cannot resolve consumer input '" + s + "': " + e.to_string())
+    }
+    if !@core.is_safe_tree_target(root, resolved) {
+      return Err("consumer entry escapes its root: " + s)
+    }
     let k = @fs.kind(s, follow_symlink=true) catch {
       e => return Err("stat failed for '" + s + "': " + e.to_string())
     }
     match k {
-      @fs.FileKind::Directory =>
-        match copy_dir_clean(s, d) {
-          Ok(_) => ()
-          Err(e) => return Err(e)
+      @fs.FileKind::Directory => {
+        if ancestors.contains(resolved) {
+          return Err("consumer directory symlink cycle: " + s)
         }
+        ancestors[resolved] = true
+        let copied = copy_dir_clean_rec(resolved, d, root, ancestors)
+        ancestors.remove(resolved)
+        if copied is Err(e) { return Err(e) }
+      }
       @fs.FileKind::Regular => {
         let data = @fs.read_file(s) catch {
           e => return Err("read failed for '" + s + "': " + e.to_string())
