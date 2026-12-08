@@ -1,0 +1,9 @@
+options(
+  targets: {
+    "reading_wasm.mbt": ["wasm-gc"],
+    "reading_native.mbt": ["native"],
+    "reading_js.mbt": ["js"],
+    "range_wasm.mbt": ["wasm-gc"],
+    "range_native.mbt": ["native"],
+  },
+)

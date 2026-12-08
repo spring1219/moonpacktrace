@@ -7,31 +7,55 @@ on:
     branches: [main]
 
 jobs:
-  test-linux:
-    runs-on: ubuntu-latest
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      MOON_REGISTRY_API: '1'
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
 
-      - name: Install MoonBit toolchain
+      - name: Set up MSVC
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Install MoonBit on Linux
+        if: runner.os == 'Linux'
+        shell: bash
         run: |
           curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash
           echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
 
-      - name: Show toolchain versions & update registry index
+      - name: Install MoonBit on Windows
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          Invoke-RestMethod https://cli.moonbitlang.com/install/powershell.ps1 | Invoke-Expression
+          Join-Path $HOME '.moon\bin' | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+
+      - name: Show versions and update the registry index
         run: |
           moon version --all
+          node --version
           moon update
 
-      - name: Check project (native, deny-warn)
+      - name: Check Native with warnings denied
         run: moon check --target native --deny-warn
 
-      - name: Run core unit tests (wasm-gc, deny-warn)
+      - name: Run core tests on Wasm GC
         run: moon test src/core --target wasm-gc --deny-warn
 
-      - name: Run full test & Phase 1 acceptance suite (native, deny-warn)
+      - name: Run Native acceptance tests
         run: moon test --target native --deny-warn
 
-      - name: Build & smoke-test Release CLI (native)
-        run: |
-          moon build src/cmd/moonpacktrace --target native --release --deny-warn
-          _build/native/release/build/cmd/moonpacktrace/moonpacktrace.exe --version
+      - name: Build the Native release CLI
+        run: moon build src/cmd/moonpacktrace --target native --release --deny-warn
+
+      - name: Smoke-test the release CLI across three targets
+        run: node examples/cross-target-demo/demo.mjs
