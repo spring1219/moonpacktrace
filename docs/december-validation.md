@@ -11,6 +11,29 @@
 
 同一用例与目标，两种策略得到相同的恢复文件与补包 SHA-256。Typst 两个目标的摘要仍为 `195bdbace040d03cdef40f600ad49fc1b1a503395dbf85d13ca1bd9a2c72be12` 和 `e3a0d4c414d230f91fa2c7bcf39806b1aa0042e062f2b43d89a11fe0b85762b0`。表中冷装次数只适用于这些输入。线索错误仍会影响有限预算内的探测顺序。
 
+## 补审策略对照
+
+同一台 Ubuntu 主机使用 Moon `0.1.20261126` 和相同 `wasm-gc` 消费断言。每个场景每种策略独立运行三次，交替执行顺序，`--repeat 1`。每个夹具的 22 个文件中只有两件会改变业务结果。误导场景用 `.moonignore` 给无关文件提供真实线索，消费断言只报告汇总值错误。
+
+| 场景 | 每目标预算 | 策略 | 恢复且撤回复验通过 | 搜索中位数 | 冷装中位数 | 耗时中位数（秒） | 最高峰值 RSS（KiB） |
+| --- | ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| 无提示 | 40 | `ddmin` | 3 / 3 | 20 | 24 | 2.293 | 41544 |
+| 无提示 | 40 | `guided` | 3 / 3 | 20 | 24 | 2.274 | 41556 |
+| 误导线索 | 40 | `ddmin` | 3 / 3 | 20 | 24 | 2.302 | 41544 |
+| 误导线索 | 40 | `guided` | 3 / 3 | 27 | 31 | 2.957 | 41552 |
+| 误导线索，低预算 | 23 | `ddmin` | 3 / 3 | 20 | 24 | 2.278 | 41552 |
+| 误导线索，低预算 | 23 | `guided` | 0 / 3 | 23 | 25 | 2.373 | 41556 |
+| 误导线索，极低预算 | 6 | `ddmin` | 0 / 3 | 6 | 8 | 0.770 | 41552 |
+| 误导线索，极低预算 | 6 | `guided` | 0 / 3 | 6 | 8 | 0.766 | 41520 |
+
+耗时从启动 CLI 到退出，内存取 GNU `time` 报告的三次峰值 RSS 最大值。这些数字只适用于上述夹具和主机。无提示时两种策略探测次数相同。误导线索下，引导多用 7 次冷装；预算 23 时仅字典序完成恢复。预算 6 时两种策略均返回 `12`。两策略都恢复时，补包摘要一致。
+
+从仓库根目录构建 Release 后执行以下命令。脚本需要 Python 3 和 GNU `time`，生成夹具、三次交替试跑，并输出 JSON。
+
+```text
+python3 examples/strategy-benchmark/benchmark.py _build/native/release/build/cmd/moonpacktrace/moonpacktrace.exe
+```
+
 ## Moonspec 真实发布归档
 
 下载三个公开发行 ZIP。`0.3.0` 和 `0.3.1` 的 `src/cmd/main/moon.pkg` 均声明生成 `src/cmd/main/moon_mod_resource.mbt`，两个归档都缺少该文件。按各自发布包的 `moon.mod.json` 重新执行原 `:embed` 步骤，以相同版本的源码树运行 `diff`。工具在两个版本都识别到该路径，并给出 `pre_build_output` 和 `gitignore_match`。官方 `0.3.2` 已移除生成声明。[上游问题 #17](https://github.com/moonrockz/moonspec/issues/17) · [修复提交](https://github.com/moonrockz/moonspec/commit/9c31932269c7b772314c0a7a8266aa0e0fc00036)
