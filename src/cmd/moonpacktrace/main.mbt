@@ -14,7 +14,7 @@ fn print_help() -> Unit {
   println("  moonpacktrace check-pack --tree <dir> --consumer <dir> --target <wasm-gc|native|js> [--target ...] --out <dir>")
   println("                         accepts the same optional flags as diagnose")
   println("  moonpacktrace replay   --report <report.json> [--repeat <K>] [--trust-report-cmd]")
-  println("                         [--zip <zip>] [--tree <dir>] [--consumer <dir>]")
+  println("                         [--zip <zip>] [--tree <dir>] [--consumer <dir>] [--allow-consumer-change]")
   println("                         [--upstream <url|offline>] [--upstream-cache <dir>] [--work-dir <dir>]")
   println("  moonpacktrace diff     --zip <zip> --tree <dir> [--json]")
   println("  moonpacktrace --version | --help")
@@ -365,6 +365,8 @@ async fn cmd_diagnose(args : Array[String], pack_gate~ : Bool = false) -> Int {
           t.rollback_verified.to_string() +
           ")",
         )
+        let verification = if t.consumer_target_verified { "verified" } else { "unverified" }
+        println("  Consumer target: " + verification)
         if !t.recovered_files.is_empty() || !t.replaced_drifted_files.is_empty() {
           if !t.recovered_files.is_empty() {
             println("  Recovered missing files:")
@@ -407,6 +409,7 @@ async fn cmd_replay(args : Array[String]) -> Int {
   let mut work_dir : String? = None
   let mut timeout_ms = 120000
   let mut trust_report_cmd = false
+  let mut allow_consumer_change = false
   let mut i = 0
   while i < args.length() {
     let a = args[i]
@@ -449,6 +452,9 @@ async fn cmd_replay(args : Array[String]) -> Int {
         }
       }
       i = i + 2
+    } else if a == "--allow-consumer-change" {
+      allow_consumer_change = true
+      i = i + 1
     } else if a == "--trust-report-cmd" {
       trust_report_cmd = true
       i = i + 1
@@ -472,6 +478,7 @@ async fn cmd_replay(args : Array[String]) -> Int {
     zip_override?,
     tree_override?,
     consumer_override?,
+    allow_consumer_change~,
   )
   println(msg)
   code

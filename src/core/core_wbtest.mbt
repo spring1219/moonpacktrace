@@ -298,6 +298,7 @@ test "report json roundtrip preserves fields" {
     zip_path: "pkg.zip",
     tree_path: "tree",
     consumer_path: "consumer",
+    consumer_tree: Some(ConsumerTreeEvidence::from_bytes(Map([("check.mbt", b"example")]), Map([]))),
     original_zip_sha256: "abc123",
     budget: 40,
     repeat: 2,
@@ -318,6 +319,7 @@ test "report json roundtrip preserves fields" {
       {
         target: "wasm-gc",
         consumer_cmd: "moon run . --target wasm-gc",
+        consumer_target_verified: true,
         status: Recovered,
         detail: "ok",
         recovered_files: ["a.mbt", "b.mbt"],

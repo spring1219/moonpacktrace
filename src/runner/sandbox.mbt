@@ -168,7 +168,7 @@ priv struct RegistryIndexSnapshot {
 ///|
 async fn prepare_registry_index(
   upstream_cache_dir : String?,
-  consumer_dir : String,
+  consumer_files : Map[String, Bytes],
   manifest : @core.ModManifest,
   owner : String,
   pkg : String,
@@ -181,7 +181,7 @@ async fn prepare_registry_index(
   let previous = try Some(@fs.read_file(join_path(join_path(src, owner), pkg + ".index")).text()) catch {
     _ => None
   }
-  let queue = read_consumer_imports(consumer_dir)
+  let queue = read_consumer_imports(consumer_files)
   for dep in manifest.imports {
     queue.push(dep.0)
   }
@@ -218,31 +218,16 @@ async fn seed_transitive_indices(
 }
 
 ///|
-async fn read_consumer_imports(consumer_dir : String) -> Array[String] {
-  let out : Array[String] = []
-  let mod_path = join_path(consumer_dir, "moon.mod")
-  let txt = if (@fs.exists(mod_path) catch { _ => false }) {
-    try Some(@fs.read_file(mod_path).text()) catch { _ => None }
-  } else {
-    let json_path = join_path(consumer_dir, "moon.mod.json")
-    if (@fs.exists(json_path) catch { _ => false }) {
-      try Some(@fs.read_file(json_path).text()) catch { _ => None }
-    } else {
-      None
-    }
+fn read_consumer_imports(consumer_files : Map[String, Bytes]) -> Array[String] {
+  let manifest = match consumer_files.get("moon.mod") {
+    Some(bytes) => Some(bytes)
+    None => consumer_files.get("moon.mod.json")
   }
-  match txt {
-    Some(s) =>
-      match @core.parse_moon_mod(s) {
-        Ok(m) =>
-          for pair in m.imports {
-            out.push(pair.0)
-          }
-        Err(_) => ()
-      }
-    None => ()
+  guard manifest is Some(bytes) else { return [] }
+  match @core.parse_moon_mod(@utf8.decode_lossy(bytes[:])) {
+    Ok(m) => m.imports.map(pair => pair.0)
+    Err(_) => []
   }
-  out
 }
 
 ///|
@@ -285,7 +270,7 @@ async fn run_isolated_trial(
   manifest : @core.ModManifest,
   trial_zip_bytes : Bytes,
   trial_zip_sha256 : String,
-  consumer_src_dir : String,
+  consumer : ScannedTree,
   consumer_cmd : String,
   index_snapshot : RegistryIndexSnapshot,
   timeout_ms : Int,
@@ -387,9 +372,8 @@ async fn run_isolated_trial(
       }
   }
   let trial_consumer = join_path(trial_dir, "consumer")
-  match copy_dir_clean(consumer_src_dir, trial_consumer) {
-    Ok(_) => ()
-    Err(e) =>
+  write_tree_snapshot(consumer, trial_consumer) catch {
+    e =>
       return {
         exit_code: 2,
         passed: false,
@@ -399,7 +383,7 @@ async fn run_isolated_trial(
         legacy_signatures: [],
         target_zip_fetches: 0,
         served_sha256: "",
-        infra_error: "failed to copy consumer: " + e,
+        infra_error: "failed to copy consumer: " + e.to_string(),
       }
   }
   let trial_tmp = join_path(trial_dir, "tmp")

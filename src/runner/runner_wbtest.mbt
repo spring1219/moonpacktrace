@@ -477,6 +477,7 @@ async test "acceptance 7: flaky oracle (exit 13) and rollback failure (exit 14) 
   let rep_flaky = run_diagnose(cfg_flaky).unwrap()
   assert_eq(rep_flaky.overall_exit_code(), 13)
   assert_eq(rep_flaky.targets[0].status, @core.TargetStatus::FlakyOracle)
+  assert_false(rep_flaky.targets[0].consumer_target_verified)
   assert_true(rep_flaky.targets[0].recovered_files.is_empty())
 
   // Rollback failure: with repeat=1 and 1 missing file:
@@ -1082,7 +1083,7 @@ async test "acceptance 16: directory links to ancestors stop both scanning and c
   if linked {
     let scan = scan_source_tree(origin).unwrap()
     assert_true(scan.unsafe_paths.any(path => path.contains("directory symlink cycle")))
-    let copied = copy_dir_clean(origin, join_path(root, "consumer"))
+    let copied = read_consumer_tree(origin)
     assert_true(copied is Err(message) && message.contains("symlink cycle"))
   }
   safe_rmdir(root)
@@ -1100,7 +1101,7 @@ async test "acceptance 17: isolated trials materialize the same read-only regist
   write_text(dep, original)
   write_text(join_path(owner, "sub.index"), leaf)
   let manifest = @core.parse_moon_mod("name = \"demo/top\"\nversion = \"0.1.0\"\nimport { \"demo/dep@0.1.0\" }").unwrap()
-  let snapshot = prepare_registry_index(Some(upstream), root, manifest, "demo", "top")
+  let snapshot = prepare_registry_index(Some(upstream), Map([]), manifest, "demo", "top")
   write_text(dep, "changed upstream index")
   for trial in ["trial_one", "trial_two"] {
     let output = join_path(root, trial)
@@ -1109,5 +1110,117 @@ async test "acceptance 17: isolated trials materialize the same read-only regist
     assert_eq(@fs.read_file(join_path(output, "demo/sub.index")).text(), leaf)
   }
   assert_eq(@fs.read_file(dep).text(), "changed upstream index")
+  safe_rmdir(root)
+}
+
+///|
+test "consumer target verification follows Moon options before program arguments" {
+  for target in ["wasm-gc", "native", "js"] {
+    assert_eq(validate_consumer_command("moon run . --target=" + target, target), Ok(true))
+    assert_eq(validate_consumer_command("moon.exe test --target " + target, target), Ok(true))
+  }
+  assert_eq(validate_consumer_command("moon run . --target native -- --target js", "native"), Ok(true))
+  assert_true(validate_consumer_command("moon run . payload --target js", "js") is Err(_))
+  assert_true(validate_consumer_command("moon run . --flag-for-program --target js", "js") is Err(_))
+  assert_true(validate_consumer_command("moon run -esource program-arg --target js", "js") is Err(_))
+  assert_true(validate_consumer_command("moon run . -- --target js", "js") is Err(_))
+  assert_true(validate_consumer_command("moon check --target wasm-gc --target=wasm-gc", "wasm-gc") is Err(_))
+  assert_true(validate_consumer_command("moon check --target js", "wasm-gc") is Err(_))
+  assert_eq(validate_consumer_command("node wrapper.mjs", "native"), Ok(false))
+}
+
+///|
+async test "acceptance 18: the gate and diagnose reject mismatched targets before executing" {
+  let root = make_test_root("mpt target guard-")
+  let out = join_path(root, "out")
+  let cfg : RunConfig = {
+    zip_path: "unused.zip", tree_path: "unused-tree", consumer_path: "unused-consumer",
+    targets: ["wasm-gc"], consumer_cmd_template: "moon run . --target js",
+    budget: 5, repeat: 1, upstream_url: "offline", upstream_cache_dir: None,
+    work_dir: None, out_dir: out, timeout_ms: 120000,
+    strict_unsafe_paths: true, keep_work: false, allow_drift_replace: false,
+  }
+  let checked = run_check_pack(cfg)
+  assert_true(checked is Err((2, message)) && message.contains("differs from consumer command target"))
+  let multiple = run_diagnose({ ..cfg, targets: ["js", "wasm-gc"] })
+  assert_true(multiple is Err(message) && message.contains("differs from consumer command target"))
+  let custom = run_check_pack({ ..cfg, consumer_cmd_template: "node wrapper.mjs" })
+  assert_true(custom is Err((2, message)) && message.contains("unverified"))
+  assert_false(@fs.exists(out))
+  safe_rmdir(root)
+}
+
+///|
+async test "acceptance 19: replay binds consumer bytes, rejects target edits, and labels changed-case validation" {
+  let root = make_test_root("mpt replay case-")
+  let tree = join_path(root, "tree")
+  let consumer = join_path(root, "consumer")
+  @fs.mkdir(tree, recursive=true, allow_exist=true)
+  @fs.mkdir(consumer, recursive=true, allow_exist=true)
+  let manifest = "name = \"demo/evidence\"\nversion = \"0.1.0\"\n"
+  let source = "pub fn value() -> Int { missing_value() }\n"
+  write_text(join_path(tree, "moon.mod"), manifest)
+  write_text(join_path(tree, "moon.pkg"), "")
+  write_text(join_path(tree, "value.mbt"), source)
+  write_text(join_path(tree, "piece.mbt"), "fn missing_value() -> Int { 42 }\n")
+  write_text(join_path(consumer, "moon.mod"), "name = \"demo/evidence_client\"\nimport { \"demo/evidence@0.1.0\" }\n")
+  write_text(join_path(consumer, "moon.pkg"), "import { \"demo/evidence\" }\npkgtype(kind: \"executable\")\n")
+  let main_file = join_path(consumer, "main.mbt")
+  write_text(main_file, "fn main { if @evidence.value() != 42 { abort(\"expected 42\") } }\n")
+  let zip = join_path(root, "broken.zip")
+  let (bytes, _) = @core.build_zip_from_entries([
+    ("moon.mod", str_to_bytes(manifest)), ("moon.pkg", b""), ("value.mbt", str_to_bytes(source)),
+  ]).unwrap()
+  write_bytes(zip, bytes)
+  let out = join_path(root, "out")
+  let cfg : RunConfig = {
+    zip_path: zip, tree_path: tree, consumer_path: consumer,
+    targets: ["wasm-gc"], consumer_cmd_template: "moon run . --target {target}",
+    budget: 5, repeat: 1, upstream_url: "offline", upstream_cache_dir: None,
+    work_dir: None, out_dir: out, timeout_ms: 120000,
+    strict_unsafe_paths: true, keep_work: false, allow_drift_replace: false,
+  }
+  let report = run_diagnose(cfg).unwrap()
+  assert_eq(report.overall_exit_code(), 0)
+  assert_true(report.targets[0].consumer_target_verified)
+  let evidence = report.consumer_tree.unwrap()
+  assert_true(evidence.files.contains("main.mbt"))
+  let path = join_path(out, "report.json")
+  @fs.mkdir(join_path(consumer, "_build"))
+  write_text(join_path(consumer, "_build/cache"), "ignored")
+  let moved = join_path(root, "moved consumer")
+  @fs.rename(consumer, moved)
+  let (same, same_message) = run_replay(path, None, "offline", None, None, 120000, consumer_override=moved)
+  assert_eq(same, 0)
+  assert_true(same_message.has_prefix("REPLAY PASS"))
+  let recovered = report.targets[0]
+  let forged_path = join_path(out, "forged.json")
+  for edited in [{ ..recovered, consumer_cmd: "moon run . --target js" }, { ..recovered, target: "js" }] {
+    write_text(forged_path, { ..report, targets: [edited] }.to_json_string())
+    let (forged, forged_msg) = run_replay(forged_path, None, "offline", None, None, 120000, consumer_override=moved)
+    assert_eq(forged, 2)
+    assert_true(forged_msg.contains("differs from consumer command target"))
+  }
+  write_text(join_path(moved, "main.mbt"), "fn main { if @evidence.value() < 0 { abort(\"negative value\") } }\n")
+  let (mismatch, msg) = run_replay(path, None, "offline", None, None, 120000, consumer_override=moved)
+  assert_eq(mismatch, 2)
+  assert_true(msg.contains("consumer tree SHA-256 mismatch"))
+  let (changed, changed_msg) = run_replay(path, None, "offline", None, None, 120000, consumer_override=moved, allow_consumer_change=true)
+  assert_eq(changed, 0)
+  assert_true(changed_msg.has_prefix("REVALIDATION PASS"))
+  write_text(join_path(moved, "main.mbt"), "fn main { if @evidence.value() != -999 { println(\"expected minus 999\"); abort(\"expected minus 999\") } }\n")
+  let (bad, bad_msg) = run_replay(path, None, "offline", None, None, 120000, consumer_override=moved, allow_consumer_change=true)
+  assert_eq(bad, 2)
+  assert_true(bad_msg.has_prefix("REVALIDATION FAIL"))
+  assert_true(bad_msg.contains("exit="))
+  assert_true(bad_msg.contains("expected minus 999"))
+  assert_false(bad_msg.contains(moved))
+  let old = { ..report, schema_version: "1.1", consumer_tree: None }
+  let legacy_path = join_path(out, "legacy.json")
+  write_text(legacy_path, old.to_json_string())
+  write_text(join_path(moved, "main.mbt"), "fn main { if @evidence.value() != 42 { abort(\"expected 42\") } }\n")
+  let (legacy, legacy_msg) = run_replay(legacy_path, None, "offline", None, None, 120000, consumer_override=moved)
+  assert_eq(legacy, 0)
+  assert_true(legacy_msg.contains("consumer_binding: unbound"))
   safe_rmdir(root)
 }

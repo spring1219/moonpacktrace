@@ -2,6 +2,7 @@
 pub(all) struct ScannedTree {
   root_real : String
   files : Map[String, Bytes]
+  directories : Map[String, Bool]
   noise_paths : Array[String]
   unsafe_paths : Array[String]
 }
@@ -37,6 +38,7 @@ async fn scan_dir_rec(
   abs_dir : String,
   rel_prefix : String,
   files : Map[String, Bytes],
+  directories : Map[String, Bool],
   noise_paths : Array[String],
   unsafe_paths : Array[String],
   visited_dirs : Map[String, Bool],
@@ -63,6 +65,10 @@ async fn scan_dir_rec(
         unsafe_paths.push("tree:" + rel + " (" + reason + ")")
         continue
       }
+    }
+    if files.contains(norm) || directories.contains(norm) {
+      unsafe_paths.push("tree:" + rel + " (normalized path collision)")
+      continue
     }
     let kind_no_follow = @fs.kind(full, follow_symlink=false) catch {
       e => {
@@ -94,11 +100,13 @@ async fn scan_dir_rec(
               unsafe_paths.push("tree:" + norm + " (directory symlink cycle)")
             } else {
               visited_dirs[resolved] = true
+              directories[norm] = true
               scan_dir_rec(
                 root_real,
                 full,
                 norm,
                 files,
+                directories,
                 noise_paths,
                 unsafe_paths,
                 visited_dirs,
@@ -130,11 +138,13 @@ async fn scan_dir_rec(
         }
         if !visited_dirs.contains(resolved) {
           visited_dirs[resolved] = true
+          directories[norm] = true
           scan_dir_rec(
             root_real,
             full,
             norm,
             files,
+            directories,
             noise_paths,
             unsafe_paths,
             visited_dirs,
@@ -178,6 +188,7 @@ pub async fn scan_source_tree(tree_dir : String) -> Result[ScannedTree, String] 
     return Err("tree path is not a directory: " + tree_dir)
   }
   let files : Map[String, Bytes] = Map([])
+  let directories : Map[String, Bool] = Map([])
   let noise_paths : Array[String] = []
   let unsafe_paths : Array[String] = []
   let visited_dirs : Map[String, Bool] = Map([])
@@ -187,13 +198,14 @@ pub async fn scan_source_tree(tree_dir : String) -> Result[ScannedTree, String] 
     root_real,
     "",
     files,
+    directories,
     noise_paths,
     unsafe_paths,
     visited_dirs,
   )
   @core.sort_strings_lex(noise_paths)
   @core.sort_strings_lex(unsafe_paths)
-  Ok({ root_real, files, noise_paths, unsafe_paths })
+  Ok({ root_real, files, directories, noise_paths, unsafe_paths })
 }
 
 ///|
@@ -213,61 +225,26 @@ async fn has_workspace_manifest(path : String) -> Bool {
 }
 
 ///|
-pub async fn copy_dir_clean(src : String, dst : String) -> Result[Unit, String] {
-  let root = @fs.realpath(src) catch {
-    e => return Err("cannot resolve consumer root: " + e.to_string())
+async fn write_tree_snapshot(tree : ScannedTree, dst : String) -> Unit {
+  @fs.mkdir(dst, recursive=true, allow_exist=true)
+  for path, _ in tree.directories {
+    @fs.mkdir(join_path(dst, path), recursive=true, allow_exist=true)
   }
-  copy_dir_clean_rec(root, dst, root, Map([(root, true)]))
+  for path, bytes in tree.files {
+    let file = @path.Path(join_path(dst, path))
+    @fs.mkdir(file.dirname().to_string(), recursive=true, allow_exist=true)
+    @fs.write_file(file.to_string(), bytes, create_mode=CreateNew)
+  }
 }
 
 ///|
-async fn copy_dir_clean_rec(
-  src : String,
-  dst : String,
-  root : String,
-  ancestors : Map[String, Bool],
-) -> Result[Unit, String] {
-  @fs.mkdir(dst, recursive=true, allow_exist=true) catch {
-    e => return Err("mkdir failed for '" + dst + "': " + e.to_string())
+async fn read_consumer_tree(path : String) -> Result[ScannedTree, String] {
+  let snapshot = match scan_source_tree(path) {
+    Ok(tree) => tree
+    Err(e) => return Err(e)
   }
-  let entries = @fs.readdir(src, include_hidden=true, sort=true) catch {
-    e => return Err("readdir failed for '" + src + "': " + e.to_string())
+  if !snapshot.unsafe_paths.is_empty() {
+    return Err("unsafe consumer input: " + snapshot.unsafe_paths[0])
   }
-  for name in entries {
-    if name == "." || name == ".." || @core.is_noise_segment(name) {
-      continue
-    }
-    let s = join_path(src, name)
-    let d = join_path(dst, name)
-    let resolved = @fs.realpath(s) catch {
-      e => return Err("cannot resolve consumer input '" + s + "': " + e.to_string())
-    }
-    if !@core.is_safe_tree_target(root, resolved) {
-      return Err("consumer entry escapes its root: " + s)
-    }
-    let k = @fs.kind(s, follow_symlink=true) catch {
-      e => return Err("stat failed for '" + s + "': " + e.to_string())
-    }
-    match k {
-      @fs.FileKind::Directory => {
-        if ancestors.contains(resolved) {
-          return Err("consumer directory symlink cycle: " + s)
-        }
-        ancestors[resolved] = true
-        let copied = copy_dir_clean_rec(resolved, d, root, ancestors)
-        ancestors.remove(resolved)
-        if copied is Err(e) { return Err(e) }
-      }
-      @fs.FileKind::Regular => {
-        let data = @fs.read_file(s) catch {
-          e => return Err("read failed for '" + s + "': " + e.to_string())
-        }
-        @fs.write_file(d, data.binary(), create_mode=CreateOrTruncate) catch {
-          e => return Err("write failed for '" + d + "': " + e.to_string())
-        }
-      }
-      _ => ()
-    }
-  }
-  Ok(())
+  Ok(snapshot)
 }

@@ -37,14 +37,9 @@ async fn package_snapshot(
 ) -> Result[Bytes, String] {
   try {
     let source = join_path(work_root, "source")
-    @fs.mkdir(source)
+    write_tree_snapshot(tree, source)
     // The packager inspects parent Git ignore rules up to the nearest .git.
     @fs.mkdir(join_path(source, ".git"))
-    for path, bytes in tree.files {
-      let file = @path.Path(join_path(source, path))
-      @fs.mkdir(file.dirname().to_string(), recursive=true, allow_exist=true)
-      @fs.write_file(file.to_string(), bytes, create_mode=CreateNew)
-    }
     let build = join_path(work_root, "build")
     let tmp = join_path(work_root, "tmp")
     @fs.mkdir(tmp)
@@ -118,6 +113,9 @@ pub async fn run_check_pack(
   cfg : RunConfig,
   guided? : Bool = false,
 ) -> Result[@core.DiagnosisReport, (Int32, String)] {
+  if validate_consumer_targets(cfg, require_verified=true) is Err(e) {
+    return Err((2, e))
+  }
   let tree = match scan_source_tree(cfg.tree_path) {
     Ok(tree) => tree
     Err(e) => return Err((2, e))
