@@ -2,6 +2,7 @@
 pub(all) struct ScannedTree {
   root_real : String
   files : Map[String, Bytes]
+  directories : Map[String, Bool]
   noise_paths : Array[String]
   unsafe_paths : Array[String]
 }
@@ -37,6 +38,7 @@ async fn scan_dir_rec(
   abs_dir : String,
   rel_prefix : String,
   files : Map[String, Bytes],
+  directories : Map[String, Bool],
   noise_paths : Array[String],
   unsafe_paths : Array[String],
   visited_dirs : Map[String, Bool],
@@ -64,6 +66,10 @@ async fn scan_dir_rec(
         continue
       }
     }
+    if files.contains(norm) || directories.contains(norm) {
+      unsafe_paths.push("tree:" + rel + " (normalized path collision)")
+      continue
+    }
     let kind_no_follow = @fs.kind(full, follow_symlink=false) catch {
       e => {
         unsafe_paths.push("tree:" + norm + " (stat failed: " + e.to_string() + ")")
@@ -90,17 +96,22 @@ async fn scan_dir_rec(
         }
         match target_kind {
           @fs.FileKind::Directory =>
-            if !visited_dirs.contains(resolved) {
+            if visited_dirs.contains(resolved) {
+              unsafe_paths.push("tree:" + norm + " (directory symlink cycle)")
+            } else {
               visited_dirs[resolved] = true
+              directories[norm] = true
               scan_dir_rec(
                 root_real,
                 full,
                 norm,
                 files,
+                directories,
                 noise_paths,
                 unsafe_paths,
                 visited_dirs,
               )
+              visited_dirs.remove(resolved)
             }
           @fs.FileKind::Regular => {
             let data = @fs.read_file(full) catch {
@@ -127,15 +138,18 @@ async fn scan_dir_rec(
         }
         if !visited_dirs.contains(resolved) {
           visited_dirs[resolved] = true
+          directories[norm] = true
           scan_dir_rec(
             root_real,
             full,
             norm,
             files,
+            directories,
             noise_paths,
             unsafe_paths,
             visited_dirs,
           )
+          visited_dirs.remove(resolved)
         }
       }
       @fs.FileKind::Regular => {
@@ -174,6 +188,7 @@ pub async fn scan_source_tree(tree_dir : String) -> Result[ScannedTree, String] 
     return Err("tree path is not a directory: " + tree_dir)
   }
   let files : Map[String, Bytes] = Map([])
+  let directories : Map[String, Bool] = Map([])
   let noise_paths : Array[String] = []
   let unsafe_paths : Array[String] = []
   let visited_dirs : Map[String, Bool] = Map([])
@@ -183,48 +198,53 @@ pub async fn scan_source_tree(tree_dir : String) -> Result[ScannedTree, String] 
     root_real,
     "",
     files,
+    directories,
     noise_paths,
     unsafe_paths,
     visited_dirs,
   )
   @core.sort_strings_lex(noise_paths)
   @core.sort_strings_lex(unsafe_paths)
-  Ok({ root_real, files, noise_paths, unsafe_paths })
+  Ok({ root_real, files, directories, noise_paths, unsafe_paths })
 }
 
 ///|
-pub async fn copy_dir_clean(src : String, dst : String) -> Result[Unit, String] {
-  @fs.mkdir(dst, recursive=true, allow_exist=true) catch {
-    e => return Err("mkdir failed for '" + dst + "': " + e.to_string())
-  }
-  let entries = @fs.readdir(src, include_hidden=true, sort=true) catch {
-    e => return Err("readdir failed for '" + src + "': " + e.to_string())
-  }
-  for name in entries {
-    if name == "." || name == ".." || @core.is_noise_segment(name) {
-      continue
+async fn has_workspace_manifest(path : String) -> Bool {
+  let mut dir = @path.Path(@fs.realpath(path) catch { _ => return false })
+  while true {
+    if (try @fs.kind(join_path(dir.to_string(), "moon.work")) is @fs.FileKind::Regular catch { _ => false }) {
+      return true
     }
-    let s = join_path(src, name)
-    let d = join_path(dst, name)
-    let k = @fs.kind(s, follow_symlink=true) catch {
-      e => return Err("stat failed for '" + s + "': " + e.to_string())
+    let parent = dir.dirname()
+    if parent == dir {
+      return false
     }
-    match k {
-      @fs.FileKind::Directory =>
-        match copy_dir_clean(s, d) {
-          Ok(_) => ()
-          Err(e) => return Err(e)
-        }
-      @fs.FileKind::Regular => {
-        let data = @fs.read_file(s) catch {
-          e => return Err("read failed for '" + s + "': " + e.to_string())
-        }
-        @fs.write_file(d, data.binary(), create_mode=CreateOrTruncate) catch {
-          e => return Err("write failed for '" + d + "': " + e.to_string())
-        }
-      }
-      _ => ()
-    }
+    dir = parent
   }
-  Ok(())
+  false
+}
+
+///|
+async fn write_tree_snapshot(tree : ScannedTree, dst : String) -> Unit {
+  @fs.mkdir(dst, recursive=true, allow_exist=true)
+  for path, _ in tree.directories {
+    @fs.mkdir(join_path(dst, path), recursive=true, allow_exist=true)
+  }
+  for path, bytes in tree.files {
+    let file = @path.Path(join_path(dst, path))
+    @fs.mkdir(file.dirname().to_string(), recursive=true, allow_exist=true)
+    @fs.write_file(file.to_string(), bytes, create_mode=CreateNew)
+  }
+}
+
+///|
+async fn read_consumer_tree(path : String) -> Result[ScannedTree, String] {
+  let snapshot = match scan_source_tree(path) {
+    Ok(tree) => tree
+    Err(e) => return Err(e)
+  }
+  if !snapshot.unsafe_paths.is_empty() {
+    return Err("unsafe consumer input: " + snapshot.unsafe_paths[0])
+  }
+  Ok(snapshot)
 }

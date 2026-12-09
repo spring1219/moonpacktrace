@@ -1,5 +1,5 @@
 ///|
-pub let tool_version : String = "0.3.0"
+pub let tool_version : String = "0.4.0"
 
 ///|
 #derive(Debug, Eq)
@@ -75,6 +75,7 @@ pub(all) struct TrialRecord {
 pub(all) struct TargetReport {
   target : String
   consumer_cmd : String
+  consumer_target_verified : Bool
   status : TargetStatus
   detail : String
   recovered_files : Array[String]
@@ -96,12 +97,15 @@ pub(all) struct DiagnosisReport {
   schema_version : String
   tool_version : String
   diagnosis_mode : String
+  search_strategy : String
+  workspace_warnings : Array[String]
   scope_note : String
   module_name : String
   module_version : String
   zip_path : String
   tree_path : String
   consumer_path : String
+  consumer_tree : ConsumerTreeEvidence?
   original_zip_sha256 : String
   budget : Int
   repeat : Int
@@ -153,6 +157,7 @@ fn target_report_to_json(r : TargetReport) -> Json {
   let obj : Map[String, Json] = Map([])
   obj["target"] = Json::string(r.target)
   obj["consumer_cmd"] = Json::string(r.consumer_cmd)
+  obj["target_verification"] = Json::string(if r.consumer_target_verified { "verified" } else { "unverified" })
   obj["status"] = Json::string(r.status.as_str())
   obj["exit_code"] = Json::number(r.status.exit_code().to_double())
   obj["detail"] = Json::string(r.detail)
@@ -182,12 +187,19 @@ pub fn DiagnosisReport::to_json_value(self : DiagnosisReport) -> Json {
   obj["schema_version"] = Json::string(self.schema_version)
   obj["tool_version"] = Json::string(self.tool_version)
   obj["diagnosis_mode"] = Json::string(self.diagnosis_mode)
+  obj["search_strategy"] = Json::string(self.search_strategy)
+  obj["workspace_warnings"] = str_array_to_json(self.workspace_warnings)
   obj["scope_note"] = Json::string(self.scope_note)
   obj["module_name"] = Json::string(self.module_name)
   obj["module_version"] = Json::string(self.module_version)
   obj["zip_path"] = Json::string(self.zip_path)
   obj["tree_path"] = Json::string(self.tree_path)
   obj["consumer_path"] = Json::string(self.consumer_path)
+  if self.consumer_tree is Some(evidence) {
+    obj["consumer_tree_sha256"] = Json::string(evidence.sha256)
+    obj["consumer_tree_files"] = evidence.files_json()
+    obj["consumer_tree_directories"] = str_array_to_json(evidence.directories)
+  }
   obj["original_zip_sha256"] = Json::string(self.original_zip_sha256)
   obj["budget"] = Json::number(self.budget.to_double())
   obj["repeat"] = Json::number(self.repeat.to_double())
@@ -238,6 +250,9 @@ pub fn DiagnosisReport::pack_gate_result(self : DiagnosisReport) -> (Int, String
   let mut recovered = false
   let mut failure : TargetStatus? = None
   for t in self.targets {
+    if !t.consumer_target_verified && t.status != UnsafePathRejected {
+      return (2, "INFRA_ERROR")
+    }
     match t.status {
       Recovered => recovered = true
       OriginalAlreadyPasses => ()
@@ -323,6 +338,19 @@ pub fn parse_report_json(text : String) -> Result[DiagnosisReport, String] {
     None => "missing-only"
     _ => return Err("non-string field: diagnosis_mode")
   }
+  let search_strategy = match obj.get("search_strategy") {
+    Some(String(s)) => s
+    None => "ddmin"
+    _ => return Err("non-string field: search_strategy")
+  }
+  let workspace_warnings = if obj.contains("workspace_warnings") {
+    match req_str_array(obj, "workspace_warnings") {
+      Ok(items) => items
+      Err(e) => return Err(e)
+    }
+  } else {
+    []
+  }
   let scope_note = match req_str(obj, "scope_note") {
     Ok(v) => v
     Err(e) => return Err(e)
@@ -346,6 +374,15 @@ pub fn parse_report_json(text : String) -> Result[DiagnosisReport, String] {
   let consumer_path = match req_str(obj, "consumer_path") {
     Ok(v) => v
     Err(e) => return Err(e)
+  }
+  let consumer_tree = if obj.contains("consumer_tree_sha256") ||
+    obj.contains("consumer_tree_files") || obj.contains("consumer_tree_directories") {
+    match parse_consumer_tree_evidence(obj) {
+      Ok(evidence) => Some(evidence)
+      Err(e) => return Err(e)
+    }
+  } else {
+    None
   }
   let original_zip_sha256 = match req_str(obj, "original_zip_sha256") {
     Ok(v) => v
@@ -426,6 +463,11 @@ pub fn parse_report_json(text : String) -> Result[DiagnosisReport, String] {
       Ok(v) => v
       Err(e) => return Err(e)
     }
+    let consumer_target_verified = match tobj.get("target_verification") {
+      Some(String("verified")) => true
+      None | Some(String("unverified")) => false
+      _ => return Err("invalid target_verification: expected verified or unverified")
+    }
     let status_str = match req_str(tobj, "status") {
       Ok(v) => v
       Err(e) => return Err(e)
@@ -487,6 +529,7 @@ pub fn parse_report_json(text : String) -> Result[DiagnosisReport, String] {
     targets.push({
       target,
       consumer_cmd,
+      consumer_target_verified,
       status,
       detail,
       recovered_files,
@@ -506,12 +549,15 @@ pub fn parse_report_json(text : String) -> Result[DiagnosisReport, String] {
     schema_version,
     tool_version,
     diagnosis_mode,
+    search_strategy,
+    workspace_warnings,
     scope_note,
     module_name,
     module_version,
     zip_path,
     tree_path,
     consumer_path,
+    consumer_tree,
     original_zip_sha256,
     budget,
     repeat,
@@ -530,6 +576,13 @@ pub fn DiagnosisReport::render_markdown(self : DiagnosisReport) -> String {
   sb.write_string("# MoonPackTrace Diagnosis Report\n\n")
   sb.write_string("- **Module**: `" + self.module_name + "@" + self.module_version + "`\n")
   sb.write_string("- **Diagnosis Mode**: `" + self.diagnosis_mode + "`\n")
+  sb.write_string("- **Search strategy**: `" + self.search_strategy + "`\n")
+  if self.consumer_tree is Some(evidence) {
+    sb.write_string("- **Consumer tree SHA-256**: `" + evidence.sha256 + "`\n")
+  }
+  for warning in self.workspace_warnings {
+    sb.write_string("- **Workspace warning**: " + warning + "\n")
+  }
   sb.write_string("- **Original ZIP SHA-256**: `" + self.original_zip_sha256 + "`\n")
   sb.write_string("- **Missing Candidates**: " + self.missing_candidates.length().to_string() + "\n")
   sb.write_string("- **Content Drifted (not replaced)**: " + self.content_drifted_paths.length().to_string() + "\n")
@@ -554,6 +607,8 @@ pub fn DiagnosisReport::render_markdown(self : DiagnosisReport) -> String {
   for t in self.targets {
     sb.write_string("### Target `" + t.target + "` — `" + t.status.as_str() + "`\n")
     sb.write_string("- **Command**: `" + t.consumer_cmd + "`\n")
+    let verification = if t.consumer_target_verified { "verified" } else { "unverified" }
+    sb.write_string("- **Consumer target**: " + verification + "\n")
     sb.write_string("- **Detail**: " + t.detail + "\n")
     sb.write_string("- **Trials Used / Cold Installs**: " + t.trials_used.to_string() + " / " + t.cold_installs.to_string() + "\n")
     sb.write_string("- **Rollback Verified**: `" + t.rollback_verified.to_string() + "`\n")

@@ -1,6 +1,6 @@
 # MoonBit 2026 开发者黑客松（12月赛季）项目申报书
 
-> **仓库地址**：https://github.com/spring1219/moonpacktrace （公开版 `v0.2.0` @ `aa229e10`，GitHub Actions Linux CI 绿灯；终验第一轮 `v0.3.0` 候选待独立签收）
+> **仓库地址**：https://github.com/spring1219/moonpacktrace （已发布 `v0.3.0` @ `86b88501`，Linux/Windows CI 通过；`v0.4.0` 为终验候选）
 > **飞书申报表对应版**：[`docs/moonpacktrace_项目申报书.md`](docs/moonpacktrace_项目申报书.md) · **完整验收清单**：[`checklists/acceptance.md`](checklists/acceptance.md)
 
 ---
@@ -59,6 +59,10 @@ MoonBit 构建系统在安装注册表依赖时**不会执行依赖包的 `pre-b
 
 ---
 
+#### 4.3 终验候选搜索对照与其他归档
+
+`v0.4.0` 的默认搜索保留字典序，另提供以路径、未绑定符号和打包规则重排候选的 `guided`。同一预算下，`audit/frame` 两个目标的冷安装各从 35 降至 13，原 Typst 试验分别从 9 降至 8 和保持 8。相同输入和目标的恢复文件、补包摘要及撤回结论一致。 补审对照显示，无提示时两种策略同为 24 次冷安装，误导线索时 `guided` 从 24 增至 31 次。同一误导用例的搜索预算为 23 时，`ddmin` 三次均完成，`guided` 三次均耗尽。因此字典序仍为默认。另从 Mooncakes 真实归档复核 Moonspec 历史缺件，并在公开 `bobzhang/zip` 上做受控删件和独立复验。[完整对照记录](docs/december-validation.md)
+
 ### 5. 关键能力与负例门控矩阵
 
 公开版 `v0.2.0` 内置 **24 项自动化测试**（12 项纯逻辑核心单测 + 12 项真实 `moon` 进程端到端集成测试），逐项锁死全部正反例边界：
@@ -71,7 +75,8 @@ MoonBit 构建系统在安装注册表依赖时**不会执行依赖包的 `pre-b
 
 - **公开基线（`origin/main` @ `0a058d6a`，`v0.1.0`）**：GitHub Actions `ubuntu-latest` CI（[Run #47734538315](https://github.com/spring1219/moonpacktrace/actions/runs/47734538315)）一次全绿（19/19 通过 + Release CLI 构建）。
 - **公开二期（`v0.2.0`，`origin/main` @ `aa229e10`）**：在宿主 `MOON_REGISTRY_API=1` 条件下，Linux WSL Native（`moon 0.1.20261126`）与 Windows Native（`moon 0.1.20261119`）双平台均通过 `--deny-warn` 严格检查、**24/24** 全量测试、`src/core` `wasm-gc` **12/12** 与 Release CLI 构建；开源许可为 **Apache-2.0**，仓库零私人路径与缓存残留。
-- **终验第一轮（`v0.3.0` 候选）**：增加真实 `moon package` 的发布前门禁、JS 目标、原创跨目标演示、异地重放与 Linux/Windows CI 矩阵。门禁将恢复成功的原包判为不可发布（退出 `20`），可直接重放诊断报告。双平台独立验收以候选提交及回执为准。
+- **公开第一轮（`v0.3.0`，`86b88501`）**：增加真实 `moon package` 的发布前门禁、JS 目标、原创跨目标演示、异地重放与 Linux/Windows CI 矩阵。门禁将恢复成功的原包判为不可发布（退出 `20`），可直接重放诊断报告。双平台独立验收和 GitHub Actions 矩阵均已通过。
+- **终验第二轮（`v0.4.0` 候选）**：增加跨 OS 完整诊断签名、可选引导搜索、只读上游缓存、工作区隔离和真实归档验证。补审完善发布门禁的实际目标校验及消费树摘要，换用例须显式再验证。
 - **演示**：构建 CLI 后执行 `node examples/cross-target-demo/demo.mjs`。JS 能消费原包，`wasm-gc` 与 `native` 各漏一个不同文件，修正打包后所有目标通过。
 - **一键复现命令**：
   ```bash

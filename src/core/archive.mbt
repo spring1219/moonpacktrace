@@ -22,9 +22,13 @@ pub fn inspect_zip_bytes(zip_bytes : Bytes) -> Result[ZipSnapshot, String] {
   let archive = @zip.Archive::of_bytes(zip_bytes) catch {
     e => return Err("failed to decode zip archive: " + e.to_string())
   }
+  let members = archive.to_array()
+  if members.is_empty() {
+    return Err("ZIP archive has no entries")
+  }
   let entries : Map[String, Bytes] = Map([])
   let unsafe_paths : Array[String] = []
-  for m in archive.to_array() {
+  for m in members {
     let raw = m.path().to_string()
     if m.is_dir() {
       match normalize_rel_path(raw) {

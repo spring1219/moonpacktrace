@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { cpSync, mkdtempSync, readFileSync, readdirSync } from 'node:fs'
+import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -51,12 +51,20 @@ assert.match(run(['replay', '--report', join(diagnosed, 'report.json'), '--upstr
 console.log('diagnose/replay: each failing backend recovered its own file; JS passed on the original ZIP')
 
 const before = readdirSync(tree).sort()
+const mismatched = join(root, 'mismatched gate')
+assert.match(run([
+  'check-pack', '--tree', tree, '--consumer', consumer, '--target', 'wasm-gc',
+  '--consumer-cmd', 'moon run . --target js', '--out', mismatched,
+], 2), /differs from consumer command target/)
+assert(!existsSync(mismatched))
 const blocked = join(root, 'blocked gate')
 run(['check-pack', '--tree', tree, ...consumerOptions, '--out', blocked], 20)
 const packed = join(blocked, 'packed.zip')
 const blockedReport = loadJson(join(blocked, 'report.json'))
 assert.equal(blockedReport.pack_status, 'PACK_DEFECT_DIAGNOSED')
 assert.equal(blockedReport.pack_exit_code, 20)
+assert(blockedReport.targets.every(t => t.target_verification === 'verified'))
+assert.match(blockedReport.consumer_tree_sha256, /^[0-9a-f]{64}$/)
 assert.equal(blockedReport.original_zip_sha256, createHash('sha256').update(readFileSync(packed)).digest('hex'))
 assert(blockedReport.targets.every(t => t.trial_log.every(trial => trial.target_zip_fetches > 0)))
 assert.deepEqual(readdirSync(tree).sort(), before)
@@ -65,10 +73,12 @@ const moved = join(root, 'relocated inputs')
 cpSync(blocked, moved, { recursive: true })
 cpSync(tree, join(moved, 'library'), { recursive: true })
 cpSync(consumer, join(moved, 'consumer'), { recursive: true })
-assert.match(run([
+const replay = run([
   'replay', '--report', 'report.json', '--zip', 'packed.zip',
   '--tree', 'library', '--consumer', 'consumer', '--upstream', 'offline',
-], 0, moved), /REPLAY PASS/)
+], 0, moved)
+assert.match(replay, /REPLAY PASS/)
+assert.match(replay, /consumer_binding: matched/)
 console.log('check-pack: blocked the defective ZIP (20) and replayed it from relocated inputs')
 
 const healthy = join(root, 'healthy library')

@@ -241,13 +241,196 @@ fn target_suffix_clue(path : String) -> PackagingClue? {
 }
 
 ///|
+priv struct ConfigToken {
+  text : String
+  quoted : Bool
+}
+
+///|
+fn config_tokens(text : String) -> Array[ConfigToken] {
+  let tokens : Array[ConfigToken] = []
+  let chars = text.to_array()
+  let mut cursor = 0
+  while cursor < chars.length() {
+    let ch = chars[cursor]
+    if ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n' {
+      cursor = cursor + 1
+      continue
+    }
+    if ch == '/' && cursor + 1 < chars.length() && chars[cursor + 1] == '/' {
+      while cursor < chars.length() && chars[cursor] != '\n' {
+        cursor = cursor + 1
+      }
+      continue
+    }
+    if ch == '"' {
+      let value = StringBuilder()
+      cursor = cursor + 1
+      while cursor < chars.length() && chars[cursor] != '"' {
+        let c = chars[cursor]
+        value.write_char(c)
+        if c == '\\' && cursor + 1 < chars.length() {
+          cursor = cursor + 1
+          value.write_char(chars[cursor])
+        }
+        cursor = cursor + 1
+      }
+      cursor = cursor + 1
+      let raw = value.to_string()
+      let decoded = match (try Some(@json.parse("\"" + raw + "\"")) catch { _ => None }) {
+        Some(String(decoded)) => decoded
+        _ => raw
+      }
+      tokens.push({ text: decoded, quoted: true })
+      continue
+    }
+    if is_ident_char(ch) || ch == '-' {
+      let word = StringBuilder()
+      while cursor < chars.length() &&
+        (is_ident_char(chars[cursor]) || chars[cursor] == '-') {
+        word.write_char(chars[cursor])
+        cursor = cursor + 1
+      }
+      tokens.push({ text: word.to_string(), quoted: false })
+    } else {
+      tokens.push({ text: ch.to_string(), quoted: false })
+      cursor = cursor + 1
+    }
+  }
+  tokens
+}
+
+///|
+fn config_values(tokens : Array[ConfigToken], key : String, from? : Int = 0) -> Array[ConfigToken]? {
+  for i = from; i + 2 < tokens.length(); i = i + 1 {
+    if tokens[i].text != key || tokens[i + 1].quoted ||
+      (tokens[i + 1].text != "=" && tokens[i + 1].text != ":") {
+      continue
+    }
+    let start = tokens[i + 2]
+    if start.quoted {
+      return Some([start])
+    }
+    if start.text != "[" && start.text != "{" {
+      continue
+    }
+    let items : Array[ConfigToken] = []
+    let mut depth = 1
+    for j = i + 3; j < tokens.length(); j = j + 1 {
+      let token = tokens[j]
+      if !token.quoted {
+        match token.text {
+          "[" | "{" => depth = depth + 1
+          "]" | "}" => depth = depth - 1
+          _ => ()
+        }
+      }
+      if depth == 0 {
+        return Some(items)
+      }
+      items.push(token)
+    }
+  }
+  None
+}
+
+///|
+fn quoted_values(tokens : Array[ConfigToken]) -> Array[String] {
+  tokens.filter(token => token.quoted).map(token => token.text)
+}
+
+///|
+priv struct PackageClues {
+  file : String
+  directory : String
+  stubs : Array[String]
+  outputs : Array[String]
+  targets : Array[ConfigToken]
+}
+
+///|
+fn read_package_clues(file : String, text : String) -> PackageClues {
+  let tokens = config_tokens(text)
+  let stubs = config_values(tokens, "native-stub").unwrap_or(
+    config_values(tokens, "native_stub").unwrap_or([]),
+  )
+  let prebuild = config_values(tokens, "pre-build").unwrap_or(
+    config_values(tokens, "pre_build").unwrap_or([]),
+  )
+  let outputs : Array[String] = []
+  for i = 0; i + 2 < prebuild.length(); i = i + 1 {
+    if prebuild[i].text == "output" || prebuild[i].text == "outputs" {
+      for value in quoted_values(config_values(prebuild, prebuild[i].text, from=i).unwrap_or([])) {
+        if !outputs.contains(value) {
+          outputs.push(value)
+        }
+      }
+    }
+  }
+  {
+    file,
+    directory: parent_dir_of(file),
+    stubs: quoted_values(stubs),
+    outputs,
+    targets: config_values(tokens, "targets").unwrap_or([]),
+  }
+}
+
+///|
+fn scan_module_rules(
+  file : String,
+  tokens : Array[ConfigToken],
+  path : String,
+  clues : Array[PackagingClue],
+) -> Unit {
+  if config_values(tokens, "source") is Some(values) && values.get(0) is Some(source) &&
+    normalize_rel_path(source.text) is Ok(source_dir) {
+    clues.push({
+      path, clue_kind: "module_source", source_file: file, rule: source_dir,
+      note: if strip_dir_prefix(source_dir, path) is Some(_) {
+        "path is under the declared module source directory"
+      } else {
+        "path is outside the declared module source directory; auxiliary assets may still be packaged"
+      },
+    })
+  }
+  if config_values(tokens, "include") is Some(rules) {
+    let mut included = false
+    for rule in quoted_values(rules) {
+      let pattern = if rule.has_prefix("!") { rule[1:].to_owned() } else { rule }
+      if ignore_rule_matches(pattern, path) || path.has_prefix(pattern + "/") {
+        included = !rule.has_prefix("!")
+      }
+    }
+    if !included {
+      clues.push({
+        path, clue_kind: "module_include_omission", source_file: file, rule: "include",
+        note: "path is outside the legacy module include allowlist",
+      })
+    }
+  } else if config_values(tokens, "exclude") is Some(rules) {
+    if eval_ignore_file(quoted_values(rules).join("\n"), path) is Some(rule) {
+      clues.push({
+        path, clue_kind: "module_exclude", source_file: file, rule,
+        note: "path matches a legacy module exclude rule",
+      })
+    }
+  }
+}
+
+///|
 pub fn collect_packaging_clues(
   tree_files : Map[String, Bytes],
   target_paths : Array[String],
 ) -> Array[PackagingClue] {
   let clues : Array[PackagingClue] = []
   let ignore_files : Array[(String, String, String)] = []
-  let pkg_manifests : Array[(String, String, String)] = []
+  let pkg_manifests : Array[PackageClues] = []
+  let module_file = if tree_files.contains("moon.mod") { "moon.mod" } else { "moon.mod.json" }
+  let module_tokens = match tree_files.get(module_file) {
+    Some(bytes) => config_tokens(@utf8.decode_lossy(bytes[:]))
+    None => []
+  }
   let keys : Array[String] = []
   for k, _ in tree_files {
     keys.push(k)
@@ -260,7 +443,7 @@ pub fn collect_packaging_clues(
       ignore_files.push((k, parent_dir_of(k), text))
     } else if base == "moon.pkg" || base == "moon.pkg.json" {
       let text = @utf8.decode_lossy(tree_files[k][:])
-      pkg_manifests.push((k, parent_dir_of(k), text))
+      pkg_manifests.push(read_package_clues(k, text))
     }
   }
   let sorted_targets = target_paths.copy()
@@ -297,40 +480,28 @@ pub fn collect_packaging_clues(
           }
       }
     }
-    // 2. Check moon.pkg / moon.pkg.json pre-build & native-stub declarations
-    let base = basename_of(path)
-    for entry in pkg_manifests {
-      let pkg_file = entry.0
-      let pkg_dir = entry.1
-      let text = entry.2
-      match strip_dir_prefix(pkg_dir, path) {
-        None => ()
-        Some(rel_in_pkg) => {
-          let mentions_file = text.contains("\"" + rel_in_pkg + "\"") ||
-            text.contains("\"" + base + "\"")
-          if mentions_file {
-            if text.contains("pre-build") || text.contains("pre_build") {
-              clues.push({
-                path,
-                clue_kind: "pre_build_output",
-                source_file: pkg_file,
-                rule: "pre-build",
-                note: "clue: referenced in " +
-                pkg_file +
-                " alongside pre-build; moon does not execute pre-build steps for registry dependencies",
-              })
-            }
-            if text.contains("native-stub") || text.contains("native_stub") {
-              clues.push({
-                path,
-                clue_kind: "native_stub",
-                source_file: pkg_file,
-                rule: "native-stub",
-                note: "clue: referenced in " +
-                pkg_file +
-                " alongside native-stub declaration",
-              })
-            }
+    scan_module_rules(module_file, module_tokens, path, clues)
+    for pkg in pkg_manifests {
+      guard strip_dir_prefix(pkg.directory, path) is Some(relative) else { continue }
+      if pkg.outputs.contains(relative) || pkg.outputs.contains(path) {
+        clues.push({
+          path, clue_kind: "pre_build_output", source_file: pkg.file, rule: "pre-build",
+          note: "declared pre-build output; registry dependency builds do not run this step",
+        })
+      }
+      if pkg.stubs.contains(relative) || pkg.stubs.contains(path) {
+        clues.push({
+          path, clue_kind: "native_stub", source_file: pkg.file, rule: "native-stub",
+          note: "referenced in the package native-stub declaration",
+        })
+      }
+      if config_values(pkg.targets, relative) is Some(expressions) {
+        for name in quoted_values(expressions) {
+          if name == "native" || name == "js" || name == "wasm" || name == "wasm-gc" || name == "llvm" {
+            clues.push({
+              path, clue_kind: "package_target", source_file: pkg.file, rule: name,
+              note: "target named in the package file's conditional compilation expression",
+            })
           }
         }
       }

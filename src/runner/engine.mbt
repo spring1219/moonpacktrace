@@ -88,6 +88,7 @@ fn make_trial_record(
 async fn diagnose_single_target(
   cfg : RunConfig,
   target : String,
+  consumer_target_verified : Bool,
   work_root : String,
   port : Int,
   registry : LoopbackRegistry,
@@ -96,8 +97,12 @@ async fn diagnose_single_target(
   orig_zip_sha256 : String,
   patcher : @core.ZipPatcher,
   tree : ScannedTree,
+  consumer : ScannedTree,
   diff : @core.DiffReport,
   next_trial_id : Ref[Int],
+  index_snapshot : RegistryIndexSnapshot,
+  clues : Array[@core.PackagingClue],
+  guided : Bool,
 ) -> @core.TargetReport {
   let consumer_cmd = substitute_target(cfg.consumer_cmd_template, target)
   let log : Array[@core.TrialRecord] = []
@@ -122,6 +127,7 @@ async fn diagnose_single_target(
     {
       target,
       consumer_cmd,
+      consumer_target_verified,
       status,
       detail,
       recovered_files,
@@ -157,6 +163,7 @@ async fn diagnose_single_target(
   let mut orig_fail_count = 0
   let mut orig_exit = 0
   let mut orig_sig = ""
+  let mut orig_output = ""
   for _r = 0; _r < repeat; _r = _r + 1 {
     next_trial_id.val = next_trial_id.val + 1
     cold_installs = cold_installs + 1
@@ -168,9 +175,9 @@ async fn diagnose_single_target(
       manifest,
       orig_zip_bytes,
       orig_zip_sha256,
-      cfg.consumer_path,
+      consumer,
       consumer_cmd,
-      cfg.upstream_cache_dir,
+      index_snapshot,
       cfg.timeout_ms,
       cfg.keep_work,
       target~,
@@ -197,6 +204,7 @@ async fn diagnose_single_target(
       if orig_fail_count == 1 {
         orig_exit = res.exit_code
         orig_sig = res.signature
+        orig_output = res.stderr + "\n" + res.stdout
       } else if !@core.rollback_matches(orig_exit, orig_sig, res.exit_code, res.signature) {
         return make_report(
           @core.TargetStatus::FlakyOracle,
@@ -298,9 +306,9 @@ async fn diagnose_single_target(
       manifest,
       full_zip_bytes,
       full_zip_sha256,
-      cfg.consumer_path,
+      consumer,
       consumer_cmd,
-      cfg.upstream_cache_dir,
+      index_snapshot,
       cfg.timeout_ms,
       cfg.keep_work,
       target~,
@@ -369,7 +377,12 @@ async fn diagnose_single_target(
   }
 
   // Stage 3: Delta-debugging reduction under strict trial budget
-  let ddmin = @core.DdminState::new(search_pool, cfg.budget)
+  let candidates = if guided {
+    @core.rank_candidates(search_pool, tree.files, clues, target, orig_output)
+  } else {
+    search_pool
+  }
+  let ddmin = @core.DdminState::new(candidates, cfg.budget, preserve_order=guided)
   let mut reduced_subset : Array[String] = []
   while true {
     match ddmin.next_step() {
@@ -407,9 +420,9 @@ async fn diagnose_single_target(
           manifest,
           pbytes,
           psha,
-          cfg.consumer_path,
+          consumer,
           consumer_cmd,
-          cfg.upstream_cache_dir,
+          index_snapshot,
           cfg.timeout_ms,
           cfg.keep_work,
           target~,
@@ -492,9 +505,9 @@ async fn diagnose_single_target(
       manifest,
       rec_zip_bytes,
       rec_zip_sha256,
-      cfg.consumer_path,
+      consumer,
       consumer_cmd,
-      cfg.upstream_cache_dir,
+      index_snapshot,
       cfg.timeout_ms,
       cfg.keep_work,
       target~,
@@ -542,9 +555,9 @@ async fn diagnose_single_target(
     manifest,
     orig_zip_bytes,
     orig_zip_sha256,
-    cfg.consumer_path,
+    consumer,
     consumer_cmd,
-    cfg.upstream_cache_dir,
+    index_snapshot,
     cfg.timeout_ms,
     cfg.keep_work,
     target~,
@@ -653,7 +666,11 @@ async fn create_work_root(
 ///|
 pub async fn run_diagnose(
   cfg : RunConfig,
+  guided? : Bool = false,
 ) -> Result[@core.DiagnosisReport, String] {
+  if validate_consumer_targets(cfg, require_verified=false) is Err(e) {
+    return Err(e)
+  }
   let orig_zip_bytes = (@fs.read_file(cfg.zip_path) catch {
     e => return Err("failed to read zip '" + cfg.zip_path + "': " + e.to_string())
   }).binary()
@@ -665,7 +682,7 @@ pub async fn run_diagnose(
     Ok(t) => t
     Err(e) => return Err(e)
   }
-  match diagnose_archive(cfg, orig_zip_bytes, zip_snap, tree) {
+  match diagnose_archive(cfg, orig_zip_bytes, zip_snap, tree, guided~) {
     Err(e) => Err(e)
     Ok(report) => match write_report_outputs(cfg.out_dir, report) {
       Ok(_) => Ok(report)
@@ -680,6 +697,7 @@ async fn diagnose_archive(
   orig_zip_bytes : Bytes,
   zip_snap : @core.ZipSnapshot,
   tree : ScannedTree,
+  guided~ : Bool,
 ) -> Result[@core.DiagnosisReport, String] {
   let manifest = match @core.extract_manifest_from_zip(zip_snap) {
     Ok(m) => m
@@ -703,21 +721,32 @@ async fn diagnose_archive(
     clue_targets.push(p)
   }
   let all_clues = @core.collect_packaging_clues(tree.files, clue_targets)
+  let workspace_warnings : Array[String] = []
+  if tree.files.keys().any(path => path == "moon.work" || path.has_suffix("/moon.work")) ||
+    has_workspace_manifest(cfg.tree_path) {
+    workspace_warnings.push("source tree has a moon.work workspace; workspace builds can mask missing registry files")
+  }
+  if has_workspace_manifest(cfg.consumer_path) {
+    workspace_warnings.push("consumer is in a moon.work workspace; isolated trials use registry dependencies")
+  }
   let diag_mode = if cfg.allow_drift_replace {
     "missing-or-drifted"
   } else {
     "missing-only"
   }
   let base_report : @core.DiagnosisReport = {
-    schema_version: "1.1",
+    schema_version: "1.2",
     tool_version: @core.tool_version,
     diagnosis_mode: diag_mode,
+    search_strategy: if guided { "guided" } else { "ddmin" },
+    workspace_warnings,
     scope_note: scope_disclaimer,
     module_name: manifest.name,
     module_version: manifest.version,
     zip_path: cfg.zip_path,
     tree_path: cfg.tree_path,
     consumer_path: cfg.consumer_path,
+    consumer_tree: None,
     original_zip_sha256: zip_snap.sha256,
     budget: cfg.budget,
     repeat: cfg.repeat,
@@ -733,6 +762,7 @@ async fn diagnose_archive(
       base_report.targets.push({
         target,
         consumer_cmd: substitute_target(cfg.consumer_cmd_template, target),
+        consumer_target_verified: false,
         status: @core.TargetStatus::UnsafePathRejected,
         detail: "unsafe path detected in archive or source tree; aborting without reading escaped files",
         recovered_files: [],
@@ -749,6 +779,14 @@ async fn diagnose_archive(
       })
     }
     return Ok(base_report)
+  }
+  let consumer = match read_consumer_tree(cfg.consumer_path) {
+    Ok(snapshot) => snapshot
+    Err(e) => return Err(e)
+  }
+  let base_report = {
+    ..base_report,
+    consumer_tree: Some(@core.ConsumerTreeEvidence::from_bytes(consumer.files, consumer.directories)),
   }
   let work_root = match create_work_root(cfg.work_dir, cfg.out_dir, "moonpacktrace-") {
     Ok(w) => w
@@ -771,6 +809,7 @@ async fn diagnose_archive(
   }
   let port = server.addr.port()
   let patcher = @core.ZipPatcher::new(zip_snap)
+  let index_snapshot = prepare_registry_index(cfg.upstream_cache_dir, consumer.files, manifest, owner, pkg)
   let next_trial_id : Ref[Int] = { val: 0 }
   let targets_out : Array[@core.TargetReport] = []
   let run_err = try {
@@ -784,6 +823,7 @@ async fn diagnose_archive(
         let rep = diagnose_single_target(
           cfg,
           target,
+          is_standard_moon_cmd(substitute_target(cfg.consumer_cmd_template, target)),
           work_root,
           port,
           registry,
@@ -792,8 +832,12 @@ async fn diagnose_archive(
           zip_snap.sha256,
           patcher,
           tree,
+          consumer,
           diff,
           next_trial_id,
+          index_snapshot,
+          all_clues,
+          guided,
         )
         targets_out.push(rep)
       }
@@ -860,23 +904,45 @@ async fn write_report_outputs(
 }
 
 ///|
+fn matches_replay_failure(record : @core.TargetReport, trial : TrialOutcome) -> Bool {
+  let original = record.original_error_signature
+  @core.rollback_matches(record.original_exit_code, original, trial.exit_code, trial.signature) ||
+  trial.legacy_signatures.any(signature =>
+    @core.rollback_matches(record.original_exit_code, original, trial.exit_code, signature),
+  )
+}
+
 ///|
-pub fn is_standard_moon_cmd(cmd : String) -> Bool {
-  if cmd.contains("\n") || cmd.contains("\r") || cmd.contains("\u{0000}") {
-    return false
+fn replay_trial_summary(trial : TrialOutcome, paths : Array[String]) -> String {
+  let diagnostic = if trial.infra_error.is_empty() { trial.signature } else { trial.infra_error }
+  let summary = StringBuilder()
+  summary.write_string("exit=" + trial.exit_code.to_string())
+  let parts : Array[String] = []
+  for text in [diagnostic, trial.stdout] {
+    let mut added = 0
+    for line in @core.normalize_diagnostic(text, paths).split("\n") {
+      let line = line.to_owned()
+      if line.is_empty() || line.has_prefix("exit=") || parts.contains(line) {
+        continue
+      }
+      parts.push(line)
+      added = added + 1
+      if added == 3 {
+        break
+      }
+    }
   }
-  if has_unquoted_shell_ops(cmd) || cmd.contains("$") || cmd.contains("`") {
-    return false
+  for i = 0; i < parts.length(); i = i + 1 {
+    let chars = parts[i].to_array()
+    summary.write_string(if i == 0 { " · " } else { " / " })
+    for j = 0; j < chars.length() && j < 160; j = j + 1 {
+      summary.write_char(chars[j])
+    }
+    if chars.length() > 160 {
+      summary.write_string("…")
+    }
   }
-  let tokens = parse_command_argv(cmd)
-  if tokens.length() < 2 {
-    return false
-  }
-  let prog = tokens[0]
-  let sub = tokens[1]
-  let prog_ok = prog == "moon" || prog == "moon.exe"
-  let sub_ok = sub == "run" || sub == "test" || sub == "check" || sub == "build"
-  prog_ok && sub_ok
+  summary.to_string()
 }
 
 ///|
@@ -891,6 +957,7 @@ pub async fn run_replay(
   zip_override? : String,
   tree_override? : String,
   consumer_override? : String,
+  allow_consumer_change? : Bool = false,
 ) -> (Int, String) {
   let report_text = @fs.read_file(report_path).text() catch {
     e => return (2, "replay failed: cannot read report: " + e.to_string())
@@ -900,17 +967,18 @@ pub async fn run_replay(
     Err(e) => return (2, "replay failed: invalid report JSON: " + e)
   }
   for t in report.targets {
-    if t.status == @core.TargetStatus::Recovered &&
-      !trust_report_cmd &&
-      !is_standard_moon_cmd(t.consumer_cmd) {
-      return (
-        2,
-        "replay refused untrusted custom consumer_cmd '" +
-        t.consumer_cmd +
-        "' (pass --trust-report-cmd only if you trust this report)",
-      )
+    if t.status != @core.TargetStatus::Recovered {
+      continue
+    }
+    match validate_consumer_command(t.consumer_cmd, t.target) {
+      Err(e) => return (2, "replay rejected: " + e)
+      Ok(false) if !trust_report_cmd =>
+        return (2, "replay refused untrusted custom consumer_cmd '" + t.consumer_cmd + "' (pass --trust-report-cmd only if you trust this report)")
+      _ => ()
     }
   }
+  let legacy_replay = report.tool_version == "0.3.0" ||
+    report.tool_version == "0.2.0" || report.tool_version == "0.1.0"
   let zip_path = zip_override.unwrap_or(report.zip_path)
   let tree_path = tree_override.unwrap_or(report.tree_path)
   let consumer_path = consumer_override.unwrap_or(report.consumer_path)
@@ -957,6 +1025,27 @@ pub async fn run_replay(
   if !tree.unsafe_paths.is_empty() {
     return (15, "replay rejected: source tree contains unsafe paths")
   }
+  let consumer = match read_consumer_tree(consumer_path) {
+    Ok(snapshot) => snapshot
+    Err(e) => return (2, "replay failed: " + e)
+  }
+  let current_evidence = @core.ConsumerTreeEvidence::from_bytes(consumer.files, consumer.directories)
+  let changed_consumer = match report.consumer_tree {
+    Some(recorded) => {
+      let different = recorded.sha256 != current_evidence.sha256
+      if different && !allow_consumer_change {
+        return (2, "replay rejected: consumer tree SHA-256 mismatch (consumer_binding: changed; expected " + recorded.sha256 + ", got " + current_evidence.sha256 + "). Use --allow-consumer-change to revalidate a different consumer case.")
+      }
+      different
+    }
+    None => {
+      if report.schema_version == "1.2" &&
+        report.targets.any(target => target.status == @core.TargetStatus::Recovered) {
+        return (2, "replay rejected: report is missing consumer tree evidence")
+      }
+      false
+    }
+  }
   let repeat = match repeat_override {
     Some(r) => if r < 1 { 1 } else { r }
     None => if report.repeat < 1 { 1 } else { report.repeat }
@@ -983,9 +1072,26 @@ pub async fn run_replay(
   let port = server.addr.port()
   let next_trial_id : Ref[Int] = { val: 0 }
   let patcher = @core.ZipPatcher::new(zip_snap)
+  let index_snapshot = prepare_registry_index(upstream_cache_dir, consumer.files, manifest, owner, pkg)
   let mut all_ok = true
   let mut verified_targets = 0
   let details : Array[String] = []
+  let redact_paths = [consumer.root_real, tree.root_real, work_root]
+  for path in [zip_path, report_path] {
+    if @path.Path(path).is_absolute() {
+      redact_paths.push(path)
+    }
+  }
+  if report.consumer_tree is None {
+    details.push("consumer_binding: unbound (legacy report; the original consumer bytes are unknown)")
+  } else if changed_consumer {
+    details.push("consumer_binding: changed (SHA-256 " + current_evidence.sha256 + ")")
+  } else {
+    details.push("consumer_binding: matched (SHA-256 " + current_evidence.sha256 + ")")
+  }
+  if has_workspace_manifest(tree_path) || has_workspace_manifest(consumer_path) {
+    details.push("workspace warning: moon.work detected; replay uses isolated registry dependencies")
+  }
   let exec_err = try {
     @async.with_task_group(async fn(group) {
       group.spawn_bg(no_wait=true, allow_failure=true, async fn() {
@@ -999,6 +1105,9 @@ pub async fn run_replay(
             t.target + ": skipped (recorded status=" + t.status.as_str() + ")",
           )
           continue
+        }
+        if !is_standard_moon_cmd(t.consumer_cmd) {
+          details.push(t.target + ": consumer target is unverified for this custom command")
         }
         if t.recovered_files.is_empty() && t.replaced_drifted_files.is_empty() {
           all_ok = false
@@ -1069,26 +1178,23 @@ pub async fn run_replay(
           manifest,
           orig_bytes,
           actual_orig_sha,
-          consumer_path,
+          consumer,
           t.consumer_cmd,
-          upstream_cache_dir,
+          index_snapshot,
           timeout_ms,
           false,
           target=t.target,
+          legacy_replay~,
         )
         if !o1.infra_error.is_empty() ||
           o1.passed ||
-          !@core.rollback_matches(
-            t.original_exit_code,
-            t.original_error_signature,
-            o1.exit_code,
-            o1.signature,
-          ) {
+          (!changed_consumer && !matches_replay_failure(t, o1)) {
           all_ok = false
           details.push(
             t.target +
-            ": FAIL (original ZIP did not reproduce recorded failure: " +
-            o1.infra_error +
+            ": FAIL (" +
+            (if changed_consumer { "original ZIP did not fail the new consumer case" } else { "original ZIP did not reproduce recorded failure" }) +
+            "; " + replay_trial_summary(o1, redact_paths) +
             ")",
           )
           continue
@@ -1105,9 +1211,9 @@ pub async fn run_replay(
             manifest,
             rec_bytes,
             rec_sha,
-            consumer_path,
+            consumer,
             t.consumer_cmd,
-            upstream_cache_dir,
+            index_snapshot,
             timeout_ms,
             false,
             target=t.target,
@@ -1116,8 +1222,8 @@ pub async fn run_replay(
             patch_ok = false
             details.push(
               t.target +
-              ": FAIL (recovered ZIP did not pass replay: " +
-              pr.infra_error +
+              ": FAIL (recovered ZIP did not pass: " +
+              replay_trial_summary(pr, redact_paths) +
               ")",
             )
             break
@@ -1137,24 +1243,23 @@ pub async fn run_replay(
           manifest,
           orig_bytes,
           actual_orig_sha,
-          consumer_path,
+          consumer,
           t.consumer_cmd,
-          upstream_cache_dir,
+          index_snapshot,
           timeout_ms,
           false,
           target=t.target,
+          legacy_replay~,
         )
-        if !rb.infra_error.is_empty() ||
-          rb.passed ||
-          !@core.rollback_matches(
-            t.original_exit_code,
-            t.original_error_signature,
-            rb.exit_code,
-            rb.signature,
-          ) {
+        let rollback_same = if changed_consumer {
+          @core.rollback_matches(o1.exit_code, o1.signature, rb.exit_code, rb.signature)
+        } else {
+          matches_replay_failure(t, rb)
+        }
+        if !rb.infra_error.is_empty() || rb.passed || !rollback_same {
           all_ok = false
           details.push(
-            t.target + ": FAIL (rollback did not reproduce recorded failure)",
+            t.target + ": FAIL (rollback failure fingerprint did not match: " + replay_trial_summary(rb, redact_paths) + ")",
           )
           continue
         }
@@ -1184,7 +1289,8 @@ pub async fn run_replay(
     return (2, "replay failed: report contains no RECOVERED targets to replay")
   }
   let sb = StringBuilder()
-  sb.write_string(if all_ok { "REPLAY PASS\n" } else { "REPLAY FAIL\n" })
+  sb.write_string(if changed_consumer { "REVALIDATION" } else { "REPLAY" })
+  sb.write_string(if all_ok { " PASS\n" } else { " FAIL\n" })
   for d in details {
     sb.write_string("  - " + d + "\n")
   }

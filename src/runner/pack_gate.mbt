@@ -37,24 +37,22 @@ async fn package_snapshot(
 ) -> Result[Bytes, String] {
   try {
     let source = join_path(work_root, "source")
-    @fs.mkdir(source)
+    write_tree_snapshot(tree, source)
     // The packager inspects parent Git ignore rules up to the nearest .git.
     @fs.mkdir(join_path(source, ".git"))
-    for path, bytes in tree.files {
-      let file = @path.Path(join_path(source, path))
-      @fs.mkdir(file.dirname().to_string(), recursive=true, allow_exist=true)
-      @fs.write_file(file.to_string(), bytes, create_mode=CreateNew)
-    }
     let build = join_path(work_root, "build")
     let tmp = join_path(work_root, "tmp")
     @fs.mkdir(tmp)
+    let (extra_env, inherit_env) = isolated_workspace_env(Map([
+      ("TEMP", tmp), ("TMP", tmp), ("TMPDIR", tmp),
+    ]))
     let (code, stdout, stderr) = @async.with_timeout(timeout_ms, async fn() {
       @process.collect_output(
         "moon",
         ["package", "--target-dir", build],
         cwd=source,
-        extra_env=Map([("TEMP", tmp), ("TMP", tmp), ("TMPDIR", tmp)]),
-        inherit_env=true,
+        extra_env~,
+        inherit_env~,
         no_console_window=true,
       )
     })
@@ -113,7 +111,11 @@ async fn export_pack_outputs(
 ///|
 pub async fn run_check_pack(
   cfg : RunConfig,
+  guided? : Bool = false,
 ) -> Result[@core.DiagnosisReport, (Int32, String)] {
+  if validate_consumer_targets(cfg, require_verified=true) is Err(e) {
+    return Err((2, e))
+  }
   let tree = match scan_source_tree(cfg.tree_path) {
     Ok(tree) => tree
     Err(e) => return Err((2, e))
@@ -156,7 +158,7 @@ pub async fn run_check_pack(
         (2, "could not create isolated pack workspace: " + e.to_string()),
       )
   }
-  let result = check_packed_snapshot(cfg, tree, consumer, work_root, out_dir)
+  let result = check_packed_snapshot(cfg, tree, consumer, work_root, out_dir, guided~)
   if !cfg.keep_work {
     safe_rmdir(work_root)
   }
@@ -170,6 +172,7 @@ async fn check_packed_snapshot(
   consumer : String,
   work_root : String,
   out_dir : String,
+  guided~ : Bool,
 ) -> Result[@core.DiagnosisReport, (Int32, String)] {
   let bytes = match package_snapshot(tree, work_root, cfg.timeout_ms) {
     Ok(bytes) => bytes
@@ -190,7 +193,7 @@ async fn check_packed_snapshot(
     out_dir,
     work_dir: Some(work_root),
   }
-  match diagnose_archive(cfg, bytes, zip, tree) {
+  match diagnose_archive(cfg, bytes, zip, tree, guided~) {
     Err(e) => Err((2, e))
     Ok(report) =>
       match export_pack_outputs(out_dir, bytes, report) {

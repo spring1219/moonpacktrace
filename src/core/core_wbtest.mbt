@@ -290,12 +290,15 @@ test "report json roundtrip preserves fields" {
     schema_version: "1.1",
     tool_version: "0.2.0",
     diagnosis_mode: "missing-or-drifted",
+    search_strategy: "guided",
+    workspace_warnings: ["Example workspace warning"],
     scope_note: "fixed case only",
     module_name: "demo/pkg",
     module_version: "0.1.0",
     zip_path: "pkg.zip",
     tree_path: "tree",
     consumer_path: "consumer",
+    consumer_tree: Some(ConsumerTreeEvidence::from_bytes(Map([("check.mbt", b"example")]), Map([]))),
     original_zip_sha256: "abc123",
     budget: 40,
     repeat: 2,
@@ -316,6 +319,7 @@ test "report json roundtrip preserves fields" {
       {
         target: "wasm-gc",
         consumer_cmd: "moon run . --target wasm-gc",
+        consumer_target_verified: true,
         status: Recovered,
         detail: "ok",
         recovered_files: ["a.mbt", "b.mbt"],
@@ -413,4 +417,66 @@ test "reused ZIP members preserve STORE bytes across replacement and restoration
     (replaced, replaced_sha),
   )
   assert_eq(patcher.build([("b.mbt", b"add")], []).unwrap(), (restored, restored_sha))
+}
+
+///|
+test "cross-platform fingerprints normalize the complete temporary path" {
+  let linux = "Error: <TMP>/.mooncakes/demo/test/source/file name.mbt:3:1: unknown symbol\\literal\n"
+  let windows = "Error: C:\\Temp\\trial/.mooncakes\\demo\\test\\source\\file name.mbt:3:1: unknown symbol\\literal\r\n"
+  let windows_paths = ["C:\\Temp\\trial"]
+  let linux_sig = extract_error_signature(255, "", linux, [])
+  assert_eq(normalize_diagnostic(linux, []), linux.trim().to_owned())
+  assert_eq(extract_error_signature(255, "", windows, windows_paths), linux_sig)
+  let old_windows = legacy_error_signatures(255, "", windows, windows_paths)[0]
+  assert_true(legacy_error_signatures(255, "", linux, []).contains(old_windows))
+  assert_false(
+    legacy_error_signatures(255, "", linux + "different final error", []).contains(old_windows),
+  )
+}
+
+///|
+test "guided order combines observed declarations, paths and target metadata" {
+  let files : Map[String, Bytes] = Map([
+    ("a_decoy.mbt", b"fn unrelated() -> Int { 0 }"),
+    ("mid.c", b"int backend_data;"),
+    ("z_helper.mbt", b"pub fn absent_symbol() -> Int { 9 }"),
+  ])
+  let candidates = ["a_decoy.mbt", "mid.c", "z_helper.mbt"]
+  let ranked = rank_candidates(candidates, files, [], "wasm-gc", "The value identifier absent_symbol is unbound.")
+  assert_eq(ranked, ["z_helper.mbt", "a_decoy.mbt", "mid.c"])
+  assert_eq(DdminState::new(ranked, 8, preserve_order=true).current_subset(), ranked)
+  assert_eq(DdminState::new(ranked, 8).current_subset(), candidates)
+  assert_eq(rank_candidates(candidates, files, [], "native", "input <TMP>/mid.c missing")[0], "mid.c")
+}
+
+///|
+test "JSON and DSL module clues distinguish paths, outputs, inputs and target declarations" {
+  let pkg = b"options(targets: { \"feature.mbt\": [\"js\"] }, \"pre-build\": [{\"input\": \"keep.txt\", \"output\": [\"generated.mbt\"]}], \"native-stub\": [\"stub.c\"])"
+  let values : Map[String, Bytes] = Map([
+    ("moon.mod.json", b"{\"source\":\"lib\",\"exclude\":[\"lib/*.c\"]}"),
+    ("lib/moon.pkg", pkg),
+  ])
+  let paths = ["lib/feature.mbt", "lib/generated.mbt", "lib/stub.c", "lib/keep.txt"]
+  let clues = collect_packaging_clues(values, paths)
+  assert_true(clues.any(c => c.path == "lib/stub.c" && c.clue_kind == "module_exclude"))
+  assert_true(clues.any(c => c.path == "lib/feature.mbt" && c.clue_kind == "package_target" && c.rule == "js"))
+  assert_true(clues.any(c => c.path == "lib/generated.mbt" && c.clue_kind == "pre_build_output"))
+  assert_false(clues.any(c => c.path == "lib/keep.txt" && c.clue_kind == "pre_build_output"))
+  values["moon.mod"] = b"source = \"lib\"\ninclude = [\"lib/\", \"!lib/keep.txt\"]\n"
+  let dsl = collect_packaging_clues(values, paths)
+  assert_true(dsl.any(c => c.path == "lib/keep.txt" && c.clue_kind == "module_include_omission"))
+  assert_false(dsl.any(c => c.path == "lib/generated.mbt" && c.clue_kind == "module_include_omission"))
+  assert_true(dsl.any(c => c.path == "lib/generated.mbt" && c.clue_kind == "module_source" && c.rule == "lib"))
+}
+
+///|
+test "ZIP rejects empty and truncated input and compares newline bytes exactly" {
+  let (empty, _) = build_zip_from_entries([]).unwrap()
+  assert_true(inspect_zip_bytes(empty) is Err(_))
+  assert_true(inspect_zip_bytes(b"") is Err(_))
+  let (bytes, _) = build_zip_from_entries([("a.mbt", b"line\r\n")]).unwrap()
+  assert_true(inspect_zip_bytes(bytes[:bytes.length() - 8].to_owned()) is Err(_))
+  assert_true(inspect_zip_bytes(b"not an archive") is Err(_))
+  let diff = compute_tree_diff(inspect_zip_bytes(bytes).unwrap(), Map([("a.mbt", b"line\n")]), [], [])
+  assert_eq(diff.content_drifted_paths, ["a.mbt"])
 }
