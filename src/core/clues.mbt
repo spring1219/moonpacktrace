@@ -4,6 +4,7 @@ pub(all) struct PackagingClue {
   path : String
   clue_kind : String
   source_file : String
+  line : Int32?
   rule : String
   note : String
 }
@@ -185,28 +186,36 @@ fn ignore_rule_matches(rule_raw : String, rel_path : String) -> Bool {
 }
 
 ///|
-fn eval_ignore_file(ignore_text : String, rel_path : String) -> String? {
-  let mut matched_rule : String? = None
-  for raw in ignore_text.split("\n") {
-    let line = raw.trim().to_owned()
-    if line.is_empty() || line.has_prefix("#") {
+fn read_ignore_rules(text : String) -> Array[ConfigToken] {
+  let rules : Array[ConfigToken] = []
+  let mut line = 0
+  for raw in text.split("\n") {
+    line += 1
+    rules.push({ text: raw.trim().to_owned(), quoted: false, line, })
+  }
+  rules
+}
+
+///|
+fn eval_ignore_rules(
+  rules : Array[ConfigToken],
+  rel_path : String,
+) -> ConfigToken? {
+  let mut matched : ConfigToken? = None
+  for token in rules {
+    let rule = token.text.trim().to_owned()
+    if rule.is_empty() || rule.has_prefix("#") {
       continue
     }
-    if line.has_prefix("!") {
-      let chars = line.to_array()
-      let sb = StringBuilder()
-      for i = 1; i < chars.length(); i = i + 1 {
-        sb.write_char(chars[i])
+    if rule.has_prefix("!") {
+      if ignore_rule_matches(rule[1:].to_owned(), rel_path) {
+        matched = None
       }
-      let neg_rule = sb.to_string()
-      if !neg_rule.is_empty() && ignore_rule_matches(neg_rule, rel_path) {
-        matched_rule = None
-      }
-    } else if ignore_rule_matches(line, rel_path) {
-      matched_rule = Some(line)
+    } else if ignore_rule_matches(rule, rel_path) {
+      matched = Some({ ..token, text: rule, })
     }
   }
-  matched_rule
+  matched
 }
 
 ///|
@@ -216,6 +225,7 @@ fn target_suffix_clue(path : String) -> PackagingClue? {
       path,
       clue_kind: "target_specific_file",
       source_file: path,
+      line: None,
       rule: "native/C file suffix",
       note: "clue: native/C-related file; single-target wasm-gc checks may not exercise it",
     })
@@ -224,6 +234,7 @@ fn target_suffix_clue(path : String) -> PackagingClue? {
       path,
       clue_kind: "target_specific_file",
       source_file: path,
+      line: None,
       rule: "wasm target suffix",
       note: "clue: wasm-specific file; native-only checks may not exercise it",
     })
@@ -232,6 +243,7 @@ fn target_suffix_clue(path : String) -> PackagingClue? {
       path,
       clue_kind: "target_specific_file",
       source_file: path,
+      line: None,
       rule: "js target suffix",
       note: "clue: js-specific file; non-js target checks may not exercise it",
     })
@@ -244,6 +256,7 @@ fn target_suffix_clue(path : String) -> PackagingClue? {
 priv struct ConfigToken {
   text : String
   quoted : Bool
+  line : Int32
 }
 
 ///|
@@ -251,9 +264,13 @@ fn config_tokens(text : String) -> Array[ConfigToken] {
   let tokens : Array[ConfigToken] = []
   let chars = text.to_array()
   let mut cursor = 0
+  let mut line = 1
   while cursor < chars.length() {
     let ch = chars[cursor]
     if ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n' {
+      if ch == '\n' {
+        line += 1
+      }
       cursor = cursor + 1
       continue
     }
@@ -265,6 +282,7 @@ fn config_tokens(text : String) -> Array[ConfigToken] {
     }
     if ch == '"' {
       let value = StringBuilder()
+      let start_line = line
       cursor = cursor + 1
       while cursor < chars.length() && chars[cursor] != '"' {
         let c = chars[cursor]
@@ -272,6 +290,9 @@ fn config_tokens(text : String) -> Array[ConfigToken] {
         if c == '\\' && cursor + 1 < chars.length() {
           cursor = cursor + 1
           value.write_char(chars[cursor])
+        }
+        if chars[cursor] == '\n' {
+          line += 1
         }
         cursor = cursor + 1
       }
@@ -281,7 +302,7 @@ fn config_tokens(text : String) -> Array[ConfigToken] {
         Some(String(decoded)) => decoded
         _ => raw
       }
-      tokens.push({ text: decoded, quoted: true })
+      tokens.push({ text: decoded, quoted: true, line: start_line, })
       continue
     }
     if is_ident_char(ch) || ch == '-' {
@@ -291,9 +312,9 @@ fn config_tokens(text : String) -> Array[ConfigToken] {
         word.write_char(chars[cursor])
         cursor = cursor + 1
       }
-      tokens.push({ text: word.to_string(), quoted: false })
+      tokens.push({ text: word.to_string(), quoted: false, line, })
     } else {
-      tokens.push({ text: ch.to_string(), quoted: false })
+      tokens.push({ text: ch.to_string(), quoted: false, line, })
       cursor = cursor + 1
     }
   }
@@ -301,68 +322,92 @@ fn config_tokens(text : String) -> Array[ConfigToken] {
 }
 
 ///|
-fn config_values(tokens : Array[ConfigToken], key : String, from? : Int = 0) -> Array[ConfigToken]? {
-  for i = from; i + 2 < tokens.length(); i = i + 1 {
-    if tokens[i].text != key || tokens[i + 1].quoted ||
-      (tokens[i + 1].text != "=" && tokens[i + 1].text != ":") {
-      continue
-    }
-    let start = tokens[i + 2]
-    if start.quoted {
-      return Some([start])
-    }
-    if start.text != "[" && start.text != "{" {
-      continue
-    }
-    let items : Array[ConfigToken] = []
-    let mut depth = 1
-    for j = i + 3; j < tokens.length(); j = j + 1 {
-      let token = tokens[j]
-      if !token.quoted {
-        match token.text {
-          "[" | "{" => depth = depth + 1
-          "]" | "}" => depth = depth - 1
-          _ => ()
-        }
+priv struct ConfigField {
+  key : ConfigToken
+  values : Array[ConfigToken]
+}
+
+///|
+fn config_field_at(tokens : Array[ConfigToken], i : Int32) -> ConfigField? {
+  let key = tokens[i]
+  let sep = tokens[i + 1]
+  let start = tokens[i + 2]
+  if sep.quoted || (sep.text != "=" && sep.text != ":") {
+    return None
+  }
+  if start.quoted {
+    return Some({ key, values: [start], })
+  }
+  if start.text != "[" && start.text != "{" {
+    return None
+  }
+  let items : Array[ConfigToken] = []
+  let mut depth = 1
+  for j = i + 3; j < tokens.length(); j = j + 1 {
+    let token = tokens[j]
+    if !token.quoted {
+      match token.text {
+        "[" | "{" => depth += 1
+        "]" | "}" => depth -= 1
+        _ => ()
       }
-      if depth == 0 {
-        return Some(items)
-      }
-      items.push(token)
+    }
+    if depth == 0 {
+      return Some({ key, values: items, })
+    }
+    items.push(token)
+  }
+  None
+}
+
+///|
+fn config_field(tokens : Array[ConfigToken], key : String) -> ConfigField? {
+  for i = 0; i + 2 < tokens.length(); i = i + 1 {
+    if tokens[i].text == key && config_field_at(tokens, i) is Some(field) {
+      return Some(field)
     }
   }
   None
 }
 
 ///|
-fn quoted_values(tokens : Array[ConfigToken]) -> Array[String] {
-  tokens.filter(token => token.quoted).map(token => token.text)
+fn config_values(
+  tokens : Array[ConfigToken],
+  key : String,
+) -> Array[ConfigToken] {
+  match config_field(tokens, key) {
+    Some(field) => field.values
+    None => []
+  }
 }
 
 ///|
 priv struct PackageClues {
   file : String
   directory : String
-  stubs : Array[String]
-  outputs : Array[String]
+  stubs : Array[ConfigToken]
+  outputs : Array[ConfigToken]
   targets : Array[ConfigToken]
 }
 
 ///|
 fn read_package_clues(file : String, text : String) -> PackageClues {
   let tokens = config_tokens(text)
-  let stubs = config_values(tokens, "native-stub").unwrap_or(
-    config_values(tokens, "native_stub").unwrap_or([]),
-  )
-  let prebuild = config_values(tokens, "pre-build").unwrap_or(
-    config_values(tokens, "pre_build").unwrap_or([]),
-  )
-  let outputs : Array[String] = []
+  let stubs = match config_field(tokens, "native-stub") {
+    Some(field) => field.values
+    None => config_values(tokens, "native_stub")
+  }
+  let prebuild = match config_field(tokens, "pre-build") {
+    Some(field) => field.values
+    None => config_values(tokens, "pre_build")
+  }
+  let outputs : Array[ConfigToken] = []
   for i = 0; i + 2 < prebuild.length(); i = i + 1 {
-    if prebuild[i].text == "output" || prebuild[i].text == "outputs" {
-      for value in quoted_values(config_values(prebuild, prebuild[i].text, from=i).unwrap_or([])) {
-        if !outputs.contains(value) {
-          outputs.push(value)
+    if (prebuild[i].text == "output" || prebuild[i].text == "outputs") &&
+      config_field_at(prebuild, i) is Some(field) {
+      for token in field.values {
+        if token.quoted && !outputs.any(output => output.text == token.text) {
+          outputs.push(token)
         }
       }
     }
@@ -370,9 +415,9 @@ fn read_package_clues(file : String, text : String) -> PackageClues {
   {
     file,
     directory: parent_dir_of(file),
-    stubs: quoted_values(stubs),
+    stubs: stubs.filter(token => token.quoted),
     outputs,
-    targets: config_values(tokens, "targets").unwrap_or([]),
+    targets: config_values(tokens, "targets"),
   }
 }
 
@@ -383,10 +428,14 @@ fn scan_module_rules(
   path : String,
   clues : Array[PackagingClue],
 ) -> Unit {
-  if config_values(tokens, "source") is Some(values) && values.get(0) is Some(source) &&
+  if config_values(tokens, "source").get(0) is Some(source) &&
     normalize_rel_path(source.text) is Ok(source_dir) {
     clues.push({
-      path, clue_kind: "module_source", source_file: file, rule: source_dir,
+      path,
+      clue_kind: "module_source",
+      source_file: file,
+      line: Some(source.line),
+      rule: source_dir,
       note: if strip_dir_prefix(source_dir, path) is Some(_) {
         "path is under the declared module source directory"
       } else {
@@ -394,24 +443,38 @@ fn scan_module_rules(
       },
     })
   }
-  if config_values(tokens, "include") is Some(rules) {
+  if config_field(tokens, "include") is Some(field) {
     let mut included = false
-    for rule in quoted_values(rules) {
-      let pattern = if rule.has_prefix("!") { rule[1:].to_owned() } else { rule }
+    let mut line = field.key.line
+    for token in field.values {
+      guard token.quoted else { continue }
+      let rule = token.text
+      let negated = rule.has_prefix("!")
+      let pattern = if negated { rule[1:].to_owned() } else { rule }
       if ignore_rule_matches(pattern, path) || path.has_prefix(pattern + "/") {
-        included = !rule.has_prefix("!")
+        included = !negated
+        line = token.line
       }
     }
     if !included {
       clues.push({
-        path, clue_kind: "module_include_omission", source_file: file, rule: "include",
+        path,
+        clue_kind: "module_include_omission",
+        source_file: file,
+        line: Some(line),
+        rule: "include",
         note: "path is outside the legacy module include allowlist",
       })
     }
-  } else if config_values(tokens, "exclude") is Some(rules) {
-    if eval_ignore_file(quoted_values(rules).join("\n"), path) is Some(rule) {
+  } else {
+    let rules = config_values(tokens, "exclude").filter(token => token.quoted)
+    if eval_ignore_rules(rules, path) is Some(rule) {
       clues.push({
-        path, clue_kind: "module_exclude", source_file: file, rule,
+        path,
+        clue_kind: "module_exclude",
+        source_file: file,
+        line: Some(rule.line),
+        rule: rule.text,
         note: "path matches a legacy module exclude rule",
       })
     }
@@ -424,7 +487,7 @@ pub fn collect_packaging_clues(
   target_paths : Array[String],
 ) -> Array[PackagingClue] {
   let clues : Array[PackagingClue] = []
-  let ignore_files : Array[(String, String, String)] = []
+  let ignore_files : Array[(String, String, Array[ConfigToken])] = []
   let pkg_manifests : Array[PackageClues] = []
   let module_file = if tree_files.contains("moon.mod") { "moon.mod" } else { "moon.mod.json" }
   let module_tokens = match tree_files.get(module_file) {
@@ -440,7 +503,7 @@ pub fn collect_packaging_clues(
     let base = basename_of(k)
     if base == ".gitignore" || base == ".moonignore" {
       let text = @utf8.decode_lossy(tree_files[k][:])
-      ignore_files.push((k, parent_dir_of(k), text))
+      ignore_files.push((k, parent_dir_of(k), read_ignore_rules(text)))
     } else if base == "moon.pkg" || base == "moon.pkg.json" {
       let text = @utf8.decode_lossy(tree_files[k][:])
       pkg_manifests.push(read_package_clues(k, text))
@@ -453,11 +516,11 @@ pub fn collect_packaging_clues(
     for entry in ignore_files {
       let src_file = entry.0
       let dir = entry.1
-      let text = entry.2
+      let rules = entry.2
       match strip_dir_prefix(dir, path) {
         None => ()
         Some(rel) =>
-          match eval_ignore_file(text, rel) {
+          match eval_ignore_rules(rules, rel) {
             None => ()
             Some(rule) => {
               let is_moonignore = basename_of(src_file) == ".moonignore"
@@ -469,9 +532,10 @@ pub fn collect_packaging_clues(
                   "gitignore_match"
                 },
                 source_file: src_file,
-                rule,
+                line: Some(rule.line),
+                rule: rule.text,
                 note: "clue: path matches ignore rule '" +
-                rule +
+                rule.text +
                 "' in " +
                 src_file +
                 " (read-only hint; does not assert upstream root cause)",
@@ -483,26 +547,48 @@ pub fn collect_packaging_clues(
     scan_module_rules(module_file, module_tokens, path, clues)
     for pkg in pkg_manifests {
       guard strip_dir_prefix(pkg.directory, path) is Some(relative) else { continue }
-      if pkg.outputs.contains(relative) || pkg.outputs.contains(path) {
-        clues.push({
-          path, clue_kind: "pre_build_output", source_file: pkg.file, rule: "pre-build",
-          note: "declared pre-build output; registry dependency builds do not run this step",
-        })
+      for output in pkg.outputs {
+        if output.text == relative || output.text == path {
+          clues.push({
+            path,
+            clue_kind: "pre_build_output",
+            source_file: pkg.file,
+            line: Some(output.line),
+            rule: "pre-build",
+            note: "declared pre-build output; registry dependency builds do not run this step",
+          })
+          break
+        }
       }
-      if pkg.stubs.contains(relative) || pkg.stubs.contains(path) {
-        clues.push({
-          path, clue_kind: "native_stub", source_file: pkg.file, rule: "native-stub",
-          note: "referenced in the package native-stub declaration",
-        })
+      for stub in pkg.stubs {
+        if stub.text == relative || stub.text == path {
+          clues.push({
+            path,
+            clue_kind: "native_stub",
+            source_file: pkg.file,
+            line: Some(stub.line),
+            rule: "native-stub",
+            note: "referenced in the package native-stub declaration",
+          })
+          break
+        }
       }
-      if config_values(pkg.targets, relative) is Some(expressions) {
-        for name in quoted_values(expressions) {
-          if name == "native" || name == "js" || name == "wasm" || name == "wasm-gc" || name == "llvm" {
-            clues.push({
-              path, clue_kind: "package_target", source_file: pkg.file, rule: name,
-              note: "target named in the package file's conditional compilation expression",
-            })
-          }
+      for token in config_values(pkg.targets, relative) {
+        guard token.quoted else { continue }
+        let name = token.text
+        if name == "native" ||
+          name == "js" ||
+          name == "wasm" ||
+          name == "wasm-gc" ||
+          name == "llvm" {
+          clues.push({
+            path,
+            clue_kind: "package_target",
+            source_file: pkg.file,
+            line: Some(token.line),
+            rule: name,
+            note: "target named in the package file's conditional compilation expression",
+          })
         }
       }
     }
@@ -513,4 +599,67 @@ pub fn collect_packaging_clues(
     }
   }
   clues
+}
+
+///|
+#derive(Debug, Eq)
+pub(all) struct RemediationHint {
+  path : String
+  action : String
+  source_file : String
+  line : Int32?
+  suggestion : String
+}
+
+///|
+/// Suggest configuration checks for candidate paths. The report's consumer
+/// trials are the evidence for whether a package actually recovers.
+pub fn collect_remediation_hints(
+  clues : Array[PackagingClue],
+) -> Array[RemediationHint] {
+  let hints : Array[RemediationHint] = []
+  for clue in clues {
+    let (action, suggestion) = match clue.clue_kind {
+      "moonignore_match" | "gitignore_match" =>
+        (
+          "review_ignore_rule", "If this file belongs in the release, narrow the matching ignore rule and check a fresh package.",
+        )
+      "module_include_omission" | "module_exclude" =>
+        (
+          "review_package_file_selection", "Check whether the module file selection includes this required path in a fresh package.",
+        )
+      "module_source" =>
+        (
+          "review_module_source", "Check the declared source directory and verify the file's path in a fresh package.",
+        )
+      "pre_build_output" =>
+        (
+          "include_generated_output", "Generate this file before packaging and make sure the release contains it for downstream builds.",
+        )
+      "native_stub" =>
+        (
+          "include_native_stub", "Check that the declared C stub is in the archive, then run a Native downstream check.",
+        )
+      "package_target" =>
+        (
+          "verify_target_coverage",
+          "Check the conditional file rule and verify the " +
+          clue.rule +
+          " target with a downstream consumer.",
+        )
+      "target_specific_file" =>
+        (
+          "verify_target_coverage", "Check the published file with a downstream consumer on the backend corresponding to its suffix.",
+        )
+      _ => continue
+    }
+    hints.push({
+      path: clue.path,
+      action,
+      source_file: clue.source_file,
+      line: clue.line,
+      suggestion,
+    })
+  }
+  hints
 }

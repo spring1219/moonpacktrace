@@ -6,13 +6,13 @@ MoonPackTrace（仓库：[spring1219/moonpacktrace](https://github.com/spring121
 
 > **安全提醒（重要）**：`check-pack`、`diagnose` 与 `replay` 会在隔离的临时工作目录中执行消费端命令（`--consumer-cmd` 或报告中记录的 `consumer_cmd`）。`check-pack` 还会在临时源树副本中运行 `moon package` 及其构建命令。请使用可信的源树、消费端和报告。对于包含非标准 `moon` 命令或 Shell 操作符的外部报告，`replay` 默认拒绝自动执行，除非调用方在确认可信后显式传入 `--trust-report-cmd`。
 
-## 核心能力（`v0.4.0`）
+## 核心能力（`v0.5.0`）
 
 - **纯 MoonBit Native 主导**：CLI、ZIP 解析/差集/ZIP STORE 确定性重打（基于 `bobzhang/zip`）、纯 MoonBit SHA-256、安全路径过滤、只读打包规则线索（`packaging_clues`）、ddmin 缩减搜索、进程内回环 HTTP 注册表（基于 `moonbitlang/async`）、隔离消费编排、JSON/Markdown 报告与独立 `replay` 复验全部由 MoonBit 实现（零 Python / Shell 主控胶水）。
 - **真实依赖语义**：每轮试验创建独立绝对路径 `MOON_HOME`、独立 `TEMP`/`TMP`/`TMPDIR` 与干净消费副本，强锁 `MOON_REGISTRY_API=0` 与 `NO_PROXY=127.0.0.1,localhost`，经 `127.0.0.1:0` 回环注册表真实下载目标 ZIP 并由 `moon` 工具链校验 SHA-256；支持传递依赖（同一诊断内只读索引快照与上游 ZIP 缓存，本地缓存优先、上游下载兜底）；显式计量目标包拉取次数，区分「基础设施/未实际消费目标包」与「用例失败」。
 - **发布门禁**：`check-pack` 调用真实 `moon package`，用独立下游消费刚生成的 ZIP。全目标稳定通过返回 `0`。原包缺陷经恢复和撤回复验后仍阻止发布，返回 `20` 并保留可重放报告。
-- **逐目标独立证据**：显式支持 `--target wasm-gc`、`--target native` 与 `--target js`（可重复或逗号分隔指定），每个目标独立执行「原包稳定失败 → 全量回填通过 → ddmin 缩减 → 独立复跑通过 → 撤回至原包重现去除临时路径后的同特征故障」。
-- **只读打包规则线索（`packaging_clues`）**：对候选/恢复文件输出只读规则线索（旧清单 `include`、`exclude`、`source`，忽略规则、`moon.pkg` 的 `targets`、`pre-build`、`native-stub` 及目标后缀）。检测 `moon.work` 时显示警告，隔离试验禁用工作区依赖替换，严格保持线索级别、不武断宣称上游根因。
+- **逐目标独立证据**：显式支持 `--target wasm-gc`、`--target native` 与 `--target js`（可重复或逗号分隔指定），同一目标只能声明一次。每个目标独立执行「原包稳定失败 → 全量回填通过 → ddmin 缩减 → 独立复跑通过 → 撤回至原包重现去除临时路径后的同特征故障」。
+- **只读打包规则线索（`packaging_clues`）**：对候选/恢复文件输出只读规则线索（旧清单 `include`、`exclude`、`source`，忽略规则、`moon.pkg` 的 `targets`、`pre-build`、`native-stub` 及目标后缀）。检测 `moon.work` 时显示警告，隔离试验禁用工作区依赖替换，配置规则提供 1-based `line`，后缀线索的 `line` 为 `null`。`remediation_hints` 列出可核查的打包配置与操作建议。
 - **可选引导搜索**：`--strategy guided` 使用打包线索、目标和原始错误中出现的路径或符号来重排候选。默认 `ddmin` 沿用字典序。两种策略均受同一预算及复跑、撤回校验约束。实测中误导线索会增加冷安装，预算较小时也可能让 `guided` 无法收敛。见[策略对照](docs/december-validation.md)。
 - **双模式与诚实边界**：
   - 默认 `--mode missing-only` 仅回填缺失文件，同路径字节漂移仅记录于 `content_drifted_paths` 作为负对照绝不覆盖；可选 `--mode missing-or-drifted` 支持诊断并恢复 ZIP 内同路径字节过期的生成物（并在报告与 `replay` 中显式区分 `recovered_files` 与 `replaced_drifted_files`）；
@@ -23,10 +23,10 @@ MoonPackTrace（仓库：[spring1219/moonpacktrace](https://github.com/spring121
 ## 构建与测试
 
 ```bash
-# 纯逻辑包双后端单测（无需系统 C 编译器也可在 wasm-gc 上运行，12 项）
+# 纯逻辑包双后端单测（无需系统 C 编译器也可在 wasm-gc 上运行，18 项）
 moon test src/core --target wasm-gc --deny-warn
 
-# 全量 Native 检查、单测与端到端验收测试（17 核心 + 20 运行器 = 37 项）
+# 全量 Native 检查、单测与端到端验收测试（18 核心 + 20 运行器 = 38 项）
 moon check --target native --deny-warn
 moon test --target native --deny-warn
 
@@ -47,6 +47,8 @@ Windows 的 Native 验证使用 MSVC 和 Windows SDK，Linux 使用系统 C 编�
 ```bash
 moonpacktrace diff --zip path/to/pkg.zip --tree path/to/source-tree --json
 ```
+
+`diff --json` 与诊断报告使用相同的 `packaging_clues` 和 `remediation_hints` 结构。每条建议包含候选路径 `path`、建议类别 `action`、规则文件 `source_file`、行号 `line` 和建议说明 `suggestion`。`diff` 列出所有候选文件的建议。消费试验验证恢复后，诊断和门禁报告只列出恢复集中缺失或替换的文件；原包在所有目标均通过时，建议列表为空。还有失败目标且未验证恢复集时，报告列出候选线索供排查。恢复结论来自消费试验和撤回复验。
 
 ### 2. 独立依赖消费漏件 / 漂移诊断（`diagnose`）
 
@@ -74,6 +76,7 @@ moonpacktrace diagnose \
 - `--upstream-cache <dir>`：本地注册表缓存/索引根目录（默认自动探测 `$MOON_HOME/registry` 或 `~/.moon/registry`）。
 - `--work-dir <dir>`：隔离试验工作根目录（默认系统临时目录，不可写时自动回退至 `<out>/.mpt_work`）。
 - `--timeout-ms <ms>`：单次试验超时毫秒数（默认 `120000`）。
+- `--github-annotations`：输出 GitHub Actions 的错误和警告注解，可用于 `diagnose` 与 `check-pack`。默认关闭。命令的退出码和报告仍按既有约定生成。
 
 ### 3. 发布前体检（`check-pack`）
 
@@ -84,8 +87,16 @@ moonpacktrace check-pack --tree path/to/source-tree --consumer path/to/consumer 
 `check-pack` 在独立副本执行 `moon package`，使用真实发布包做冷安装。`--out` 和 `--work-dir` 放在源树及消费端目录之外。与 `diagnose` 一样可指定消费命令、模式、预算、复跑次数及上游缓存。打包遵循本机 MoonBit 配置，`--upstream` 和 `--upstream-cache` 用于隔离消费阶段。
 
 - `<out>/packed.zip` 是 `moon package` 的原始产物，`report.json` 的 `original_zip_sha256` 记录对应摘要。
-- JSON 的 `pack_status` 和 `pack_exit_code` 表示发布门禁结论。`PACK_VERIFIED`（`0`）要求所有目标经直接 Moon 命令验证、稳定通过并实际拉包。目标缺失、重复或冲突，以及无法验证目标的自定义脚本，均在打包前返回 `2`。`PACK_DEFECT_DIAGNOSED`（`20`）表示至少一个目标诊断出原包缺陷且所有失败目标都通过恢复与撤回验证。仍有目标失败时返回对应的现有错误码。
+- JSON 的 `pack_status` 和 `pack_exit_code` 表示发布门禁结论。`PACK_VERIFIED`（`0`）要求所有目标经直接 Moon 命令验证、稳定通过并实际拉包。重复声明同一目标、消费命令中的 `--target` 缺失或重复、消费命令与声明目标不一致，以及无法验证目标的自定义脚本，均在打包前返回 `2`。`PACK_DEFECT_DIAGNOSED`（`20`）表示至少一个目标诊断出原包缺陷且所有失败目标都通过恢复与撤回验证。仍有目标失败时返回对应的现有错误码。
 - `20` 对应的报告可直接交给 `replay`。补包仅用于验证，门禁保留原始 `packed.zip` 以便检查。
+
+在虚拟机或限制子进程写盘的环境中，将 `--work-dir` 指向源树和消费端之外的可写目录。
+同时把宿主进程的 `TEMP`、`TMP` 和 `TMPDIR` 指向可写且存在的临时目录，方便构建工具创建临时文件。
+若系统临时目录与回退目录都无法创建，诊断错误会列出两处原因。
+
+### GitHub Actions 接入
+
+将[发布门禁工作流](examples/github-action/release-pack-gate.yml)复制到库仓库的 `.github/workflows/`。把 `CONSUMER_FIXTURE` 指向独立下游 MoonBit 模块，并在其中依赖本次打包的同名同版本库。按库支持的后端改 `CONSUMER_TARGETS`，按用例改消费命令。工作流从 `v0.5.0` tag 构建工具，将消费用例和报告放在仓库外。门禁非零会使检查失败，已生成的报告仍会上传。
 
 ### 4. 独立复验已保存报告（`replay`）
 

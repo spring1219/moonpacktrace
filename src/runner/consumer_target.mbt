@@ -162,7 +162,12 @@ fn validate_consumer_targets(
   cfg : RunConfig,
   require_verified~ : Bool,
 ) -> Result[Unit, String] {
+  let seen : Map[String, Bool] = Map([])
   for target in cfg.targets {
+    if seen.contains(target) {
+      return Err("duplicate declared --target: " + target)
+    }
+    seen[target] = true
     let cmd = substitute_target(cfg.consumer_cmd_template, target)
     match validate_consumer_command(cmd, target) {
       Err(e) => return Err(e)

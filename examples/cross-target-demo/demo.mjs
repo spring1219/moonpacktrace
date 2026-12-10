@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync } from 'node:fs'
+import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -18,8 +18,8 @@ const consumerOptions = [
   '--repeat', '2', '--upstream', 'offline',
 ]
 
-function run(args, expected = 0, cwd = root) {
-  const result = spawnSync(executable, args, { cwd, encoding: 'utf8' })
+function run(args, expected = 0, cwd = root, env = process.env) {
+  const result = spawnSync(executable, args, { cwd, env, encoding: 'utf8' })
   if (result.error) throw result.error
   if (result.status !== expected) {
     throw new Error(`${args[0]}: expected exit ${expected}, got ${result.status}\n${result.stdout}${result.stderr}`)
@@ -31,14 +31,26 @@ function loadJson(path) {
   return JSON.parse(readFileSync(path, 'utf8'))
 }
 
+function addIgnoredDecoys(library, ignoreRules = '') {
+  for (let index = 1; index <= 6; index++) {
+    writeFileSync(join(library, `a_decoy_${index}.txt`), 'irrelevant to the consumer\n')
+  }
+  writeFileSync(join(library, '.moonignore'), `${ignoreRules}a_decoy_*.txt\n`)
+}
+
 const diff = JSON.parse(run(['diff', '--zip', brokenZip, '--tree', tree, '--json']))
 assert(diff.missing_candidates.includes('range_wasm.mbt'))
 assert(diff.missing_candidates.includes('range_native.mbt'))
+assert(diff.packaging_clues.some(clue =>
+  clue.path === 'range_wasm.mbt' && clue.source_file === '.moonignore' && clue.line === 1))
+assert(diff.remediation_hints.some(hint =>
+  hint.path === 'range_native.mbt' && hint.action === 'review_ignore_rule' && hint.line === 2))
 console.log('diff: found both omissions')
 
 // Only wasm-gc and native fail against the historical ZIP, so diagnose exits 10.
 const diagnosed = join(root, 'diagnosed')
-run(['diagnose', '--zip', brokenZip, '--tree', tree, ...consumerOptions, '--out', diagnosed], 10)
+const diagnosisOutput = run(['diagnose', '--zip', brokenZip, '--tree', tree, ...consumerOptions, '--out', diagnosed], 10)
+assert.doesNotMatch(diagnosisOutput, /^::(?:warning|error)/m)
 const diagnostic = loadJson(join(diagnosed, 'report.json'))
 assert.deepEqual(diagnostic.targets.map(t => t.status), [
   'RECOVERED', 'RECOVERED', 'ORIGINAL_ALREADY_PASSES',
@@ -54,15 +66,29 @@ const before = readdirSync(tree).sort()
 const mismatched = join(root, 'mismatched gate')
 assert.match(run([
   'check-pack', '--tree', tree, '--consumer', consumer, '--target', 'wasm-gc',
-  '--consumer-cmd', 'moon run . --target js', '--out', mismatched,
-], 2), /differs from consumer command target/)
+  '--consumer-cmd', 'moon run . --target js', '--out', mismatched, '--github-annotations',
+], 2), /^::error::.*differs from consumer command target/m)
 assert(!existsSync(mismatched))
+const defective = join(root, 'defective library')
+cpSync(tree, defective, { recursive: true })
+addIgnoredDecoys(defective, readFileSync(join(defective, '.moonignore'), 'utf8'))
 const blocked = join(root, 'blocked gate')
-run(['check-pack', '--tree', tree, ...consumerOptions, '--out', blocked], 20)
+const blockedOutput = run([
+  'check-pack', '--tree', defective, ...consumerOptions, '--github-annotations', '--out', blocked,
+], 20, root, { ...process.env, GITHUB_WORKSPACE: root })
+assert.match(blockedOutput, /^::error::.*PACK_DEFECT_DIAGNOSED/m)
+assert.match(blockedOutput, /^::warning file=defective library\/\.moonignore,line=1::/m)
+assert.match(blockedOutput, /^::warning file=defective library\/\.moonignore,line=2::/m)
 const packed = join(blocked, 'packed.zip')
 const blockedReport = loadJson(join(blocked, 'report.json'))
 assert.equal(blockedReport.pack_status, 'PACK_DEFECT_DIAGNOSED')
 assert.equal(blockedReport.pack_exit_code, 20)
+assert.equal(blockedReport.packaging_clues.filter(clue => clue.path.startsWith('a_decoy_')).length, 6)
+assert.deepEqual(blockedReport.remediation_hints, diff.remediation_hints)
+assert.doesNotMatch(blockedOutput, /^::warning[^\n]*a_decoy_/m)
+const markdownReport = readFileSync(join(blocked, 'report.md'), 'utf8')
+assert.match(markdownReport, /Suggested Packaging Checks/)
+assert.match(markdownReport, /\.moonignore:2/)
 assert(blockedReport.targets.every(t => t.target_verification === 'verified'))
 assert.match(blockedReport.consumer_tree_sha256, /^[0-9a-f]{64}$/)
 assert.equal(blockedReport.original_zip_sha256, createHash('sha256').update(readFileSync(packed)).digest('hex'))
@@ -71,7 +97,7 @@ assert.deepEqual(readdirSync(tree).sort(), before)
 
 const moved = join(root, 'relocated inputs')
 cpSync(blocked, moved, { recursive: true })
-cpSync(tree, join(moved, 'library'), { recursive: true })
+cpSync(defective, join(moved, 'library'), { recursive: true })
 cpSync(consumer, join(moved, 'consumer'), { recursive: true })
 const replay = run([
   'replay', '--report', 'report.json', '--zip', 'packed.zip',
@@ -83,10 +109,46 @@ console.log('check-pack: blocked the defective ZIP (20) and replayed it from rel
 
 const healthy = join(root, 'healthy library')
 cpSync(tree, healthy, { recursive: true, filter: path => basename(path) !== '.moonignore' })
+addIgnoredDecoys(healthy)
 const verified = join(root, 'verified gate')
-run(['check-pack', '--tree', healthy, ...consumerOptions, '--out', verified])
+const healthyOutput = run([
+  'check-pack', '--tree', healthy, ...consumerOptions, '--github-annotations', '--out', verified,
+])
+assert.doesNotMatch(healthyOutput, /^::(?:warning|error)/m)
 const verifiedReport = loadJson(join(verified, 'report.json'))
 assert.equal(verifiedReport.pack_status, 'PACK_VERIFIED')
 assert.equal(verifiedReport.pack_exit_code, 0)
+assert.equal(verifiedReport.packaging_clues.filter(clue => clue.path.startsWith('a_decoy_')).length, 6)
+assert.deepEqual(verifiedReport.remediation_hints, [])
+assert.doesNotMatch(readFileSync(join(verified, 'report.md'), 'utf8'), /Suggested Packaging Checks/)
 assert(verifiedReport.targets.every(t => t.status === 'ORIGINAL_ALREADY_PASSES'))
 console.log(`check-pack: verified the repaired release on all three backends (0). Reports are in ${root}`)
+
+const overflowOutput = join(root, 'overflow gate')
+for (const [flag, value] of [
+  ['--budget', '2147483648'],
+  ['--budget', '4294967297'],
+  ['--repeat', '4294967297'],
+  ['--timeout-ms', '4294967297'],
+]) {
+  assert.match(run([
+    'check-pack', '--tree', healthy, ...consumerOptions, flag, value, '--out', overflowOutput,
+  ], 2), new RegExp(`integer out of range for ${flag}`))
+}
+assert(!existsSync(overflowOutput))
+assert.match(run(['diagnose', '--budget', '0'], 2), /--budget must be > 0/)
+assert.match(run(['diagnose', '--budget', '2147483647'], 2), /requires --zip/)
+
+const duplicateOutput = join(root, 'duplicate target')
+for (const targetFlags of [
+  ['--target', 'wasm-gc,wasm-gc'],
+  ['--target', 'wasm-gc', '--target', 'wasm-gc'],
+]) {
+  const args = [
+    '--tree', healthy, '--consumer', consumer, ...targetFlags,
+    '--consumer-cmd', 'moon run . --target {target}', '--out', duplicateOutput,
+  ]
+  assert.match(run(['check-pack', ...args], 2), /duplicate declared --target: wasm-gc/)
+  assert.match(run(['diagnose', '--zip', brokenZip, ...args], 2), /duplicate declared --target: wasm-gc/)
+}
+assert(!existsSync(duplicateOutput))

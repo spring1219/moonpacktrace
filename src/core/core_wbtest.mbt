@@ -311,10 +311,12 @@ test "report json roundtrip preserves fields" {
         path: "a.mbt",
         clue_kind: "gitignore_match",
         source_file: ".gitignore",
+        line: Some(3),
         rule: "*.mbt",
         note: "clue",
       },
     ],
+    remediation_hints: [],
     targets: [
       {
         target: "wasm-gc",
@@ -336,16 +338,32 @@ test "report json roundtrip preserves fields" {
       },
     ],
   }
+  let rep = {
+    ..rep,
+    remediation_hints: collect_remediation_hints(rep.packaging_clues),
+  }
   let text = rep.to_json_string()
   let parsed = parse_report_json(text).unwrap()
   assert_eq(parsed, rep)
   assert_eq(parsed.overall_exit_code(), 0)
+  assert_true(parsed.render_markdown().contains(".gitignore:3"))
+  assert_true(parsed.render_markdown().contains("Suggested Packaging Checks"))
+  let legacy = rep.to_json_value()
+  guard legacy is Object(fields) else { fail("expected report object") }
+  fields.remove("remediation_hints")
+  guard fields["packaging_clues"] is Array(items) && items[0] is Object(clue) else {
+    fail("expected a serialized clue")
+  }
+  clue.remove("line")
+  let legacy_report = parse_report_json(legacy.stringify()).unwrap()
+  assert_eq(legacy_report.packaging_clues[0].line, None)
+  assert_true(legacy_report.remediation_hints.is_empty())
 }
 
 ///|
 test "packaging clues detect gitignore, moonignore negation, pre-build, native-stub, and target suffixes" {
   let tree : Map[String, Bytes] = Map([])
-  tree[".gitignore"] = b"*_gen.mbt\n!keep_gen.mbt\ngenerated/\n"
+  tree[".gitignore"] = b"# Keep local outputs\r\n\r\n*_gen.mbt\r\n!keep_gen.mbt\r\ngenerated/\r\n"
   tree[".moonignore"] = b"assets/*.dat\n"
   tree["fonts/moon.pkg"] = b"options(\n  \"pre-build\": [{\"command\": \"gen\", \"output\": \"fonts_wasm_gen.mbt\"}],\n  \"native-stub\": [\"fonts_gen.c\"]\n)\n"
   tree["fonts/fonts_wasm_gen.mbt"] = b"pub let x = 1\n"
@@ -375,6 +393,24 @@ test "packaging clues detect gitignore, moonignore negation, pre-build, native-s
   assert_false(has_clue("keep_gen.mbt", "gitignore_match"))
   assert_true(has_clue("generated/table.mbt", "gitignore_match"))
   assert_true(has_clue("assets/data.dat", "moonignore_match"))
+  assert_true(
+    clues.any(c => {
+      c.clue_kind == "gitignore_match" &&
+      c.path == "fonts/fonts_wasm_gen.mbt" &&
+      c.line == Some(3)
+    }),
+  )
+  assert_true(clues.any(c => c.clue_kind == "native_stub" && c.line == Some(3)))
+  assert_true(
+    clues.any(c => c.clue_kind == "target_specific_file" && c.line is None),
+  )
+  assert_true(
+    collect_remediation_hints(clues).any(h => {
+      h.action == "include_generated_output" &&
+      h.source_file == "fonts/moon.pkg" &&
+      h.line == Some(2)
+    }),
+  )
 }
 
 ///|
@@ -450,23 +486,81 @@ test "guided order combines observed declarations, paths and target metadata" {
 }
 
 ///|
+test "guided order recognizes all supported type and trait declarations" {
+  let files : Map[String, Bytes] = Map([
+    ("a_decoy.mbt", b"pub let Unrelated = 0"),
+    (
+      "z_declarations.mbt", b"pub(all) struct Record {}\nenum Variant {}\ntype Model Int\nsuberror ReadError\npub trait Reader {}\ntypealias Alias = Int",
+    ),
+  ])
+  let candidates = ["a_decoy.mbt", "z_declarations.mbt"]
+  for name in ["Record", "Variant", "Model", "ReadError", "Reader", "Alias"] {
+    let failure = "The type or trait " + name + " is unbound."
+    assert_eq(
+      rank_candidates(candidates, files, [], "wasm-gc", failure)[0],
+      "z_declarations.mbt",
+    )
+  }
+  assert_eq(
+    rank_candidates(candidates, files, [], "wasm-gc", "Unrelated text"),
+    candidates,
+  )
+}
+
+///|
 test "JSON and DSL module clues distinguish paths, outputs, inputs and target declarations" {
   let pkg = b"options(targets: { \"feature.mbt\": [\"js\"] }, \"pre-build\": [{\"input\": \"keep.txt\", \"output\": [\"generated.mbt\"]}], \"native-stub\": [\"stub.c\"])"
   let values : Map[String, Bytes] = Map([
-    ("moon.mod.json", b"{\"source\":\"lib\",\"exclude\":[\"lib/*.c\"]}"),
+    (
+      "moon.mod.json", b"{\n\"source\":\"lib\",\n\"exclude\":[\n\"lib/*.c\"\n]\n}",
+    ),
     ("lib/moon.pkg", pkg),
   ])
   let paths = ["lib/feature.mbt", "lib/generated.mbt", "lib/stub.c", "lib/keep.txt"]
   let clues = collect_packaging_clues(values, paths)
-  assert_true(clues.any(c => c.path == "lib/stub.c" && c.clue_kind == "module_exclude"))
-  assert_true(clues.any(c => c.path == "lib/feature.mbt" && c.clue_kind == "package_target" && c.rule == "js"))
-  assert_true(clues.any(c => c.path == "lib/generated.mbt" && c.clue_kind == "pre_build_output"))
-  assert_false(clues.any(c => c.path == "lib/keep.txt" && c.clue_kind == "pre_build_output"))
-  values["moon.mod"] = b"source = \"lib\"\ninclude = [\"lib/\", \"!lib/keep.txt\"]\n"
+  assert_true(
+    clues.any(c => {
+      c.path == "lib/stub.c" &&
+      c.clue_kind == "module_exclude" &&
+      c.line == Some(4)
+    }),
+  )
+  assert_true(
+    clues.any(c => {
+      c.path == "lib/feature.mbt" &&
+      c.clue_kind == "package_target" &&
+      c.rule == "js"
+    }),
+  )
+  assert_true(
+    clues.any(c => {
+      c.path == "lib/generated.mbt" && c.clue_kind == "pre_build_output"
+    }),
+  )
+  assert_false(
+    clues.any(c => c.path == "lib/keep.txt" && c.clue_kind == "pre_build_output"),
+  )
+  values["moon.mod"] = b"source = \"lib\"\ninclude = [\n\"lib/\",\n\"!lib/keep.txt\"\n]\n"
   let dsl = collect_packaging_clues(values, paths)
-  assert_true(dsl.any(c => c.path == "lib/keep.txt" && c.clue_kind == "module_include_omission"))
-  assert_false(dsl.any(c => c.path == "lib/generated.mbt" && c.clue_kind == "module_include_omission"))
-  assert_true(dsl.any(c => c.path == "lib/generated.mbt" && c.clue_kind == "module_source" && c.rule == "lib"))
+  assert_true(
+    dsl.any(c => {
+      c.path == "lib/keep.txt" &&
+      c.clue_kind == "module_include_omission" &&
+      c.line == Some(4)
+    }),
+  )
+  assert_false(
+    dsl.any(c => {
+      c.path == "lib/generated.mbt" && c.clue_kind == "module_include_omission"
+    }),
+  )
+  assert_true(
+    dsl.any(c => {
+      c.path == "lib/generated.mbt" &&
+      c.clue_kind == "module_source" &&
+      c.rule == "lib"
+    }),
+  )
 }
 
 ///|

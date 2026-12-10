@@ -642,7 +642,7 @@ async fn create_work_root(
     }
     None =>
       try @fs.tmpdir(prefix~) catch {
-        _ => {
+        primary_error => {
           let base = if !fallback_parent.is_empty() {
             fallback_parent
           } else {
@@ -653,7 +653,15 @@ async fn create_work_root(
             prefix + @env.now().to_string(),
           )
           @fs.mkdir(run_sub, recursive=true, allow_exist=true) catch {
-            e => return Err("failed to create fallback work dir '" + run_sub + "': " + e.to_string())
+            fallback_error =>
+              return Err(
+                "failed to create system temporary work dir: " +
+                primary_error.to_string() +
+                "\nfailed to create fallback work dir '" +
+                run_sub +
+                "': " +
+                fallback_error.to_string(),
+              )
           }
           run_sub
         }
@@ -688,6 +696,31 @@ pub async fn run_diagnose(
       Ok(_) => Ok(report)
       Err(e) => if report.overall_exit_code() == 15 { Ok(report) } else { Err(e) }
     }
+  }
+}
+
+///|
+fn diagnosis_remediation_hints(
+  clues : Array[@core.PackagingClue],
+  targets : Array[@core.TargetReport],
+) -> Array[@core.RemediationHint] {
+  let recovered : Map[String, Bool] = Map([])
+  for target in targets {
+    if target.status == @core.TargetStatus::Recovered {
+      for path in target.recovered_files {
+        recovered[path] = true
+      }
+      for path in target.replaced_drifted_files {
+        recovered[path] = true
+      }
+    }
+  }
+  if !recovered.is_empty() {
+    @core.collect_remediation_hints(clues.filter(clue => recovered.contains(clue.path)))
+  } else if targets.all(target => target.status == @core.TargetStatus::OriginalAlreadyPasses) {
+    []
+  } else {
+    @core.collect_remediation_hints(clues)
   }
 }
 
@@ -755,6 +788,7 @@ async fn diagnose_archive(
     excluded_noise_paths: diff.excluded_noise_paths,
     rejected_unsafe_paths: diff.rejected_unsafe_paths,
     packaging_clues: all_clues,
+    remediation_hints: [],
     targets: [],
   }
   if !diff.rejected_unsafe_paths.is_empty() && cfg.strict_unsafe_paths {
@@ -854,10 +888,11 @@ async fn diagnose_archive(
     Some(e) => return Err("diagnosis runtime failure: " + e)
     None => ()
   }
-  for t in targets_out {
-    base_report.targets.push(t)
-  }
-  Ok(base_report)
+  Ok({
+    ..base_report,
+    remediation_hints: diagnosis_remediation_hints(all_clues, targets_out),
+    targets: targets_out,
+  })
 }
 
 ///|

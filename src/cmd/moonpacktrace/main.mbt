@@ -10,7 +10,8 @@ fn print_help() -> Unit {
   println("                         [--mode <missing-only|missing-or-drifted>] [--strategy <ddmin|guided>]")
   println("                         [--consumer-cmd <cmd>] [--budget <N>] [--repeat <K>]")
   println("                         [--upstream <url|offline>] [--upstream-cache <dir>]")
-  println("                         [--work-dir <dir>] [--timeout-ms <ms>] [--keep-work] --out <dir>")
+  println("                         [--work-dir <dir>] [--timeout-ms <ms>] [--keep-work]")
+  println("                         [--github-annotations] --out <dir>")
   println("  moonpacktrace check-pack --tree <dir> --consumer <dir> --target <wasm-gc|native|js> [--target ...] --out <dir>")
   println("                         accepts the same optional flags as diagnose")
   println("  moonpacktrace replay   --report <report.json> [--repeat <K>] [--trust-report-cmd]")
@@ -37,12 +38,17 @@ fn parse_positive_int(s : String, flag : String) -> Result[Int, String] {
   if chars.is_empty() {
     return Err("empty integer for " + flag)
   }
+  let max_value = 2147483647
   let mut v = 0
   for c in chars {
     if c < '0' || c > '9' {
       return Err("invalid non-negative integer for " + flag + ": " + s)
     }
-    v = v * 10 + (c.to_int() - '0'.to_int())
+    let digit = c.to_int() - '0'.to_int()
+    if v > (max_value - digit) / 10 {
+      return Err("integer out of range for \{flag}: \{s} (maximum \{max_value})")
+    }
+    v = v * 10 + digit
   }
   if v <= 0 {
     return Err(flag + " must be > 0")
@@ -127,17 +133,7 @@ async fn cmd_diff(args : Array[String]) -> Int {
       }
       Json::array(out)
     }
-    let clue_arr : Array[Json] = []
-    for c in clues {
-      let cobj : Map[String, Json] = Map([
-        ("path", Json::string(c.path)),
-        ("clue_kind", Json::string(c.clue_kind)),
-        ("source_file", Json::string(c.source_file)),
-        ("rule", Json::string(c.rule)),
-        ("note", Json::string(c.note)),
-      ])
-      clue_arr.push(Json::object(cobj))
-    }
+    let hints = @core.collect_remediation_hints(clues)
     let obj : Map[String, Json] = Map([
       ("zip_sha256", Json::string(snap.sha256)),
       ("missing_candidates", to_arr(diff.missing_candidates)),
@@ -146,7 +142,8 @@ async fn cmd_diff(args : Array[String]) -> Int {
       ("excluded_noise_paths", to_arr(diff.excluded_noise_paths)),
       ("rejected_unsafe_paths", to_arr(diff.rejected_unsafe_paths)),
       ("zip_only_paths", to_arr(diff.zip_only_paths)),
-      ("packaging_clues", Json::array(clue_arr)),
+      ("packaging_clues", Json::array(clues.map(clue => clue.to_json_value()))),
+      ("remediation_hints", Json::array(hints.map(hint => hint.to_json_value()))),
     ])
     println(Json::object(obj).stringify(indent=2))
   } else {
@@ -169,7 +166,8 @@ async fn cmd_diff(args : Array[String]) -> Int {
     }
     println("Packaging clues (" + clues.length().to_string() + "):")
     for c in clues {
-      println("  ? " + c.path + " [" + c.clue_kind + " via " + c.source_file + ": " + c.rule + "]")
+      let location = @core.packaging_rule_location(c.source_file, c.line)
+      println("  ? " + c.path + " [" + c.clue_kind + " via " + location + ": " + c.rule + "]")
     }
   }
   if !diff.rejected_unsafe_paths.is_empty() {
@@ -196,6 +194,7 @@ async fn cmd_diagnose(args : Array[String], pack_gate~ : Bool = false) -> Int {
   let mut keep_work = false
   let mut allow_drift_replace = false
   let mut guided = false
+  let mut github_annotations = false
   let mut i = 0
   while i < args.length() {
     let a = args[i]
@@ -293,6 +292,9 @@ async fn cmd_diagnose(args : Array[String], pack_gate~ : Bool = false) -> Int {
         return 2
       }
       i = i + 2
+    } else if a == "--github-annotations" {
+      github_annotations = true
+      i = i + 1
     } else if a == "--keep-work" {
       keep_work = true
       i = i + 1
@@ -340,7 +342,11 @@ async fn cmd_diagnose(args : Array[String], pack_gate~ : Bool = false) -> Int {
   }
   match result {
     Err((code, e)) => {
-      println("Error: " + e)
+      if github_annotations {
+        print_github_annotation("error", e)
+      } else {
+        println("Error: " + e)
+      }
       code
     }
     Ok(report) => {
@@ -386,6 +392,10 @@ async fn cmd_diagnose(args : Array[String], pack_gate~ : Bool = false) -> Int {
         }
       }
       println("Report written to: " + @runner.join_path(out_dir, "report.json"))
+      if github_annotations {
+        let tree_prefix = github_tree_prefix(tree_path)
+        print_report_annotations(report, pack_gate, tree_prefix)
+      }
       if pack_gate {
         let (code, status) = report.pack_gate_result()
         println("Pack gate: " + status)

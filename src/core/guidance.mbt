@@ -21,13 +21,22 @@ fn identifier_words(text : String) -> Array[String] {
 
 ///|
 fn mentions_declaration(bytes : Bytes, terms : Map[String, Bool]) -> Bool {
-  let text = @utf8.decode_lossy(bytes[:])
-  let words = identifier_words(text)
+  let words = identifier_words(@utf8.decode_lossy(bytes[:]))
   for i = 0; i + 1 < words.length(); i = i + 1 {
-    let keyword = words[i]
-    if (keyword == "fn" || keyword == "let" || keyword == "const") &&
-      terms.contains(words[i + 1]) {
-      return true
+    if !terms.contains(words[i + 1]) {
+      continue
+    }
+    match words[i] {
+      "fn"
+      | "let"
+      | "const"
+      | "struct"
+      | "enum"
+      | "type"
+      | "suberror"
+      | "trait"
+      | "typealias" => return true
+      _ => ()
     }
   }
   false

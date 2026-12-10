@@ -755,6 +755,7 @@ async test "acceptance 11: opt-in missing-or-drifted mode recovers drifted + mis
   write_text(join_path(tree_dir, "stale_gen.mbt"), "fn stale_part() -> Int { 30 }\n")
   write_text(join_path(tree_dir, "missing_gen.mbt"), "fn missing_part() -> Int { 12 }\n")
   write_text(join_path(tree_dir, "decoy_drift.mbt"), "fn unused_d() -> Int { 1 }\n")
+  write_text(join_path(tree_dir, ".moonignore"), "*_gen.mbt\ndecoy_drift.mbt\n")
 
   // ZIP has stale_gen.mbt with OLD bytes (returns 0 instead of 30) and omits missing_gen.mbt
   let (zb, _) = @core.build_zip_from_entries([
@@ -800,6 +801,9 @@ async test "acceptance 11: opt-in missing-or-drifted mode recovers drifted + mis
   assert_eq(rep_default.overall_exit_code(), 11)
   assert_eq(rep_default.targets[0].status, @core.TargetStatus::FullBackfillFailed)
   assert_eq(rep_default.content_drifted_paths, ["stale_gen.mbt"])
+  assert_eq(rep_default.remediation_hints.map(hint => hint.path), [
+    "decoy_drift.mbt", "missing_gen.mbt", "stale_gen.mbt",
+  ])
 
   // Opt-in missing-or-drifted mode recovers BOTH missing_gen.mbt and stale_gen.mbt and passes replay!
   let out_drift = join_path(root, "out_drift")
@@ -826,6 +830,9 @@ async test "acceptance 11: opt-in missing-or-drifted mode recovers drifted + mis
   assert_eq(rep_drift.targets[0].status, @core.TargetStatus::Recovered)
   assert_eq(rep_drift.targets[0].recovered_files, ["missing_gen.mbt"])
   assert_eq(rep_drift.targets[0].replaced_drifted_files, ["stale_gen.mbt"])
+  assert_eq(rep_drift.remediation_hints.map(hint => hint.path), [
+    "missing_gen.mbt", "stale_gen.mbt",
+  ])
   assert_true(rep_drift.targets[0].rollback_verified)
 
   let rep_path = join_path(out_drift, "report.json")
