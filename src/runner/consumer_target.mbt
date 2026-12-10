@@ -59,7 +59,6 @@ fn is_moon_run_option(token : String) -> Bool {
     | "--no-render"
     | "--output-json"
     | "--frozen"
-    | "--build-only"
     | "--profile"
     | "-q"
     | "--quiet"
@@ -75,9 +74,123 @@ fn is_moon_run_option(token : String) -> Bool {
 fn is_non_executing_moon_option(subcommand : String, token : String) -> Bool {
   match token {
     "--dry-run" | "-h" | "--help" | "-V" | "--version" => true
+    "--build-only" => subcommand == "run" || subcommand == "test"
     "--outline" => subcommand == "test"
     "-w" | "--watch" => subcommand == "check" || subcommand == "build"
     _ => false
+  }
+}
+
+///|
+fn is_standard_moon_test_cmd(cmd : String) -> Bool {
+  is_standard_moon_cmd(cmd) &&
+  (match parse_command_argv(cmd) {
+    [_, "test", ..] => true
+    _ => false
+  })
+}
+
+///|
+fn parse_nonneg_int_strict(text : String) -> Int? {
+  let chars = text.trim().to_array()
+  if chars.is_empty() {
+    return None
+  }
+  let max_value = 2147483647
+  let mut value = 0
+  for c in chars {
+    if c < '0' || c > '9' {
+      return None
+    }
+    let digit = c.to_int() - '0'.to_int()
+    if value > (max_value - digit) / 10 {
+      return None
+    }
+    value = value * 10 + digit
+  }
+  Some(value)
+}
+
+///|
+fn parse_moon_test_summary_line(line : String) -> (Int, Int, Int)? {
+  let mut trimmed = line.trim().to_owned()
+  if trimmed.has_suffix(".") {
+    trimmed = trimmed[:trimmed.length() - 1].to_owned()
+  }
+  if !trimmed.has_prefix("Total tests:") {
+    return None
+  }
+  let rest = trimmed[12:].to_owned()
+  let parts : Array[String] = []
+  for seg in rest.split(",") {
+    parts.push(seg.trim().to_owned())
+  }
+  if parts.length() < 3 {
+    return None
+  }
+  let total = match parse_nonneg_int_strict(parts[0]) {
+    Some(n) => n
+    None => return None
+  }
+  let mut passed : Int? = None
+  let mut failed : Int? = None
+  for i = 1; i < parts.length(); i = i + 1 {
+    let seg = parts[i]
+    if seg.has_prefix("passed:") {
+      passed = parse_nonneg_int_strict(seg[7:].to_owned())
+    } else if seg.has_prefix("failed:") {
+      failed = parse_nonneg_int_strict(seg[7:].to_owned())
+    }
+  }
+  match (passed, failed) {
+    (Some(p), Some(f)) => Some((total, p, f))
+    _ => None
+  }
+}
+
+///|
+fn find_moon_test_summary(output : String) -> (Int, Int, Int)? {
+  let mut found : (Int, Int, Int)? = None
+  for raw in output.split("\n") {
+    match parse_moon_test_summary_line(raw.to_owned()) {
+      Some(summary) => found = Some(summary)
+      None => ()
+    }
+  }
+  found
+}
+
+///|
+fn verify_moon_test_execution(stdout : String, stderr : String) -> String? {
+  let summary = match find_moon_test_summary(stdout) {
+    Some(s) => Some(s)
+    None => find_moon_test_summary(stderr)
+  }
+  match summary {
+    None =>
+      Some(
+        "moon test exited 0 without verifiable test execution summary (expected 'Total tests: <N>, passed: <P>, failed: 0.'; do not suppress output with -q/--quiet, or use moon check/build for compile-only validation)",
+      )
+    Some((total, passed, failed)) =>
+      if failed > 0 {
+        Some(
+          "moon test reported " +
+          failed.to_string() +
+          " failed test(s) despite exit 0",
+        )
+      } else if total <= 0 || passed <= 0 {
+        Some(
+          "moon test executed 0 passing tests (Total tests: " +
+          total.to_string() +
+          ", passed: " +
+          passed.to_string() +
+          ", failed: " +
+          failed.to_string() +
+          "); ensure consumer defines tests matching any --filter, or use moon check/build for compile-only validation",
+        )
+      } else {
+        None
+      }
   }
 }
 
