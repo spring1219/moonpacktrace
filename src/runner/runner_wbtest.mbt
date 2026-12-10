@@ -1451,3 +1451,166 @@ async test "acceptance 22: POSIX consumer snapshot preserves executable bit and 
   assert_true(changed_msg.contains("consumer tree SHA-256 mismatch"))
   safe_rmdir(root)
 }
+
+///|
+test "moon test summary parser distinguishes passing, zero-test, and opaque outputs" {
+  assert_eq(
+    verify_moon_test_execution("Total tests: 3, passed: 3, failed: 0.\r\n", ""),
+    None,
+  )
+  assert_eq(
+    verify_moon_test_execution(
+      "Total tests: 2, passed: 1, failed: 0, skipped: 1.\n",
+      "",
+    ),
+    None,
+  )
+  assert_true(
+    verify_moon_test_execution(
+      "Warning: no test entry found.\nTotal tests: 0, passed: 0, failed: 0.\n",
+      "",
+    )
+    is Some(msg) &&
+    msg.contains("executed 0 passing tests"),
+  )
+  assert_true(
+    verify_moon_test_execution(
+      "Total tests: 2, passed: 0, failed: 0, skipped: 2.\n",
+      "",
+    )
+    is Some(msg) &&
+    msg.contains("executed 0 passing tests"),
+  )
+  assert_true(
+    verify_moon_test_execution("", "") is Some(msg) &&
+    msg.contains("without verifiable test execution summary"),
+  )
+  assert_true(
+    verify_moon_test_execution("custom opaque output\n", "") is Some(msg) &&
+    msg.contains("without verifiable test execution summary"),
+  )
+  assert_true(
+    validate_consumer_command("moon run . --target wasm-gc --build-only", "wasm-gc")
+    is Err(_),
+  )
+  assert_true(
+    validate_consumer_command("moon test --target wasm-gc --build-only", "wasm-gc")
+    is Err(_),
+  )
+  assert_true(
+    validate_consumer_command("moon run . --target wasm-gc -- --build-only", "wasm-gc")
+    is Ok(true),
+  )
+  assert_true(
+    validate_consumer_command("moon check --target wasm-gc", "wasm-gc") is Ok(true),
+  )
+  assert_true(
+    validate_consumer_command("moon build --target wasm-gc", "wasm-gc") is Ok(true),
+  )
+}
+
+///|
+async test "acceptance 23: gate rejects run/test --build-only, zero-test filter, and quiet moon test while allowing real tests and check/build" {
+  let root = make_test_root("mpt execgate-")
+  @fs.mkdir(join_path(root, ".git"), recursive=true, allow_exist=true)
+  let lib_dir = join_path(root, "lib")
+  let consumer = join_path(root, "consumer")
+  @fs.mkdir(lib_dir, recursive=true, allow_exist=true)
+  @fs.mkdir(consumer, recursive=true, allow_exist=true)
+  write_text(
+    join_path(lib_dir, "moon.mod"),
+    "name = \"demo/exlib\"\nversion = \"0.1.0\"\n",
+  )
+  write_text(join_path(lib_dir, "moon.pkg"), "options()\n")
+  write_text(join_path(lib_dir, "lib.mbt"), "pub fn value() -> Int { 42 }\n")
+
+  write_text(
+    join_path(consumer, "moon.mod"),
+    "name = \"demo/exapp\"\nversion = \"0.1.0\"\nimport { \"demo/exlib@0.1.0\" }\n",
+  )
+  write_text(
+    join_path(consumer, "moon.pkg"),
+    "import { \"demo/exlib\" }\npkgtype(kind: \"executable\")\n",
+  )
+  write_text(
+    join_path(consumer, "main.mbt"),
+    "fn main { if @exlib.value() != 999 { abort(\"assertion fails\") } }\n",
+  )
+  write_text(
+    join_path(consumer, "consumer_test.mbt"),
+    "test \"checks value\" { assert_eq(@exlib.value(), 999) }\n",
+  )
+
+  let make_cfg = fn(cmd : String, out_name : String) -> RunConfig {
+    {
+      zip_path: "",
+      tree_path: lib_dir,
+      consumer_path: consumer,
+      targets: ["wasm-gc"],
+      consumer_cmd_template: cmd,
+      budget: 5,
+      repeat: 1,
+      upstream_url: "offline",
+      upstream_cache_dir: None,
+      work_dir: None,
+      out_dir: join_path(root, out_name),
+      timeout_ms: 120000,
+      strict_unsafe_paths: true,
+      keep_work: false,
+      allow_drift_replace: false,
+    }
+  }
+
+  // 1. Failing assertion under normal moon run / moon test must fail with 11 (FULL_BACKFILL_FAILED)
+  let run_fail = run_check_pack(make_cfg("moon run . --target {target}", "out-run-fail")).unwrap()
+  assert_eq(run_fail.pack_gate_result(), (11, "FULL_BACKFILL_FAILED"))
+  let test_fail = run_check_pack(make_cfg("moon test --target {target}", "out-test-fail")).unwrap()
+  assert_eq(test_fail.pack_gate_result(), (11, "FULL_BACKFILL_FAILED"))
+
+  // 2. --build-only on run / test must be rejected before packing (exit 2, no out dir)
+  for pair in [
+    ("moon run . --target {target} --build-only", "out-run-bo"),
+    ("moon test --target {target} --build-only", "out-test-bo"),
+  ] {
+    let cfg = make_cfg(pair.0, pair.1)
+    match run_check_pack(cfg) {
+      Err((code, msg)) => {
+        assert_eq(code, 2)
+        assert_true(msg.contains("previews or does not execute"))
+      }
+      Ok(_) => fail("expected check-pack to reject " + pair.0)
+    }
+    assert_false(@fs.exists(cfg.out_dir))
+  }
+
+  // 3. moon test --filter matching 0 tests must NOT pass (2 INFRA_ERROR)
+  let zero_rep = run_check_pack(
+    make_cfg("moon test --target {target} --filter NO_SUCH_TEST", "out-zero"),
+  ).unwrap()
+  assert_eq(zero_rep.pack_gate_result(), (2, "INFRA_ERROR"))
+  assert_true(zero_rep.targets[0].detail.contains("executed 0 passing tests"))
+
+  // 4. moon test -q suppressing summary output must NOT pass (2 INFRA_ERROR)
+  let quiet_rep = run_check_pack(
+    make_cfg("moon test --target {target} -q --filter NO_SUCH_TEST", "out-quiet"),
+  ).unwrap()
+  assert_eq(quiet_rep.pack_gate_result(), (2, "INFRA_ERROR"))
+  assert_true(
+    quiet_rep.targets[0].detail.contains("without verifiable test execution summary"),
+  )
+
+  // 5. Explicit compile-only moon check / moon build remain allowed and verify compilation
+  let check_ok = run_check_pack(make_cfg("moon check --target {target}", "out-check")).unwrap()
+  assert_eq(check_ok.pack_gate_result(), (0, "PACK_VERIFIED"))
+  let build_ok = run_check_pack(make_cfg("moon build --target {target}", "out-build")).unwrap()
+  assert_eq(build_ok.pack_gate_result(), (0, "PACK_VERIFIED"))
+
+  // 6. Normal moon test with real passing assertion succeeds with 0 PACK_VERIFIED
+  write_text(
+    join_path(consumer, "consumer_test.mbt"),
+    "test \"checks value\" { assert_eq(@exlib.value(), 42) }\n",
+  )
+  let test_ok = run_check_pack(make_cfg("moon test --target {target}", "out-test-ok")).unwrap()
+  assert_eq(test_ok.pack_gate_result(), (0, "PACK_VERIFIED"))
+  safe_rmdir(root)
+}

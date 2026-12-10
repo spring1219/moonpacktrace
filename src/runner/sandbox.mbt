@@ -549,6 +549,10 @@ async fn run_isolated_trial(
         infra_err = "registry checksum mismatch reported by moon toolchain"
       } else if stderr.contains("corrupt deflate stream") {
         infra_err = "corrupt archive stream reported by moon toolchain during install"
+      } else if code == 0 && is_standard_moon_test_cmd(consumer_cmd) {
+        if verify_moon_test_execution(stdout, stderr) is Some(reason) {
+          infra_err = reason
+        }
       }
       {
         exit_code: code,
