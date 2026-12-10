@@ -19,3 +19,10 @@
 - **日期**：2026-12-07
 - **背景**：真实 `moonbitlang/typst@0.1.2` 自动化诊断中，大文件（337KB 字体）经 `File::deflate_of_bytes` 重压会触发 `corrupt deflate stream`；且宿主存在 `MOON_REGISTRY_API=1` 时子进程向仅服务 ZIP 的回环端口请求 API 元数据。
 - **决策**：`src/core/archive.mbt` 全量改用 `File::stored_of_bytes`（ZIP STORE）实现确定性无损重打，同时在 `src/runner/sandbox.mbt` 强制注入 `MOON_REGISTRY_API=0`、`NO_PROXY=127.0.0.1,localhost`、`no_proxy=127.0.0.1,localhost`，并将 `corrupt deflate stream` 归类为基础设施错误。
+
+
+## ADR-005 — 配置建议与诊断证据使用同一报告
+
+- 在现有 `packaging_clues` 中附上实读配置的 1-based 行号。后缀类线索使用 `null`。模块 include 没有匹配条目时，定位到 include 字段本身。
+- 在 schema `1.2` 追加 `remediation_hints`。旧报告省略行号和建议时使用空值。重放继续依据包摘要、消费树绑定和实际试验校验，建议字段仅供阅读。
+- 复用现有候选排序和报告序列化。Actions 注解参考官方工作流指令与 `actions/toolkit` 转义实现。[工作流指令](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-commands) · [转义实现](https://github.com/actions/toolkit/blob/main/packages/core/src/command.ts)

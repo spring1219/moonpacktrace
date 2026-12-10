@@ -311,10 +311,12 @@ test "report json roundtrip preserves fields" {
         path: "a.mbt",
         clue_kind: "gitignore_match",
         source_file: ".gitignore",
+        line: Some(3),
         rule: "*.mbt",
         note: "clue",
       },
     ],
+    remediation_hints: [],
     targets: [
       {
         target: "wasm-gc",
@@ -336,16 +338,32 @@ test "report json roundtrip preserves fields" {
       },
     ],
   }
+  let rep = {
+    ..rep,
+    remediation_hints: collect_remediation_hints(rep.packaging_clues),
+  }
   let text = rep.to_json_string()
   let parsed = parse_report_json(text).unwrap()
   assert_eq(parsed, rep)
   assert_eq(parsed.overall_exit_code(), 0)
+  assert_true(parsed.render_markdown().contains(".gitignore:3"))
+  assert_true(parsed.render_markdown().contains("Suggested Packaging Checks"))
+  let legacy = rep.to_json_value()
+  guard legacy is Object(fields) else { fail("expected report object") }
+  fields.remove("remediation_hints")
+  guard fields["packaging_clues"] is Array(items) && items[0] is Object(clue) else {
+    fail("expected a serialized clue")
+  }
+  clue.remove("line")
+  let legacy_report = parse_report_json(legacy.stringify()).unwrap()
+  assert_eq(legacy_report.packaging_clues[0].line, None)
+  assert_true(legacy_report.remediation_hints.is_empty())
 }
 
 ///|
 test "packaging clues detect gitignore, moonignore negation, pre-build, native-stub, and target suffixes" {
   let tree : Map[String, Bytes] = Map([])
-  tree[".gitignore"] = b"*_gen.mbt\n!keep_gen.mbt\ngenerated/\n"
+  tree[".gitignore"] = b"# Keep local outputs\r\n\r\n*_gen.mbt\r\n!keep_gen.mbt\r\ngenerated/\r\n"
   tree[".moonignore"] = b"assets/*.dat\n"
   tree["fonts/moon.pkg"] = b"options(\n  \"pre-build\": [{\"command\": \"gen\", \"output\": \"fonts_wasm_gen.mbt\"}],\n  \"native-stub\": [\"fonts_gen.c\"]\n)\n"
   tree["fonts/fonts_wasm_gen.mbt"] = b"pub let x = 1\n"
@@ -375,6 +393,24 @@ test "packaging clues detect gitignore, moonignore negation, pre-build, native-s
   assert_false(has_clue("keep_gen.mbt", "gitignore_match"))
   assert_true(has_clue("generated/table.mbt", "gitignore_match"))
   assert_true(has_clue("assets/data.dat", "moonignore_match"))
+  assert_true(
+    clues.any(c => {
+      c.clue_kind == "gitignore_match" &&
+      c.path == "fonts/fonts_wasm_gen.mbt" &&
+      c.line == Some(3)
+    }),
+  )
+  assert_true(clues.any(c => c.clue_kind == "native_stub" && c.line == Some(3)))
+  assert_true(
+    clues.any(c => c.clue_kind == "target_specific_file" && c.line is None),
+  )
+  assert_true(
+    collect_remediation_hints(clues).any(h => {
+      h.action == "include_generated_output" &&
+      h.source_file == "fonts/moon.pkg" &&
+      h.line == Some(2)
+    }),
+  )
 }
 
 ///|
@@ -450,23 +486,81 @@ test "guided order combines observed declarations, paths and target metadata" {
 }
 
 ///|
+test "guided order recognizes all supported type and trait declarations" {
+  let files : Map[String, Bytes] = Map([
+    ("a_decoy.mbt", b"pub let Unrelated = 0"),
+    (
+      "z_declarations.mbt", b"pub(all) struct Record {}\nenum Variant {}\ntype Model Int\nsuberror ReadError\npub trait Reader {}\ntypealias Alias = Int",
+    ),
+  ])
+  let candidates = ["a_decoy.mbt", "z_declarations.mbt"]
+  for name in ["Record", "Variant", "Model", "ReadError", "Reader", "Alias"] {
+    let failure = "The type or trait " + name + " is unbound."
+    assert_eq(
+      rank_candidates(candidates, files, [], "wasm-gc", failure)[0],
+      "z_declarations.mbt",
+    )
+  }
+  assert_eq(
+    rank_candidates(candidates, files, [], "wasm-gc", "Unrelated text"),
+    candidates,
+  )
+}
+
+///|
 test "JSON and DSL module clues distinguish paths, outputs, inputs and target declarations" {
   let pkg = b"options(targets: { \"feature.mbt\": [\"js\"] }, \"pre-build\": [{\"input\": \"keep.txt\", \"output\": [\"generated.mbt\"]}], \"native-stub\": [\"stub.c\"])"
   let values : Map[String, Bytes] = Map([
-    ("moon.mod.json", b"{\"source\":\"lib\",\"exclude\":[\"lib/*.c\"]}"),
+    (
+      "moon.mod.json", b"{\n\"source\":\"lib\",\n\"exclude\":[\n\"lib/*.c\"\n]\n}",
+    ),
     ("lib/moon.pkg", pkg),
   ])
   let paths = ["lib/feature.mbt", "lib/generated.mbt", "lib/stub.c", "lib/keep.txt"]
   let clues = collect_packaging_clues(values, paths)
-  assert_true(clues.any(c => c.path == "lib/stub.c" && c.clue_kind == "module_exclude"))
-  assert_true(clues.any(c => c.path == "lib/feature.mbt" && c.clue_kind == "package_target" && c.rule == "js"))
-  assert_true(clues.any(c => c.path == "lib/generated.mbt" && c.clue_kind == "pre_build_output"))
-  assert_false(clues.any(c => c.path == "lib/keep.txt" && c.clue_kind == "pre_build_output"))
-  values["moon.mod"] = b"source = \"lib\"\ninclude = [\"lib/\", \"!lib/keep.txt\"]\n"
+  assert_true(
+    clues.any(c => {
+      c.path == "lib/stub.c" &&
+      c.clue_kind == "module_exclude" &&
+      c.line == Some(4)
+    }),
+  )
+  assert_true(
+    clues.any(c => {
+      c.path == "lib/feature.mbt" &&
+      c.clue_kind == "package_target" &&
+      c.rule == "js"
+    }),
+  )
+  assert_true(
+    clues.any(c => {
+      c.path == "lib/generated.mbt" && c.clue_kind == "pre_build_output"
+    }),
+  )
+  assert_false(
+    clues.any(c => c.path == "lib/keep.txt" && c.clue_kind == "pre_build_output"),
+  )
+  values["moon.mod"] = b"source = \"lib\"\ninclude = [\n\"lib/\",\n\"!lib/keep.txt\"\n]\n"
   let dsl = collect_packaging_clues(values, paths)
-  assert_true(dsl.any(c => c.path == "lib/keep.txt" && c.clue_kind == "module_include_omission"))
-  assert_false(dsl.any(c => c.path == "lib/generated.mbt" && c.clue_kind == "module_include_omission"))
-  assert_true(dsl.any(c => c.path == "lib/generated.mbt" && c.clue_kind == "module_source" && c.rule == "lib"))
+  assert_true(
+    dsl.any(c => {
+      c.path == "lib/keep.txt" &&
+      c.clue_kind == "module_include_omission" &&
+      c.line == Some(4)
+    }),
+  )
+  assert_false(
+    dsl.any(c => {
+      c.path == "lib/generated.mbt" && c.clue_kind == "module_include_omission"
+    }),
+  )
+  assert_true(
+    dsl.any(c => {
+      c.path == "lib/generated.mbt" &&
+      c.clue_kind == "module_source" &&
+      c.rule == "lib"
+    }),
+  )
 }
 
 ///|
@@ -479,4 +573,203 @@ test "ZIP rejects empty and truncated input and compares newline bytes exactly" 
   assert_true(inspect_zip_bytes(b"not an archive") is Err(_))
   let diff = compute_tree_diff(inspect_zip_bytes(bytes).unwrap(), Map([("a.mbt", b"line\n")]), [], [])
   assert_eq(diff.content_drifted_paths, ["a.mbt"])
+}
+
+///|
+test "double-star ignore rules respect directory boundaries" {
+  let tree : Map[String, Bytes] = Map([
+    (".gitignore", b"src/**/generated.mbt\n**/top.mbt\nsrc/assets/**\n"),
+  ])
+  let clues = collect_packaging_clues(tree, [
+    "src/generated.mbt",
+    "src/a/b/generated.mbt",
+    "src/mygenerated.mbt",
+    "top.mbt",
+    "deep/top.mbt",
+    "mytop.mbt",
+    "src/assets/font.bin",
+    "src/assets/sub/font.bin",
+  ])
+  let matched : Array[String] = []
+  for c in clues {
+    if c.clue_kind == "gitignore_match" {
+      matched.push(c.path)
+    }
+  }
+  assert_true(matched.contains("src/generated.mbt"))
+  assert_true(matched.contains("src/a/b/generated.mbt"))
+  assert_false(matched.contains("src/mygenerated.mbt"))
+  assert_true(matched.contains("top.mbt"))
+  assert_true(matched.contains("deep/top.mbt"))
+  assert_false(matched.contains("mytop.mbt"))
+  assert_true(matched.contains("src/assets/font.bin"))
+  assert_true(matched.contains("src/assets/sub/font.bin"))
+}
+
+///|
+test "multi-target exit code and pack gate are independent of target order" {
+  let make_target = fn(name : String, status : TargetStatus) -> TargetReport {
+    {
+      target: name,
+      consumer_cmd: "moon run . --target " + name,
+      consumer_target_verified: true,
+      status,
+      detail: "",
+      recovered_files: [],
+      replaced_drifted_files: [],
+      unconverged_passing_subset: [],
+      recovered_zip_sha256: "",
+      original_exit_code: 0,
+      original_error_signature: "",
+      rollback_verified: false,
+      trials_used: 0,
+      cold_installs: 0,
+      repro_commands: [],
+      trial_log: [],
+    }
+  }
+  let make_report = fn(targets : Array[TargetReport]) -> DiagnosisReport {
+    {
+      schema_version: "1.2",
+      tool_version: "0.5.0",
+      diagnosis_mode: "missing-only",
+      search_strategy: "ddmin",
+      workspace_warnings: [],
+      scope_note: "",
+      module_name: "demo/pkg",
+      module_version: "0.1.0",
+      zip_path: "a.zip",
+      tree_path: "tree",
+      consumer_path: "consumer",
+      consumer_tree: None,
+      original_zip_sha256: "abc",
+      budget: 10,
+      repeat: 1,
+      missing_candidates: [],
+      content_drifted_paths: [],
+      excluded_noise_paths: [],
+      rejected_unsafe_paths: [],
+      packaging_clues: [],
+      remediation_hints: [],
+      targets,
+    }
+  }
+  let r1 = make_report([
+    make_target("js", OriginalAlreadyPasses),
+    make_target("wasm-gc", FullBackfillFailed),
+  ])
+  let r2 = make_report([
+    make_target("wasm-gc", FullBackfillFailed),
+    make_target("js", OriginalAlreadyPasses),
+  ])
+  assert_eq(r1.overall_exit_code(), 11)
+  assert_eq(r2.overall_exit_code(), 11)
+  assert_eq(r1.pack_gate_result(), (11, "FULL_BACKFILL_FAILED"))
+  assert_eq(r2.pack_gate_result(), (11, "FULL_BACKFILL_FAILED"))
+
+  let r3 = make_report([
+    make_target("js", BudgetExhausted),
+    make_target("native", FullBackfillFailed),
+  ])
+  let r4 = make_report([
+    make_target("native", FullBackfillFailed),
+    make_target("js", BudgetExhausted),
+  ])
+  assert_eq(r3.overall_exit_code(), r4.overall_exit_code())
+  assert_eq(r3.pack_gate_result(), r4.pack_gate_result())
+
+  let r5 = make_report([
+    make_target("js", OriginalAlreadyPasses),
+    make_target("wasm-gc", Recovered),
+  ])
+  let r6 = make_report([
+    make_target("wasm-gc", Recovered),
+    make_target("js", OriginalAlreadyPasses),
+  ])
+  assert_eq(r5.overall_exit_code(), 10)
+  assert_eq(r6.overall_exit_code(), 10)
+  assert_eq(r5.pack_gate_result(), (20, "PACK_DEFECT_DIAGNOSED"))
+  assert_eq(r6.pack_gate_result(), (20, "PACK_DEFECT_DIAGNOSED"))
+}
+
+///|
+test "report parser rejects unknown schema_version and binds executable permissions" {
+  let plain = ConsumerTreeEvidence::from_bytes(
+    Map([("verify.sh", b"#!/bin/sh\necho ok\n")]),
+    Map([]),
+  )
+  let exec = ConsumerTreeEvidence::from_bytes(
+    Map([("verify.sh", b"#!/bin/sh\necho ok\n")]),
+    Map([]),
+    executable_files=Map([("verify.sh", true)]),
+  )
+  assert_true(plain.sha256 != exec.sha256)
+  assert_false(plain.binds_executables)
+  let known_empty = ConsumerTreeEvidence::from_bytes(
+    Map([("verify.sh", b"#!/bin/sh\necho ok\n")]), Map([]), executable_files=Map([]),
+  )
+  assert_true(known_empty.binds_executables)
+  assert_eq(plain.sha256, known_empty.sha256)
+  assert_eq(plain.executable_files, [])
+  assert_eq(exec.executable_files, ["verify.sh"])
+
+  let rep : DiagnosisReport = {
+    schema_version: "1.2",
+    tool_version: "0.5.0",
+    diagnosis_mode: "missing-only",
+    search_strategy: "ddmin",
+    workspace_warnings: [],
+    scope_note: "",
+    module_name: "demo/pkg",
+    module_version: "0.1.0",
+    zip_path: "a.zip",
+    tree_path: "tree",
+    consumer_path: "consumer",
+    consumer_tree: Some(exec),
+    original_zip_sha256: "abc",
+    budget: 10,
+    repeat: 1,
+    missing_candidates: [],
+    content_drifted_paths: [],
+    excluded_noise_paths: [],
+    rejected_unsafe_paths: [],
+    packaging_clues: [],
+    remediation_hints: [],
+    targets: [],
+  }
+  let parsed = parse_report_json(rep.to_json_string()).unwrap()
+  assert_eq(parsed.consumer_tree.unwrap().executable_files, ["verify.sh"])
+  for evidence in [plain, known_empty] {
+    let restored = parse_report_json({ ..rep, consumer_tree: Some(evidence) }.to_json_string()).unwrap()
+    assert_eq(restored.consumer_tree.unwrap().binds_executables, evidence.binds_executables)
+  }
+
+  let bad_schema = { ..rep, schema_version: "9.9" }.to_json_string()
+  assert_true(parse_report_json(bad_schema) is Err(_))
+  let bad_empty = { ..rep, schema_version: "" }.to_json_string()
+  assert_true(parse_report_json(bad_empty) is Err(_))
+  let ok_v10 = { ..rep, schema_version: "1.0" }.to_json_string()
+  assert_true(parse_report_json(ok_v10) is Ok(_))
+}
+
+///|
+test "nested Git rules honor effective exceptions and stop at excluded directories" {
+  let tree : Map[String, Bytes] = Map([
+    (".gitignore", b"src/**/generated.mbt\nblocked/\nsealed\nopened/\n!opened/\n*.log\n"),
+    ("src/deep/.gitignore", b"# keep generated code\n!generated.mbt\ntrace.log\n"),
+    ("src/deep/.moonignore", b"generated.mbt\n"),
+    ("blocked/.gitignore", b"!file.mbt\n"),
+    ("sealed/.gitignore", b"!file.mbt\n"),
+    ("opened/.gitignore", b"!visible.log\n"),
+  ])
+  let clues = collect_packaging_clues(tree, [
+    "src/deep/generated.mbt", "src/deep/trace.log", "blocked/file.mbt",
+    "sealed/file.mbt", "opened/visible.log",
+  ])
+  let git = clues.filter(c => c.clue_kind == "gitignore_match")
+  assert_eq(git.length(), 3)
+  assert_true(git.any(c => c.path == "blocked/file.mbt" && c.source_file == ".gitignore" && c.line == Some(2)))
+  assert_true(git.any(c => c.path == "sealed/file.mbt" && c.source_file == ".gitignore" && c.line == Some(3)))
+  assert_true(git.any(c => c.path == "src/deep/trace.log" && c.source_file == "src/deep/.gitignore" && c.line == Some(3)))
+  assert_true(clues.any(c => c.path == "src/deep/generated.mbt" && c.clue_kind == "moonignore_match"))
 }

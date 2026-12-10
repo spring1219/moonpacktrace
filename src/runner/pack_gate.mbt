@@ -18,7 +18,7 @@ async fn resolve_output_dir(path : @path.Path) -> @path.Path {
 ///|
 async fn pack_work_root(parent : String) -> String {
   @fs.mkdir(parent, recursive=true, allow_exist=true)
-  let prefix = "moonpacktrace-pack-" + @env.now().to_string() + "-"
+  let prefix = "mpt-p-" + @env.now().to_string() + "-"
   for index = 0; index < 32; index = index + 1 {
     let candidate = join_path(parent, prefix + index.to_string())
     @fs.mkdir(candidate, permission=0o700) catch {
@@ -30,16 +30,110 @@ async fn pack_work_root(parent : String) -> String {
 }
 
 ///|
+///|
+async fn find_git_ancestors(tree_root_real : String) -> (String?, Array[String]) {
+  let mut dir = @path.Path(tree_root_real)
+  let rev_segments : Array[String] = []
+  while true {
+    let dir_str = dir.to_string()
+    let git_entry = join_path(dir_str, ".git")
+    if (@fs.exists(git_entry) catch { _ => false }) {
+      let segments : Array[String] = []
+      let mut i = rev_segments.length() - 1
+      while i >= 0 {
+        segments.push(rev_segments[i])
+        i = i - 1
+      }
+      return (Some(dir_str), segments)
+    }
+    let parent = dir.dirname()
+    if parent == dir {
+      return (None, [])
+    }
+    rev_segments.push(dir.basename().to_owned())
+    dir = parent
+  }
+  (None, [])
+}
+
+///|
+async fn copy_optional_regular_file(src : String, dst : String) -> Unit {
+  let is_reg = try @fs.kind(src, follow_symlink=true) is @fs.FileKind::Regular catch {
+    _ => false
+  }
+  if is_reg {
+    let bytes = @fs.read_file(src).binary()
+    let target = @path.Path(dst)
+    @fs.mkdir(target.dirname().to_string(), recursive=true, allow_exist=true)
+    @fs.write_file(dst, bytes, create_mode=CreateOrTruncate)
+  }
+}
+
+///|
+async fn copy_git_info_exclude(git_root : String, dst_git_dir : String) -> Unit {
+  let git_entry = join_path(git_root, ".git")
+  let kind = try @fs.kind(git_entry, follow_symlink=true) catch {
+    _ => return
+  }
+  match kind {
+    @fs.FileKind::Directory =>
+      copy_optional_regular_file(
+        join_path(join_path(git_entry, "info"), "exclude"),
+        join_path(join_path(dst_git_dir, "info"), "exclude"),
+      )
+    @fs.FileKind::Regular => {
+      let content = @fs.read_file(git_entry).text() catch { _ => return }
+      let trimmed = content.trim().to_owned()
+      if trimmed.has_prefix("gitdir:") {
+        let raw_dir = trimmed[7:].trim().to_owned()
+        if !raw_dir.is_empty() {
+          let resolved_gitdir = @path.Path(git_root).join(@path.Path(raw_dir)).to_string()
+          copy_optional_regular_file(
+            join_path(join_path(resolved_gitdir, "info"), "exclude"),
+            join_path(join_path(dst_git_dir, "info"), "exclude"),
+          )
+        }
+      }
+    }
+    _ => ()
+  }
+}
+
+///|
 async fn package_snapshot(
   tree : ScannedTree,
   work_root : String,
   timeout_ms : Int32,
 ) -> Result[Bytes, String] {
   try {
-    let source = join_path(work_root, "source")
-    write_tree_snapshot(tree, source)
-    // The packager inspects parent Git ignore rules up to the nearest .git.
-    @fs.mkdir(join_path(source, ".git"))
+    let source_root = join_path(work_root, "source")
+    @fs.mkdir(source_root, recursive=true, allow_exist=true)
+    let dst_git = join_path(source_root, ".git")
+    // Stop ancestor Git ignore traversal at source_root while preserving real
+    // enclosing Git root relative path and ancestor ignore rules.
+    @fs.mkdir(dst_git, recursive=true, allow_exist=true)
+    let (git_root_opt, rel_segments) = find_git_ancestors(tree.root_real)
+    let module_dir = match git_root_opt {
+      Some(git_root) => {
+        copy_git_info_exclude(git_root, dst_git)
+        let mut cur_real = git_root
+        let mut cur_dst = source_root
+        for seg in rel_segments {
+          for ignore_name in [".gitignore", ".ignore", ".moonignore"] {
+            copy_optional_regular_file(
+              join_path(cur_real, ignore_name),
+              join_path(cur_dst, ignore_name),
+            )
+          }
+          cur_real = join_path(cur_real, seg)
+          cur_dst = join_path(cur_dst, seg)
+          @fs.mkdir(cur_dst, recursive=true, allow_exist=true)
+        }
+        cur_dst
+      }
+      None => source_root
+    }
+    write_tree_snapshot(tree, module_dir)
     let build = join_path(work_root, "build")
     let tmp = join_path(work_root, "tmp")
     @fs.mkdir(tmp)
@@ -50,7 +144,7 @@ async fn package_snapshot(
       @process.collect_output(
         "moon",
         ["package", "--target-dir", build],
-        cwd=source,
+        cwd=module_dir,
         extra_env~,
         inherit_env~,
         no_console_window=true,
@@ -59,6 +153,10 @@ async fn package_snapshot(
     if code != 0 {
       let out = stdout.text() catch { _ => "" }
       let err = stderr.text() catch { _ => "" }
+      if @async.platform is Windows &&
+        (windows_build_path_failure(err, build) || windows_build_path_failure(out, build)) {
+        return Err(windows_build_path_message)
+      }
       return Err(
         "moon package failed (exit " + code.to_string() + "):\n" + out + err,
       )
@@ -152,11 +250,26 @@ pub async fn run_check_pack(
       )
     }
   }
-  let work_root = pack_work_root(work_parent) catch {
-    e =>
-      return Err(
-        (2, "could not create isolated pack workspace: " + e.to_string()),
-      )
+  let work_root = if cfg.work_dir is Some(_) {
+    pack_work_root(work_parent) catch {
+      e => return Err((2, "could not create isolated pack workspace: " + e.to_string()))
+    }
+  } else {
+    let candidate = match create_work_root(None, out_dir, "mpt-p") {
+      Ok(root) => root
+      Err(e) => return Err((2, "could not create isolated pack workspace: " + e))
+    }
+    let source = strip_win_extended_prefix(tree.root_real)
+    let consumer_root = strip_win_extended_prefix(consumer)
+    if @core.is_safe_tree_target(source, candidate) ||
+      @core.is_safe_tree_target(consumer_root, candidate) {
+      safe_rmdir(candidate)
+      pack_work_root(out_dir) catch {
+        e => return Err((2, "could not create isolated pack workspace: " + e.to_string()))
+      }
+    } else {
+      candidate
+    }
   }
   let result = check_packed_snapshot(cfg, tree, consumer, work_root, out_dir, guided~)
   if !cfg.keep_work {
@@ -191,9 +304,8 @@ async fn check_packed_snapshot(
     tree_path: strip_win_extended_prefix(tree.root_real),
     consumer_path: strip_win_extended_prefix(consumer),
     out_dir,
-    work_dir: Some(work_root),
   }
-  match diagnose_archive(cfg, bytes, zip, tree, guided~) {
+  match diagnose_archive(cfg, bytes, zip, tree, guided~, pack_work_root=work_root) {
     Err(e) => Err((2, e))
     Ok(report) =>
       match export_pack_outputs(out_dir, bytes, report) {

@@ -1,4 +1,35 @@
 ///|
+let windows_build_path_message : String =
+  "Windows MoonBit could not write a build artifact at a path of 260 or more characters. Use a shorter --work-dir or TEMP path."
+
+///|
+/// Some Windows MoonBit versions report paths beyond MAX_PATH as missing files.
+fn windows_build_path_failure(stderr : String, build_root : String) -> Bool {
+  let prefix = strip_win_extended_prefix(build_root).replace_all(old="\\", new="/") + "/"
+  let marker = "Sys_error(\""
+  let suffix = ": No such file or directory\")"
+  for raw in stderr.split("\n") {
+    let line = raw.trim().to_owned()
+    let error = if line.has_prefix("Error: ") {
+      line[7:].to_owned()
+    } else {
+      line
+    }
+    if !error.has_prefix(marker) || !error.has_suffix(suffix) {
+      continue
+    }
+    let path = error[marker.length():error.length() - suffix.length()]
+      .to_owned()
+      .replace_all(old="\\\\", new="\\")
+    let path = strip_win_extended_prefix(path).replace_all(old="\\", new="/")
+    if path.length() >= 260 && path.has_prefix(prefix) {
+      return true
+    }
+  }
+  false
+}
+
+///|
 pub(all) struct RunConfig {
   zip_path : String
   tree_path : String
@@ -495,7 +526,10 @@ async fn run_isolated_trial(
       let stderr = err_data.text() catch { _ => "" }
       let sig = @core.extract_error_signature(code, stdout, stderr, strip_paths)
       let mut infra_err = ""
-      if fetches <= 0 {
+      if code != 0 && @async.platform is Windows &&
+        windows_build_path_failure(stderr, join_path(trial_consumer, "_build")) {
+        infra_err = windows_build_path_message
+      } else if fetches <= 0 {
         infra_err = "target package " +
           manifest.name +
           "@" +
@@ -515,6 +549,10 @@ async fn run_isolated_trial(
         infra_err = "registry checksum mismatch reported by moon toolchain"
       } else if stderr.contains("corrupt deflate stream") {
         infra_err = "corrupt archive stream reported by moon toolchain during install"
+      } else if code == 0 && is_standard_moon_test_cmd(consumer_cmd) {
+        if verify_moon_test_execution(stdout, stderr) is Some(reason) {
+          infra_err = reason
+        }
       }
       {
         exit_code: code,

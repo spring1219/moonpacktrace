@@ -642,7 +642,7 @@ async fn create_work_root(
     }
     None =>
       try @fs.tmpdir(prefix~) catch {
-        _ => {
+        primary_error => {
           let base = if !fallback_parent.is_empty() {
             fallback_parent
           } else {
@@ -653,7 +653,15 @@ async fn create_work_root(
             prefix + @env.now().to_string(),
           )
           @fs.mkdir(run_sub, recursive=true, allow_exist=true) catch {
-            e => return Err("failed to create fallback work dir '" + run_sub + "': " + e.to_string())
+            fallback_error =>
+              return Err(
+                "failed to create system temporary work dir: " +
+                primary_error.to_string() +
+                "\nfailed to create fallback work dir '" +
+                run_sub +
+                "': " +
+                fallback_error.to_string(),
+              )
           }
           run_sub
         }
@@ -692,12 +700,38 @@ pub async fn run_diagnose(
 }
 
 ///|
+fn diagnosis_remediation_hints(
+  clues : Array[@core.PackagingClue],
+  targets : Array[@core.TargetReport],
+) -> Array[@core.RemediationHint] {
+  let recovered : Map[String, Bool] = Map([])
+  for target in targets {
+    if target.status == @core.TargetStatus::Recovered {
+      for path in target.recovered_files {
+        recovered[path] = true
+      }
+      for path in target.replaced_drifted_files {
+        recovered[path] = true
+      }
+    }
+  }
+  if !recovered.is_empty() {
+    @core.collect_remediation_hints(clues.filter(clue => recovered.contains(clue.path)))
+  } else if targets.all(target => target.status == @core.TargetStatus::OriginalAlreadyPasses) {
+    []
+  } else {
+    @core.collect_remediation_hints(clues)
+  }
+}
+
+///|
 async fn diagnose_archive(
   cfg : RunConfig,
   orig_zip_bytes : Bytes,
   zip_snap : @core.ZipSnapshot,
   tree : ScannedTree,
   guided~ : Bool,
+  pack_work_root? : String,
 ) -> Result[@core.DiagnosisReport, String] {
   let manifest = match @core.extract_manifest_from_zip(zip_snap) {
     Ok(m) => m
@@ -755,6 +789,7 @@ async fn diagnose_archive(
     excluded_noise_paths: diff.excluded_noise_paths,
     rejected_unsafe_paths: diff.rejected_unsafe_paths,
     packaging_clues: all_clues,
+    remediation_hints: [],
     targets: [],
   }
   if !diff.rejected_unsafe_paths.is_empty() && cfg.strict_unsafe_paths {
@@ -786,11 +821,15 @@ async fn diagnose_archive(
   }
   let base_report = {
     ..base_report,
-    consumer_tree: Some(@core.ConsumerTreeEvidence::from_bytes(consumer.files, consumer.directories)),
+    consumer_tree: Some(consumer.evidence(bind_executables=!(@async.platform is Windows))),
   }
-  let work_root = match create_work_root(cfg.work_dir, cfg.out_dir, "moonpacktrace-") {
-    Ok(w) => w
-    Err(e) => return Err(e)
+  let work_root = match pack_work_root {
+    Some(root) => root
+    None =>
+      match create_work_root(cfg.work_dir, cfg.out_dir, "moonpacktrace-") {
+        Ok(w) => w
+        Err(e) => return Err(e)
+      }
   }
   let registry = LoopbackRegistry::new(
     owner,
@@ -847,17 +886,18 @@ async fn diagnose_archive(
     e => Some(e.to_string())
   }
   server.close()
-  if !cfg.keep_work {
+  if !cfg.keep_work && pack_work_root is None {
     safe_rmdir(work_root)
   }
   match run_err {
     Some(e) => return Err("diagnosis runtime failure: " + e)
     None => ()
   }
-  for t in targets_out {
-    base_report.targets.push(t)
-  }
-  Ok(base_report)
+  Ok({
+    ..base_report,
+    remediation_hints: diagnosis_remediation_hints(all_clues, targets_out),
+    targets: targets_out,
+  })
 }
 
 ///|
@@ -1029,7 +1069,8 @@ pub async fn run_replay(
     Ok(snapshot) => snapshot
     Err(e) => return (2, "replay failed: " + e)
   }
-  let current_evidence = @core.ConsumerTreeEvidence::from_bytes(consumer.files, consumer.directories)
+  let bind_executables = report.consumer_tree is Some(recorded) && recorded.binds_executables
+  let current_evidence = consumer.evidence(bind_executables~)
   let changed_consumer = match report.consumer_tree {
     Some(recorded) => {
       let different = recorded.sha256 != current_evidence.sha256
@@ -1088,6 +1129,9 @@ pub async fn run_replay(
     details.push("consumer_binding: changed (SHA-256 " + current_evidence.sha256 + ")")
   } else {
     details.push("consumer_binding: matched (SHA-256 " + current_evidence.sha256 + ")")
+  }
+  if report.consumer_tree is Some(recorded) && !recorded.binds_executables {
+    details.push("consumer executable permissions were not recorded")
   }
   if has_workspace_manifest(tree_path) || has_workspace_manifest(consumer_path) {
     details.push("workspace warning: moon.work detected; replay uses isolated registry dependencies")

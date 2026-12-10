@@ -755,6 +755,7 @@ async test "acceptance 11: opt-in missing-or-drifted mode recovers drifted + mis
   write_text(join_path(tree_dir, "stale_gen.mbt"), "fn stale_part() -> Int { 30 }\n")
   write_text(join_path(tree_dir, "missing_gen.mbt"), "fn missing_part() -> Int { 12 }\n")
   write_text(join_path(tree_dir, "decoy_drift.mbt"), "fn unused_d() -> Int { 1 }\n")
+  write_text(join_path(tree_dir, ".moonignore"), "*_gen.mbt\ndecoy_drift.mbt\n")
 
   // ZIP has stale_gen.mbt with OLD bytes (returns 0 instead of 30) and omits missing_gen.mbt
   let (zb, _) = @core.build_zip_from_entries([
@@ -800,6 +801,9 @@ async test "acceptance 11: opt-in missing-or-drifted mode recovers drifted + mis
   assert_eq(rep_default.overall_exit_code(), 11)
   assert_eq(rep_default.targets[0].status, @core.TargetStatus::FullBackfillFailed)
   assert_eq(rep_default.content_drifted_paths, ["stale_gen.mbt"])
+  assert_eq(rep_default.remediation_hints.map(hint => hint.path), [
+    "decoy_drift.mbt", "missing_gen.mbt", "stale_gen.mbt",
+  ])
 
   // Opt-in missing-or-drifted mode recovers BOTH missing_gen.mbt and stale_gen.mbt and passes replay!
   let out_drift = join_path(root, "out_drift")
@@ -826,6 +830,9 @@ async test "acceptance 11: opt-in missing-or-drifted mode recovers drifted + mis
   assert_eq(rep_drift.targets[0].status, @core.TargetStatus::Recovered)
   assert_eq(rep_drift.targets[0].recovered_files, ["missing_gen.mbt"])
   assert_eq(rep_drift.targets[0].replaced_drifted_files, ["stale_gen.mbt"])
+  assert_eq(rep_drift.remediation_hints.map(hint => hint.path), [
+    "missing_gen.mbt", "stale_gen.mbt",
+  ])
   assert_true(rep_drift.targets[0].rollback_verified)
 
   let rep_path = join_path(out_drift, "report.json")
@@ -912,10 +919,28 @@ async test "acceptance 12: packaging clues recorded in report for gitignore and 
 }
 
 ///|
+test "identify an overlong Windows build artifact path without masking real missing files" {
+  let build = "E:\\tmp\\consumer\\_build"
+  let short = build + "\\debug\\alpha.typechecked"
+  let long = build + "\\" + "module".repeat(40) + "\\alpha.typechecked"
+  fn toolchain_error(path : String) -> String {
+    "Error: Sys_error(\"" + path.replace_all(old="\\", new="\\\\") +
+    ": No such file or directory\")"
+  }
+  assert_true(windows_build_path_failure(toolchain_error(long), build))
+  assert_false(windows_build_path_failure(toolchain_error(short), build))
+  assert_false(windows_build_path_failure(toolchain_error(long), "D:\\elsewhere\\build"))
+  assert_false(windows_build_path_failure("Error: value identifier is unbound", build))
+}
+
+///|
 async test "acceptance 13: check-pack validates a real ZIP and leaves source unchanged" {
   let root = make_test_root("mpt pack spaces-")
+  @fs.mkdir(join_path(root, ".git"), recursive=true, allow_exist=true)
   let (_, tree, consumer) = setup_dual_missing_fixture(root, false, false, false)
   @fs.rmdir(join_path(tree, "_build"), recursive=true)
+  // Reports may live deep in a CI workspace. Use the default trial location.
+  let output_parent = join_path(root, "reports-for-a-deep-windows-checkout")
   let cfg : RunConfig = {
     zip_path: "",
     tree_path: tree,
@@ -927,7 +952,7 @@ async test "acceptance 13: check-pack validates a real ZIP and leaves source unc
     upstream_url: "offline",
     upstream_cache_dir: None,
     work_dir: None,
-    out_dir: join_path(root, "output"),
+    out_dir: join_path(output_parent, "output"),
     timeout_ms: 120000,
     strict_unsafe_paths: true,
     keep_work: false,
@@ -1222,5 +1247,370 @@ async test "acceptance 19: replay binds consumer bytes, rejects target edits, an
   let (legacy, legacy_msg) = run_replay(legacy_path, None, "offline", None, None, 120000, consumer_override=moved)
   assert_eq(legacy, 0)
   assert_true(legacy_msg.contains("consumer_binding: unbound"))
+  let bogus_schema_path = join_path(out, "bogus-schema.json")
+  write_text(bogus_schema_path, { ..report, schema_version: "9.9", consumer_tree: None }.to_json_string())
+  let (bogus_rc, bogus_msg) = run_replay(bogus_schema_path, None, "offline", None, None, 120000, consumer_override=moved)
+  assert_eq(bogus_rc, 2)
+  assert_true(bogus_msg.contains("unsupported schema_version"))
+  safe_rmdir(root)
+}
+
+///|
+async test "acceptance 21: check-pack preserves ancestor gitignore rules in submodules and rejects dry-run" {
+  let root = make_test_root("mpt submod-")
+  let repo_root = join_path(root, "repo")
+  let submod = join_path(join_path(repo_root, "packages"), "sublib")
+  let consumer = join_path(root, "consumer")
+  @fs.mkdir(join_path(repo_root, ".git"), recursive=true, allow_exist=true)
+  @fs.mkdir(submod, recursive=true, allow_exist=true)
+  @fs.mkdir(consumer, recursive=true, allow_exist=true)
+  write_text(join_path(repo_root, ".gitignore"), "packages/sublib/secret_part.mbt\n")
+  write_text(
+    join_path(submod, "moon.mod"),
+    "name = \"demo/sublib\"\nversion = \"0.1.0\"\n",
+  )
+  write_text(join_path(submod, "moon.pkg"), "options()\n")
+  write_text(
+    join_path(submod, "lib.mbt"),
+    "pub fn answer() -> Int { secret_val() }\n",
+  )
+  write_text(
+    join_path(submod, "secret_part.mbt"),
+    "fn secret_val() -> Int { 42 }\n",
+  )
+  write_text(
+    join_path(consumer, "moon.mod"),
+    "name = \"demo/subapp\"\nversion = \"0.1.0\"\nimport { \"demo/sublib@0.1.0\" }\n",
+  )
+  write_text(
+    join_path(consumer, "moon.pkg"),
+    "import { \"demo/sublib\" }\npkgtype(kind: \"executable\")\n",
+  )
+  write_text(
+    join_path(consumer, "main.mbt"),
+    "fn main { if @sublib.answer() != 42 { abort(\"bad\") }; println(\"42\") }\n",
+  )
+
+  // First run direct `moon package` in submodule and capture actual ZIP members
+  let direct_build = join_path(root, "direct-build")
+  let (extra_env, inherit_env) = isolated_workspace_env(Map([]))
+  let (pack_code, _, _) = @process.collect_output(
+    "moon",
+    ["package", "--target-dir", direct_build],
+    cwd=submod,
+    extra_env~,
+    inherit_env~,
+    no_console_window=true,
+  )
+  assert_eq(pack_code, 0)
+  let direct_pub = join_path(direct_build, "publish")
+  let direct_zips = @fs.readdir(direct_pub).filter(name => name.has_suffix(".zip"))
+  assert_eq(direct_zips.length(), 1)
+  let direct_snap = @core.inspect_zip_bytes(
+    @fs.read_file(join_path(direct_pub, direct_zips[0])).binary(),
+  ).unwrap()
+  assert_false(direct_snap.entries.contains("secret_part.mbt"))
+
+  // Non-executing preview flags must be rejected before packing
+  for bad_cmd in [
+    "moon test --target {target} --dry-run",
+    "moon run . --target {target} --dry-run",
+    "moon test --target {target} --outline",
+    "moon build --target {target} --dry-run",
+    "moon check --target {target} --help",
+  ] {
+    let bad_out = join_path(root, "bad-out")
+    let bad_cfg : RunConfig = {
+      zip_path: "",
+      tree_path: submod,
+      consumer_path: consumer,
+      targets: ["wasm-gc"],
+      consumer_cmd_template: bad_cmd,
+      budget: 10,
+      repeat: 1,
+      upstream_url: "offline",
+      upstream_cache_dir: None,
+      work_dir: None,
+      out_dir: bad_out,
+      timeout_ms: 120000,
+      strict_unsafe_paths: true,
+      keep_work: false,
+      allow_drift_replace: false,
+    }
+    match run_check_pack(bad_cfg) {
+      Err((code, msg)) => {
+        assert_eq(code, 2)
+        assert_true(msg.contains("previews or does not execute"))
+      }
+      Ok(_) => fail("expected check-pack to reject " + bad_cmd)
+    }
+    assert_false(@fs.exists(bad_out))
+  }
+
+  // Real check-pack must produce matching ZIP members and return 20 recovering secret_part.mbt
+  let out_dir = join_path(root, "gate-out")
+  let cfg : RunConfig = {
+    zip_path: "",
+    tree_path: submod,
+    consumer_path: consumer,
+    targets: ["wasm-gc"],
+    consumer_cmd_template: "moon run . --target {target}",
+    budget: 10,
+    repeat: 1,
+    upstream_url: "offline",
+    upstream_cache_dir: None,
+    work_dir: None,
+    out_dir,
+    timeout_ms: 120000,
+    strict_unsafe_paths: true,
+    keep_work: false,
+    allow_drift_replace: false,
+  }
+  let report = run_check_pack(cfg).unwrap()
+  assert_eq(report.pack_gate_result(), (20, "PACK_DEFECT_DIAGNOSED"))
+  assert_eq(report.targets[0].recovered_files, ["secret_part.mbt"])
+  let gate_snap = @core.inspect_zip_bytes(
+    @fs.read_file(join_path(out_dir, "packed.zip")).binary(),
+  ).unwrap()
+  let direct_paths : Array[String] = []
+  for p, _ in direct_snap.entries {
+    direct_paths.push(p)
+  }
+  let gate_paths : Array[String] = []
+  for p, _ in gate_snap.entries {
+    gate_paths.push(p)
+  }
+  @core.sort_strings_lex(direct_paths)
+  @core.sort_strings_lex(gate_paths)
+  assert_eq(gate_paths, direct_paths)
+  safe_rmdir(root)
+}
+
+///|
+async test "acceptance 22: POSIX consumer snapshot preserves executable bit and replay detects chmod" {
+  if @async.platform is Windows {
+    return
+  }
+  let root = make_test_root("mpt execbit-")
+  let (zip_path, tree_dir, consumer_dir) = setup_dual_missing_fixture(
+    root,
+    false,
+    false,
+    false,
+  )
+  let script_path = join_path(consumer_dir, "verify.sh")
+  write_text(script_path, "#!/bin/sh\nset -e\nexec moon run . --target wasm-gc\n")
+  @fs.chmod(script_path, 0o755)
+  let out_dir = join_path(root, "out")
+  let cfg : RunConfig = {
+    zip_path,
+    tree_path: tree_dir,
+    consumer_path: consumer_dir,
+    targets: ["wasm-gc"],
+    consumer_cmd_template: "./verify.sh",
+    budget: 10,
+    repeat: 1,
+    upstream_url: "offline",
+    upstream_cache_dir: None,
+    work_dir: None,
+    out_dir,
+    timeout_ms: 120000,
+    strict_unsafe_paths: true,
+    keep_work: false,
+    allow_drift_replace: false,
+  }
+  let report = run_diagnose(cfg).unwrap()
+  assert_eq(report.overall_exit_code(), 0)
+  assert_eq(report.targets[0].recovered_files, ["part_x.mbt", "part_y.mbt"])
+  assert_eq(report.consumer_tree.unwrap().executable_files, ["verify.sh"])
+
+  let rep_path = join_path(out_dir, "report.json")
+  let (ok_rc, ok_msg) = run_replay(
+    rep_path,
+    None,
+    "offline",
+    None,
+    None,
+    120000,
+    trust_report_cmd=true,
+  )
+  assert_eq(ok_rc, 0)
+  assert_true(ok_msg.has_prefix("REPLAY PASS"))
+
+  @fs.chmod(script_path, 0o644)
+  let (changed_rc, changed_msg) = run_replay(
+    rep_path,
+    None,
+    "offline",
+    None,
+    None,
+    120000,
+    trust_report_cmd=true,
+  )
+  assert_eq(changed_rc, 2)
+  assert_true(changed_msg.contains("consumer tree SHA-256 mismatch"))
+  safe_rmdir(root)
+}
+
+///|
+test "moon test summary parser distinguishes passing, zero-test, and opaque outputs" {
+  assert_eq(
+    verify_moon_test_execution("Total tests: 3, passed: 3, failed: 0.\r\n", ""),
+    None,
+  )
+  assert_eq(
+    verify_moon_test_execution(
+      "Total tests: 2, passed: 1, failed: 0, skipped: 1.\n",
+      "",
+    ),
+    None,
+  )
+  assert_true(
+    verify_moon_test_execution(
+      "Warning: no test entry found.\nTotal tests: 0, passed: 0, failed: 0.\n",
+      "",
+    )
+    is Some(msg) &&
+    msg.contains("executed 0 passing tests"),
+  )
+  assert_true(
+    verify_moon_test_execution(
+      "Total tests: 2, passed: 0, failed: 0, skipped: 2.\n",
+      "",
+    )
+    is Some(msg) &&
+    msg.contains("executed 0 passing tests"),
+  )
+  assert_true(
+    verify_moon_test_execution("", "") is Some(msg) &&
+    msg.contains("without verifiable test execution summary"),
+  )
+  assert_true(
+    verify_moon_test_execution("custom opaque output\n", "") is Some(msg) &&
+    msg.contains("without verifiable test execution summary"),
+  )
+  assert_true(
+    validate_consumer_command("moon run . --target wasm-gc --build-only", "wasm-gc")
+    is Err(_),
+  )
+  assert_true(
+    validate_consumer_command("moon test --target wasm-gc --build-only", "wasm-gc")
+    is Err(_),
+  )
+  assert_true(
+    validate_consumer_command("moon run . --target wasm-gc -- --build-only", "wasm-gc")
+    is Ok(true),
+  )
+  assert_true(
+    validate_consumer_command("moon check --target wasm-gc", "wasm-gc") is Ok(true),
+  )
+  assert_true(
+    validate_consumer_command("moon build --target wasm-gc", "wasm-gc") is Ok(true),
+  )
+}
+
+///|
+async test "acceptance 23: gate rejects run/test --build-only, zero-test filter, and quiet moon test while allowing real tests and check/build" {
+  let root = make_test_root("mpt execgate-")
+  @fs.mkdir(join_path(root, ".git"), recursive=true, allow_exist=true)
+  let lib_dir = join_path(root, "lib")
+  let consumer = join_path(root, "consumer")
+  @fs.mkdir(lib_dir, recursive=true, allow_exist=true)
+  @fs.mkdir(consumer, recursive=true, allow_exist=true)
+  write_text(
+    join_path(lib_dir, "moon.mod"),
+    "name = \"demo/exlib\"\nversion = \"0.1.0\"\n",
+  )
+  write_text(join_path(lib_dir, "moon.pkg"), "options()\n")
+  write_text(join_path(lib_dir, "lib.mbt"), "pub fn value() -> Int { 42 }\n")
+
+  write_text(
+    join_path(consumer, "moon.mod"),
+    "name = \"demo/exapp\"\nversion = \"0.1.0\"\nimport { \"demo/exlib@0.1.0\" }\n",
+  )
+  write_text(
+    join_path(consumer, "moon.pkg"),
+    "import { \"demo/exlib\" }\npkgtype(kind: \"executable\")\n",
+  )
+  write_text(
+    join_path(consumer, "main.mbt"),
+    "fn main { if @exlib.value() != 999 { abort(\"assertion fails\") } }\n",
+  )
+  write_text(
+    join_path(consumer, "consumer_test.mbt"),
+    "test \"checks value\" { assert_eq(@exlib.value(), 999) }\n",
+  )
+
+  let make_cfg = fn(cmd : String, out_name : String) -> RunConfig {
+    {
+      zip_path: "",
+      tree_path: lib_dir,
+      consumer_path: consumer,
+      targets: ["wasm-gc"],
+      consumer_cmd_template: cmd,
+      budget: 5,
+      repeat: 1,
+      upstream_url: "offline",
+      upstream_cache_dir: None,
+      work_dir: None,
+      out_dir: join_path(root, out_name),
+      timeout_ms: 120000,
+      strict_unsafe_paths: true,
+      keep_work: false,
+      allow_drift_replace: false,
+    }
+  }
+
+  // 1. Failing assertion under normal moon run / moon test must fail with 11 (FULL_BACKFILL_FAILED)
+  let run_fail = run_check_pack(make_cfg("moon run . --target {target}", "out-run-fail")).unwrap()
+  assert_eq(run_fail.pack_gate_result(), (11, "FULL_BACKFILL_FAILED"))
+  let test_fail = run_check_pack(make_cfg("moon test --target {target}", "out-test-fail")).unwrap()
+  assert_eq(test_fail.pack_gate_result(), (11, "FULL_BACKFILL_FAILED"))
+
+  // 2. --build-only on run / test must be rejected before packing (exit 2, no out dir)
+  for pair in [
+    ("moon run . --target {target} --build-only", "out-run-bo"),
+    ("moon test --target {target} --build-only", "out-test-bo"),
+  ] {
+    let cfg = make_cfg(pair.0, pair.1)
+    match run_check_pack(cfg) {
+      Err((code, msg)) => {
+        assert_eq(code, 2)
+        assert_true(msg.contains("previews or does not execute"))
+      }
+      Ok(_) => fail("expected check-pack to reject " + pair.0)
+    }
+    assert_false(@fs.exists(cfg.out_dir))
+  }
+
+  // 3. moon test --filter matching 0 tests must NOT pass (2 INFRA_ERROR)
+  let zero_rep = run_check_pack(
+    make_cfg("moon test --target {target} --filter NO_SUCH_TEST", "out-zero"),
+  ).unwrap()
+  assert_eq(zero_rep.pack_gate_result(), (2, "INFRA_ERROR"))
+  assert_true(zero_rep.targets[0].detail.contains("executed 0 passing tests"))
+
+  // 4. moon test -q suppressing summary output must NOT pass (2 INFRA_ERROR)
+  let quiet_rep = run_check_pack(
+    make_cfg("moon test --target {target} -q --filter NO_SUCH_TEST", "out-quiet"),
+  ).unwrap()
+  assert_eq(quiet_rep.pack_gate_result(), (2, "INFRA_ERROR"))
+  assert_true(
+    quiet_rep.targets[0].detail.contains("without verifiable test execution summary"),
+  )
+
+  // 5. Explicit compile-only moon check / moon build remain allowed and verify compilation
+  let check_ok = run_check_pack(make_cfg("moon check --target {target}", "out-check")).unwrap()
+  assert_eq(check_ok.pack_gate_result(), (0, "PACK_VERIFIED"))
+  let build_ok = run_check_pack(make_cfg("moon build --target {target}", "out-build")).unwrap()
+  assert_eq(build_ok.pack_gate_result(), (0, "PACK_VERIFIED"))
+
+  // 6. Normal moon test with real passing assertion succeeds with 0 PACK_VERIFIED
+  write_text(
+    join_path(consumer, "consumer_test.mbt"),
+    "test \"checks value\" { assert_eq(@exlib.value(), 42) }\n",
+  )
+  let test_ok = run_check_pack(make_cfg("moon test --target {target}", "out-test-ok")).unwrap()
+  assert_eq(test_ok.pack_gate_result(), (0, "PACK_VERIFIED"))
   safe_rmdir(root)
 }

@@ -79,3 +79,9 @@
 ### 工作区环境变量影响旧报告的完整错误签名
 
 Moon 在 `MOON_WORK` 与弃用的 `MOON_NO_WORKSPACE` 同时存在时会向错误输出写入警告。隔离打包和试验统一设置 `MOON_WORK=off`，并从子进程环境移除宿主遗留的变量。可以在宿主设置 `MOON_NO_WORKSPACE=1` 后重放公开版 Typst 报告，核对两个目标的旧摘要仍可复验。
+
+### Windows 深目录中的 MoonBit 产物路径超长
+
+- **症状**：同一健康包的 JS 试验在深目录报 `Sys_error(...alpha.typechecked: No such file or directory)`，两轮被误判为 `FLAKY_ORACLE`。实测产物路径为 261 字符。
+- **处理**：让 `check-pack` 默认在系统临时目录打包并复用同一个工作根进行消费。报告目录可继续留在原位置。若临时路径仍过长，设置较短的 `--work-dir` 或 `TEMP`。已识别的 MoonBit 长路径错误返回退出码 2 或 `INFRA_ERROR`。
+- **验证**：Moon 0.1.20261119 与 MSVC x64 下，深层报告目录默认门禁通过，显式长工作目录触发可操作提示。全量 Native 44/44，三后端演示通过。2026-12-10。

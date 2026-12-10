@@ -1,0 +1,58 @@
+name: MoonBit release package gate
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  check-pack:
+    runs-on: ubuntu-latest
+    env:
+      MOONPACKTRACE_REF: v0.5.0
+      CONSUMER_FIXTURE: examples/release-consumer
+      CONSUMER_TARGETS: wasm-gc,native,js
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install MoonBit
+        run: |
+          curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash
+          echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
+
+      - name: Build MoonPackTrace
+        run: |
+          tool="$RUNNER_TEMP/moonpacktrace-tool"
+          git clone --depth 1 --branch "$MOONPACKTRACE_REF" https://github.com/spring1219/moonpacktrace.git "$tool"
+          cd "$tool"
+          moon update
+          moon build src/cmd/moonpacktrace --target native --release --deny-warn
+
+      - name: Verify the packaged library in a downstream module
+        run: |
+          consumer="$RUNNER_TEMP/moonpacktrace-consumer"
+          cp -R -- "$CONSUMER_FIXTURE" "$consumer"
+          "$RUNNER_TEMP/moonpacktrace-tool/_build/native/release/build/cmd/moonpacktrace/moonpacktrace.exe" \
+            check-pack --tree . --consumer "$consumer" --target "$CONSUMER_TARGETS" \
+            --consumer-cmd 'moon test --target {target}' --github-annotations \
+            --out "$RUNNER_TEMP/moonpacktrace-report"
+
+      - name: Upload the package gate report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: moonpacktrace-report
+          path: ${{ runner.temp }}/moonpacktrace-report/
+          if-no-files-found: ignore

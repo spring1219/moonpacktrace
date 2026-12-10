@@ -1,5 +1,5 @@
 ///|
-pub let tool_version : String = "0.4.0"
+pub let tool_version : String = "0.5.0"
 
 ///|
 #derive(Debug, Eq)
@@ -114,6 +114,7 @@ pub(all) struct DiagnosisReport {
   excluded_noise_paths : Array[String]
   rejected_unsafe_paths : Array[String]
   packaging_clues : Array[PackagingClue]
+  remediation_hints : Array[RemediationHint]
   targets : Array[TargetReport]
 }
 
@@ -141,15 +142,35 @@ fn trial_to_json(t : TrialRecord) -> Json {
 }
 
 ///|
+fn clue_line_to_json(line : Int32?) -> Json {
+  match line {
+    Some(number) => Json::number(number.to_double())
+    None => Json::null()
+  }
+}
 ///|
-fn clue_to_json(c : PackagingClue) -> Json {
+pub fn PackagingClue::to_json_value(c : PackagingClue) -> Json {
   let obj : Map[String, Json] = Map([])
   obj["path"] = Json::string(c.path)
   obj["clue_kind"] = Json::string(c.clue_kind)
   obj["source_file"] = Json::string(c.source_file)
+  obj["line"] = clue_line_to_json(c.line)
   obj["rule"] = Json::string(c.rule)
   obj["note"] = Json::string(c.note)
   Json::object(obj)
+}
+
+///|
+pub fn RemediationHint::to_json_value(h : RemediationHint) -> Json {
+  Json::object(
+    Map([
+      ("path", Json::string(h.path)),
+      ("action", Json::string(h.action)),
+      ("source_file", Json::string(h.source_file)),
+      ("line", clue_line_to_json(h.line)),
+      ("suggestion", Json::string(h.suggestion)),
+    ]),
+  )
 }
 
 ///|
@@ -199,6 +220,9 @@ pub fn DiagnosisReport::to_json_value(self : DiagnosisReport) -> Json {
     obj["consumer_tree_sha256"] = Json::string(evidence.sha256)
     obj["consumer_tree_files"] = evidence.files_json()
     obj["consumer_tree_directories"] = str_array_to_json(evidence.directories)
+    if evidence.binds_executables {
+      obj["consumer_tree_executables"] = str_array_to_json(evidence.executable_files)
+    }
   }
   obj["original_zip_sha256"] = Json::string(self.original_zip_sha256)
   obj["budget"] = Json::number(self.budget.to_double())
@@ -207,11 +231,12 @@ pub fn DiagnosisReport::to_json_value(self : DiagnosisReport) -> Json {
   obj["content_drifted_paths"] = str_array_to_json(self.content_drifted_paths)
   obj["excluded_noise_paths"] = str_array_to_json(self.excluded_noise_paths)
   obj["rejected_unsafe_paths"] = str_array_to_json(self.rejected_unsafe_paths)
-  let clues_arr : Array[Json] = []
-  for c in self.packaging_clues {
-    clues_arr.push(clue_to_json(c))
-  }
-  obj["packaging_clues"] = Json::array(clues_arr)
+  obj["packaging_clues"] = Json::array(
+    self.packaging_clues.map(clue => clue.to_json_value()),
+  )
+  obj["remediation_hints"] = Json::array(
+    self.remediation_hints.map(hint => hint.to_json_value()),
+  )
   let targets_arr : Array[Json] = []
   for t in self.targets {
     targets_arr.push(target_report_to_json(t))
@@ -226,20 +251,32 @@ pub fn DiagnosisReport::to_json_string(self : DiagnosisReport) -> String {
 }
 
 ///|
+fn TargetStatus::severity_rank(self : TargetStatus) -> Int {
+  match self {
+    InfraError => 100
+    UnsafePathRejected => 90
+    RollbackCheckFailed => 80
+    FlakyOracle => 70
+    FullBackfillFailed => 60
+    BudgetExhausted => 50
+    OriginalAlreadyPasses => 10
+    Recovered => 0
+  }
+}
+
+///|
 pub fn DiagnosisReport::overall_exit_code(self : DiagnosisReport) -> Int {
   if self.targets.is_empty() {
     return 2
   }
-  let mut code = 0
-  for t in self.targets {
-    let tc = t.status.exit_code()
-    if tc != 0 {
-      if code == 0 || tc == 2 {
-        code = tc
-      }
+  let mut worst = self.targets[0].status
+  for i = 1; i < self.targets.length(); i = i + 1 {
+    let status = self.targets[i].status
+    if status.severity_rank() > worst.severity_rank() {
+      worst = status
     }
   }
-  code
+  worst.exit_code()
 }
 
 ///|
@@ -257,7 +294,14 @@ pub fn DiagnosisReport::pack_gate_result(self : DiagnosisReport) -> (Int, String
       Recovered => recovered = true
       OriginalAlreadyPasses => ()
       InfraError => return (2, "INFRA_ERROR")
-      status => if failure is None { failure = Some(status) }
+      status =>
+        match failure {
+          None => failure = Some(status)
+          Some(prev) =>
+            if status.severity_rank() > prev.severity_rank() {
+              failure = Some(status)
+            }
+        }
     }
   }
   match failure {
@@ -317,6 +361,51 @@ fn req_str_array(
 }
 
 ///|
+fn parse_clue_line(obj : Map[String, Json]) -> Result[Int32?, String] {
+  match obj.get("line") {
+    None | Some(Null) => Ok(None)
+    Some(Number(n, ..)) if n >= 1.0 &&
+      n <= 2147483647.0 &&
+      n == n.to_int().to_double() => Ok(Some(n.to_int()))
+    _ => Err("expected a positive integer or null for clue line")
+  }
+}
+
+///|
+fn parse_remediation_hints(
+  value : Json?,
+) -> Result[Array[RemediationHint], String] {
+  let hints : Array[RemediationHint] = []
+  guard value is Some(value) else { return Ok(hints) }
+  guard value is Array(items) else {
+    return Err("non-array field: remediation_hints")
+  }
+  for item in items {
+    guard item is Object(obj) else {
+      return Err("remediation_hints entry must be object")
+    }
+    guard req_str(obj, "path") is Ok(path) else {
+      return Err("invalid remediation hint path")
+    }
+    guard req_str(obj, "action") is Ok(action) else {
+      return Err("invalid remediation hint action")
+    }
+    guard req_str(obj, "source_file") is Ok(source_file) else {
+      return Err("invalid remediation hint source_file")
+    }
+    guard req_str(obj, "suggestion") is Ok(suggestion) else {
+      return Err("invalid remediation hint suggestion")
+    }
+    let line = match parse_clue_line(obj) {
+      Ok(line) => line
+      Err(e) => return Err(e)
+    }
+    hints.push({ path, action, source_file, line, suggestion, })
+  }
+  Ok(hints)
+}
+
+///|
 pub fn parse_report_json(text : String) -> Result[DiagnosisReport, String] {
   let parsed = @json.parse(text) catch {
     e => return Err("invalid report JSON: " + e.to_string())
@@ -326,7 +415,14 @@ pub fn parse_report_json(text : String) -> Result[DiagnosisReport, String] {
     _ => return Err("report root must be a JSON object")
   }
   let schema_version = match req_str(obj, "schema_version") {
-    Ok(v) => v
+    Ok(v) =>
+      if v == "1.0" || v == "1.1" || v == "1.2" {
+        v
+      } else {
+        return Err(
+          "unsupported schema_version: " + v + " (expected 1.0, 1.1, or 1.2)",
+        )
+      }
     Err(e) => return Err(e)
   }
   let tool_version = match req_str(obj, "tool_version") {
@@ -376,7 +472,9 @@ pub fn parse_report_json(text : String) -> Result[DiagnosisReport, String] {
     Err(e) => return Err(e)
   }
   let consumer_tree = if obj.contains("consumer_tree_sha256") ||
-    obj.contains("consumer_tree_files") || obj.contains("consumer_tree_directories") {
+    obj.contains("consumer_tree_files") ||
+    obj.contains("consumer_tree_directories") ||
+    obj.contains("consumer_tree_executables") {
     match parse_consumer_tree_evidence(obj) {
       Ok(evidence) => Some(evidence)
       Err(e) => return Err(e)
@@ -441,9 +539,18 @@ pub fn parse_report_json(text : String) -> Result[DiagnosisReport, String] {
           Ok(v) => v
           Err(e) => return Err(e)
         }
-        packaging_clues.push({ path, clue_kind, source_file, rule, note })
+        let line = match parse_clue_line(cobj) {
+          Ok(line) => line
+          Err(e) => return Err(e)
+        }
+        packaging_clues.push({ path, clue_kind, source_file, line, rule, note, })
       }
     _ => return Err("non-array field: packaging_clues")
+  }
+  let remediation_hints = match
+    parse_remediation_hints(obj.get("remediation_hints")) {
+    Ok(hints) => hints
+    Err(e) => return Err(e)
   }
   let targets_json = match obj.get("targets") {
     Some(Array(arr)) => arr
@@ -566,8 +673,17 @@ pub fn parse_report_json(text : String) -> Result[DiagnosisReport, String] {
     excluded_noise_paths,
     rejected_unsafe_paths,
     packaging_clues,
+    remediation_hints,
     targets,
   })
+}
+
+///|
+pub fn packaging_rule_location(file : String, line : Int32?) -> String {
+  match line {
+    Some(number) => file + ":" + number.to_string()
+    None => file
+  }
 }
 
 ///|
@@ -650,11 +766,27 @@ pub fn DiagnosisReport::render_markdown(self : DiagnosisReport) -> String {
         "` [" +
         c.clue_kind +
         " via `" +
-        c.source_file +
+        packaging_rule_location(c.source_file, c.line) +
         "` rule `" +
         c.rule +
         "`]: " +
         c.note +
+        "\n",
+      )
+    }
+    sb.write_string("\n")
+  }
+  if !self.remediation_hints.is_empty() {
+    sb.write_string("## Suggested Packaging Checks\n\n")
+    for hint in self.remediation_hints {
+      let location = packaging_rule_location(hint.source_file, hint.line)
+      sb.write_string(
+        "- `" +
+        hint.path +
+        "` via `" +
+        location +
+        "`: " +
+        hint.suggestion +
         "\n",
       )
     }
