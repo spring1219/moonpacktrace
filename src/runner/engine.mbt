@@ -731,6 +731,7 @@ async fn diagnose_archive(
   zip_snap : @core.ZipSnapshot,
   tree : ScannedTree,
   guided~ : Bool,
+  pack_work_root? : String,
 ) -> Result[@core.DiagnosisReport, String] {
   let manifest = match @core.extract_manifest_from_zip(zip_snap) {
     Ok(m) => m
@@ -828,9 +829,13 @@ async fn diagnose_archive(
       ),
     ),
   }
-  let work_root = match create_work_root(cfg.work_dir, cfg.out_dir, "moonpacktrace-") {
-    Ok(w) => w
-    Err(e) => return Err(e)
+  let work_root = match pack_work_root {
+    Some(root) => root
+    None =>
+      match create_work_root(cfg.work_dir, cfg.out_dir, "moonpacktrace-") {
+        Ok(w) => w
+        Err(e) => return Err(e)
+      }
   }
   let registry = LoopbackRegistry::new(
     owner,
@@ -887,7 +892,7 @@ async fn diagnose_archive(
     e => Some(e.to_string())
   }
   server.close()
-  if !cfg.keep_work {
+  if !cfg.keep_work && pack_work_root is None {
     safe_rmdir(work_root)
   }
   match run_err {

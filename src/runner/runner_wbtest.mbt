@@ -919,11 +919,28 @@ async test "acceptance 12: packaging clues recorded in report for gitignore and 
 }
 
 ///|
+test "identify an overlong Windows build artifact path without masking real missing files" {
+  let build = "E:\\tmp\\consumer\\_build"
+  let short = build + "\\debug\\alpha.typechecked"
+  let long = build + "\\" + "module".repeat(40) + "\\alpha.typechecked"
+  fn toolchain_error(path : String) -> String {
+    "Error: Sys_error(\"" + path.replace_all(old="\\", new="\\\\") +
+    ": No such file or directory\")"
+  }
+  assert_true(windows_build_path_failure(toolchain_error(long), build))
+  assert_false(windows_build_path_failure(toolchain_error(short), build))
+  assert_false(windows_build_path_failure(toolchain_error(long), "D:\\elsewhere\\build"))
+  assert_false(windows_build_path_failure("Error: value identifier is unbound", build))
+}
+
+///|
 async test "acceptance 13: check-pack validates a real ZIP and leaves source unchanged" {
   let root = make_test_root("mpt pack spaces-")
   @fs.mkdir(join_path(root, ".git"), recursive=true, allow_exist=true)
   let (_, tree, consumer) = setup_dual_missing_fixture(root, false, false, false)
   @fs.rmdir(join_path(tree, "_build"), recursive=true)
+  // Reports may live deep in a CI workspace. Use the default trial location.
+  let output_parent = join_path(root, "reports-for-a-deep-windows-checkout")
   let cfg : RunConfig = {
     zip_path: "",
     tree_path: tree,
@@ -935,7 +952,7 @@ async test "acceptance 13: check-pack validates a real ZIP and leaves source unc
     upstream_url: "offline",
     upstream_cache_dir: None,
     work_dir: None,
-    out_dir: join_path(root, "output"),
+    out_dir: join_path(output_parent, "output"),
     timeout_ms: 120000,
     strict_unsafe_paths: true,
     keep_work: false,

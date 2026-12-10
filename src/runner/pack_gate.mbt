@@ -18,7 +18,7 @@ async fn resolve_output_dir(path : @path.Path) -> @path.Path {
 ///|
 async fn pack_work_root(parent : String) -> String {
   @fs.mkdir(parent, recursive=true, allow_exist=true)
-  let prefix = "moonpacktrace-pack-" + @env.now().to_string() + "-"
+  let prefix = "mpt-p-" + @env.now().to_string() + "-"
   for index = 0; index < 32; index = index + 1 {
     let candidate = join_path(parent, prefix + index.to_string())
     @fs.mkdir(candidate, permission=0o700) catch {
@@ -153,6 +153,10 @@ async fn package_snapshot(
     if code != 0 {
       let out = stdout.text() catch { _ => "" }
       let err = stderr.text() catch { _ => "" }
+      if @async.platform is Windows &&
+        (windows_build_path_failure(err, build) || windows_build_path_failure(out, build)) {
+        return Err(windows_build_path_message)
+      }
       return Err(
         "moon package failed (exit " + code.to_string() + "):\n" + out + err,
       )
@@ -246,11 +250,26 @@ pub async fn run_check_pack(
       )
     }
   }
-  let work_root = pack_work_root(work_parent) catch {
-    e =>
-      return Err(
-        (2, "could not create isolated pack workspace: " + e.to_string()),
-      )
+  let work_root = if cfg.work_dir is Some(_) {
+    pack_work_root(work_parent) catch {
+      e => return Err((2, "could not create isolated pack workspace: " + e.to_string()))
+    }
+  } else {
+    let candidate = match create_work_root(None, out_dir, "mpt-p") {
+      Ok(root) => root
+      Err(e) => return Err((2, "could not create isolated pack workspace: " + e))
+    }
+    let source = strip_win_extended_prefix(tree.root_real)
+    let consumer_root = strip_win_extended_prefix(consumer)
+    if @core.is_safe_tree_target(source, candidate) ||
+      @core.is_safe_tree_target(consumer_root, candidate) {
+      safe_rmdir(candidate)
+      pack_work_root(out_dir) catch {
+        e => return Err((2, "could not create isolated pack workspace: " + e.to_string()))
+      }
+    } else {
+      candidate
+    }
   }
   let result = check_packed_snapshot(cfg, tree, consumer, work_root, out_dir, guided~)
   if !cfg.keep_work {
@@ -285,9 +304,8 @@ async fn check_packed_snapshot(
     tree_path: strip_win_extended_prefix(tree.root_real),
     consumer_path: strip_win_extended_prefix(consumer),
     out_dir,
-    work_dir: Some(work_root),
   }
-  match diagnose_archive(cfg, bytes, zip, tree, guided~) {
+  match diagnose_archive(cfg, bytes, zip, tree, guided~, pack_work_root=work_root) {
     Err(e) => Err((2, e))
     Ok(report) =>
       match export_pack_outputs(out_dir, bytes, report) {
