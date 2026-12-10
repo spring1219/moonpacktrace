@@ -3,6 +3,7 @@ pub(all) struct ScannedTree {
   root_real : String
   files : Map[String, Bytes]
   directories : Map[String, Bool]
+  executable_files : Map[String, Bool]
   noise_paths : Array[String]
   unsafe_paths : Array[String]
 }
@@ -39,6 +40,7 @@ async fn scan_dir_rec(
   rel_prefix : String,
   files : Map[String, Bytes],
   directories : Map[String, Bool],
+  executable_files : Map[String, Bool],
   noise_paths : Array[String],
   unsafe_paths : Array[String],
   visited_dirs : Map[String, Bool],
@@ -107,6 +109,7 @@ async fn scan_dir_rec(
                 norm,
                 files,
                 directories,
+                executable_files,
                 noise_paths,
                 unsafe_paths,
                 visited_dirs,
@@ -121,6 +124,10 @@ async fn scan_dir_rec(
               }
             }
             files[norm] = data.binary()
+            if !(@async.platform is Windows) &&
+              (@fs.can_execute(full) catch { _ => false }) {
+              executable_files[norm] = true
+            }
           }
           _ => ()
         }
@@ -145,6 +152,7 @@ async fn scan_dir_rec(
             norm,
             files,
             directories,
+            executable_files,
             noise_paths,
             unsafe_paths,
             visited_dirs,
@@ -170,6 +178,10 @@ async fn scan_dir_rec(
           }
         }
         files[norm] = data.binary()
+        if !(@async.platform is Windows) &&
+          (@fs.can_execute(full) catch { _ => false }) {
+          executable_files[norm] = true
+        }
       }
       _ => ()
     }
@@ -189,6 +201,7 @@ pub async fn scan_source_tree(tree_dir : String) -> Result[ScannedTree, String] 
   }
   let files : Map[String, Bytes] = Map([])
   let directories : Map[String, Bool] = Map([])
+  let executable_files : Map[String, Bool] = Map([])
   let noise_paths : Array[String] = []
   let unsafe_paths : Array[String] = []
   let visited_dirs : Map[String, Bool] = Map([])
@@ -199,13 +212,14 @@ pub async fn scan_source_tree(tree_dir : String) -> Result[ScannedTree, String] 
     "",
     files,
     directories,
+    executable_files,
     noise_paths,
     unsafe_paths,
     visited_dirs,
   )
   @core.sort_strings_lex(noise_paths)
   @core.sort_strings_lex(unsafe_paths)
-  Ok({ root_real, files, directories, noise_paths, unsafe_paths })
+  Ok({ root_real, files, directories, executable_files, noise_paths, unsafe_paths })
 }
 
 ///|
@@ -234,6 +248,9 @@ async fn write_tree_snapshot(tree : ScannedTree, dst : String) -> Unit {
     let file = @path.Path(join_path(dst, path))
     @fs.mkdir(file.dirname().to_string(), recursive=true, allow_exist=true)
     @fs.write_file(file.to_string(), bytes, create_mode=CreateNew)
+    if !(@async.platform is Windows) && tree.executable_files.contains(path) {
+      @fs.chmod(file.to_string(), 0o755)
+    }
   }
 }
 

@@ -220,6 +220,9 @@ pub fn DiagnosisReport::to_json_value(self : DiagnosisReport) -> Json {
     obj["consumer_tree_sha256"] = Json::string(evidence.sha256)
     obj["consumer_tree_files"] = evidence.files_json()
     obj["consumer_tree_directories"] = str_array_to_json(evidence.directories)
+    if !evidence.executable_files.is_empty() {
+      obj["consumer_tree_executables"] = str_array_to_json(evidence.executable_files)
+    }
   }
   obj["original_zip_sha256"] = Json::string(self.original_zip_sha256)
   obj["budget"] = Json::number(self.budget.to_double())
@@ -248,20 +251,32 @@ pub fn DiagnosisReport::to_json_string(self : DiagnosisReport) -> String {
 }
 
 ///|
+fn TargetStatus::severity_rank(self : TargetStatus) -> Int {
+  match self {
+    InfraError => 100
+    UnsafePathRejected => 90
+    RollbackCheckFailed => 80
+    FlakyOracle => 70
+    FullBackfillFailed => 60
+    BudgetExhausted => 50
+    OriginalAlreadyPasses => 10
+    Recovered => 0
+  }
+}
+
+///|
 pub fn DiagnosisReport::overall_exit_code(self : DiagnosisReport) -> Int {
   if self.targets.is_empty() {
     return 2
   }
-  let mut code = 0
-  for t in self.targets {
-    let tc = t.status.exit_code()
-    if tc != 0 {
-      if code == 0 || tc == 2 {
-        code = tc
-      }
+  let mut worst = self.targets[0].status
+  for i = 1; i < self.targets.length(); i = i + 1 {
+    let status = self.targets[i].status
+    if status.severity_rank() > worst.severity_rank() {
+      worst = status
     }
   }
-  code
+  worst.exit_code()
 }
 
 ///|
@@ -279,7 +294,14 @@ pub fn DiagnosisReport::pack_gate_result(self : DiagnosisReport) -> (Int, String
       Recovered => recovered = true
       OriginalAlreadyPasses => ()
       InfraError => return (2, "INFRA_ERROR")
-      status => if failure is None { failure = Some(status) }
+      status =>
+        match failure {
+          None => failure = Some(status)
+          Some(prev) =>
+            if status.severity_rank() > prev.severity_rank() {
+              failure = Some(status)
+            }
+        }
     }
   }
   match failure {
@@ -393,7 +415,14 @@ pub fn parse_report_json(text : String) -> Result[DiagnosisReport, String] {
     _ => return Err("report root must be a JSON object")
   }
   let schema_version = match req_str(obj, "schema_version") {
-    Ok(v) => v
+    Ok(v) =>
+      if v == "1.0" || v == "1.1" || v == "1.2" {
+        v
+      } else {
+        return Err(
+          "unsupported schema_version: " + v + " (expected 1.0, 1.1, or 1.2)",
+        )
+      }
     Err(e) => return Err(e)
   }
   let tool_version = match req_str(obj, "tool_version") {
@@ -443,7 +472,9 @@ pub fn parse_report_json(text : String) -> Result[DiagnosisReport, String] {
     Err(e) => return Err(e)
   }
   let consumer_tree = if obj.contains("consumer_tree_sha256") ||
-    obj.contains("consumer_tree_files") || obj.contains("consumer_tree_directories") {
+    obj.contains("consumer_tree_files") ||
+    obj.contains("consumer_tree_directories") ||
+    obj.contains("consumer_tree_executables") {
     match parse_consumer_tree_evidence(obj) {
       Ok(evidence) => Some(evidence)
       Err(e) => return Err(e)

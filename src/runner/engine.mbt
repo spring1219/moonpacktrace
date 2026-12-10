@@ -820,7 +820,13 @@ async fn diagnose_archive(
   }
   let base_report = {
     ..base_report,
-    consumer_tree: Some(@core.ConsumerTreeEvidence::from_bytes(consumer.files, consumer.directories)),
+    consumer_tree: Some(
+      @core.ConsumerTreeEvidence::from_bytes(
+        consumer.files,
+        consumer.directories,
+        executable_files=consumer.executable_files,
+      ),
+    ),
   }
   let work_root = match create_work_root(cfg.work_dir, cfg.out_dir, "moonpacktrace-") {
     Ok(w) => w
@@ -1064,7 +1070,11 @@ pub async fn run_replay(
     Ok(snapshot) => snapshot
     Err(e) => return (2, "replay failed: " + e)
   }
-  let current_evidence = @core.ConsumerTreeEvidence::from_bytes(consumer.files, consumer.directories)
+  let current_evidence = @core.ConsumerTreeEvidence::from_bytes(
+    consumer.files,
+    consumer.directories,
+    executable_files=consumer.executable_files,
+  )
   let changed_consumer = match report.consumer_tree {
     Some(recorded) => {
       let different = recorded.sha256 != current_evidence.sha256

@@ -66,9 +66,18 @@ fn is_moon_run_option(token : String) -> Bool {
     | "-v"
     | "-vv"
     | "--verbose"
-    | "--trace"
-    | "--dry-run" => true
+    | "--trace" => true
     _ => moon_option_has_value(name)
+  }
+}
+
+///|
+fn is_non_executing_moon_option(subcommand : String, token : String) -> Bool {
+  match token {
+    "--dry-run" | "-h" | "--help" | "-V" | "--version" => true
+    "--outline" => subcommand == "test"
+    "-w" | "--watch" => subcommand == "check" || subcommand == "build"
+    _ => false
   }
 }
 
@@ -96,6 +105,13 @@ fn validate_consumer_command(
     cursor = cursor + 1
     if token == "--" {
       break
+    }
+    if is_non_executing_moon_option(tokens[1], token) {
+      return Err(
+        "consumer command option '" +
+        token +
+        "' previews or does not execute target validation",
+      )
     }
     let selected = if token == "--target" {
       if cursor >= tokens.length() || tokens[cursor].has_prefix("-") {

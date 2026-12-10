@@ -23,21 +23,44 @@ fn glob_match_chars(
   while p < plen {
     let pc = pat[p]
     if pc == '*' {
-      // Handle `**` (crosses `/`) vs single `*` (does not cross `/`)
+      // Handle `**` (directory-bounded crosses `/`) vs single `*` (does not cross `/`)
       let is_double = p + 1 < plen && pat[p + 1] == '*'
       if is_double {
-        let mut next_p = p + 2
-        if next_p < plen && pat[next_p] == '/' {
-          next_p = next_p + 1
-        }
-        let mut k = t
-        while k <= tlen {
-          if glob_match_chars(pat, next_p, txt, k) {
+        let at_start = p == 0 || pat[p - 1] == '/'
+        let has_slash_after = p + 2 < plen && pat[p + 2] == '/'
+        let at_end = p + 2 == plen
+        if at_start && has_slash_after {
+          let next_p = p + 3
+          if glob_match_chars(pat, next_p, txt, t) {
             return true
           }
-          k = k + 1
+          let mut k = t
+          while k < tlen {
+            if txt[k] == '/' && glob_match_chars(pat, next_p, txt, k + 1) {
+              return true
+            }
+            k = k + 1
+          }
+          return false
+        } else if at_start && at_end {
+          return true
+        } else {
+          let mut next_p = p + 2
+          while next_p < plen && pat[next_p] == '*' {
+            next_p = next_p + 1
+          }
+          let mut k = t
+          while k <= tlen {
+            if glob_match_chars(pat, next_p, txt, k) {
+              return true
+            }
+            if k < tlen && txt[k] == '/' {
+              break
+            }
+            k = k + 1
+          }
+          return false
         }
-        return false
       } else {
         let next_p = p + 1
         let mut k = t

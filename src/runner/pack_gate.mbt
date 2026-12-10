@@ -30,16 +30,110 @@ async fn pack_work_root(parent : String) -> String {
 }
 
 ///|
+///|
+async fn find_git_ancestors(tree_root_real : String) -> (String?, Array[String]) {
+  let mut dir = @path.Path(tree_root_real)
+  let rev_segments : Array[String] = []
+  while true {
+    let dir_str = dir.to_string()
+    let git_entry = join_path(dir_str, ".git")
+    if (@fs.exists(git_entry) catch { _ => false }) {
+      let segments : Array[String] = []
+      let mut i = rev_segments.length() - 1
+      while i >= 0 {
+        segments.push(rev_segments[i])
+        i = i - 1
+      }
+      return (Some(dir_str), segments)
+    }
+    let parent = dir.dirname()
+    if parent == dir {
+      return (None, [])
+    }
+    rev_segments.push(dir.basename().to_owned())
+    dir = parent
+  }
+  (None, [])
+}
+
+///|
+async fn copy_optional_regular_file(src : String, dst : String) -> Unit {
+  let is_reg = try @fs.kind(src, follow_symlink=true) is @fs.FileKind::Regular catch {
+    _ => false
+  }
+  if is_reg {
+    let bytes = @fs.read_file(src).binary()
+    let target = @path.Path(dst)
+    @fs.mkdir(target.dirname().to_string(), recursive=true, allow_exist=true)
+    @fs.write_file(dst, bytes, create_mode=CreateOrTruncate)
+  }
+}
+
+///|
+async fn copy_git_info_exclude(git_root : String, dst_git_dir : String) -> Unit {
+  let git_entry = join_path(git_root, ".git")
+  let kind = try @fs.kind(git_entry, follow_symlink=true) catch {
+    _ => return
+  }
+  match kind {
+    @fs.FileKind::Directory =>
+      copy_optional_regular_file(
+        join_path(join_path(git_entry, "info"), "exclude"),
+        join_path(join_path(dst_git_dir, "info"), "exclude"),
+      )
+    @fs.FileKind::Regular => {
+      let content = @fs.read_file(git_entry).text() catch { _ => return }
+      let trimmed = content.trim().to_owned()
+      if trimmed.has_prefix("gitdir:") {
+        let raw_dir = trimmed[7:].trim().to_owned()
+        if !raw_dir.is_empty() {
+          let resolved_gitdir = @path.Path(git_root).join(@path.Path(raw_dir)).to_string()
+          copy_optional_regular_file(
+            join_path(join_path(resolved_gitdir, "info"), "exclude"),
+            join_path(join_path(dst_git_dir, "info"), "exclude"),
+          )
+        }
+      }
+    }
+    _ => ()
+  }
+}
+
+///|
 async fn package_snapshot(
   tree : ScannedTree,
   work_root : String,
   timeout_ms : Int32,
 ) -> Result[Bytes, String] {
   try {
-    let source = join_path(work_root, "source")
-    write_tree_snapshot(tree, source)
-    // The packager inspects parent Git ignore rules up to the nearest .git.
-    @fs.mkdir(join_path(source, ".git"))
+    let source_root = join_path(work_root, "source")
+    @fs.mkdir(source_root, recursive=true, allow_exist=true)
+    let dst_git = join_path(source_root, ".git")
+    // Stop ancestor Git ignore traversal at source_root while preserving real
+    // enclosing Git root relative path and ancestor ignore rules.
+    @fs.mkdir(dst_git, recursive=true, allow_exist=true)
+    let (git_root_opt, rel_segments) = find_git_ancestors(tree.root_real)
+    let module_dir = match git_root_opt {
+      Some(git_root) => {
+        copy_git_info_exclude(git_root, dst_git)
+        let mut cur_real = git_root
+        let mut cur_dst = source_root
+        for seg in rel_segments {
+          for ignore_name in [".gitignore", ".ignore", ".moonignore"] {
+            copy_optional_regular_file(
+              join_path(cur_real, ignore_name),
+              join_path(cur_dst, ignore_name),
+            )
+          }
+          cur_real = join_path(cur_real, seg)
+          cur_dst = join_path(cur_dst, seg)
+          @fs.mkdir(cur_dst, recursive=true, allow_exist=true)
+        }
+        cur_dst
+      }
+      None => source_root
+    }
+    write_tree_snapshot(tree, module_dir)
     let build = join_path(work_root, "build")
     let tmp = join_path(work_root, "tmp")
     @fs.mkdir(tmp)
@@ -50,7 +144,7 @@ async fn package_snapshot(
       @process.collect_output(
         "moon",
         ["package", "--target-dir", build],
-        cwd=source,
+        cwd=module_dir,
         extra_env~,
         inherit_env~,
         no_console_window=true,

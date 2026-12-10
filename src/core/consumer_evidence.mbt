@@ -4,12 +4,14 @@ pub(all) struct ConsumerTreeEvidence {
   sha256 : String
   files : Map[String, String]
   directories : Array[String]
+  executable_files : Array[String]
 }
 
 ///|
 fn consumer_tree_digest(
   files : Map[String, String],
   directories : Array[String],
+  executable_files : Array[String],
 ) -> String {
   let dirs = directories.copy()
   sort_strings_lex(dirs)
@@ -18,12 +20,17 @@ fn consumer_tree_digest(
     paths.push(path)
   }
   sort_strings_lex(paths)
+  let execs = executable_files.copy()
+  sort_strings_lex(execs)
   let records = StringBuilder()
   for path in dirs {
     records.write_string("D\u{0000}" + path + "\n")
   }
   for path in paths {
     records.write_string("F\u{0000}" + path + "\u{0000}" + files[path] + "\n")
+  }
+  for path in execs {
+    records.write_string("X\u{0000}" + path + "\n")
   }
   sha256_hex(@utf8.encode(records.to_string()[:]))
 }
@@ -32,6 +39,7 @@ fn consumer_tree_digest(
 pub fn ConsumerTreeEvidence::from_bytes(
   snapshot : Map[String, Bytes],
   directories : Map[String, Bool],
+  executable_files? : Map[String, Bool] = Map([]),
 ) -> ConsumerTreeEvidence {
   let paths : Array[String] = []
   for path, _ in snapshot {
@@ -47,7 +55,18 @@ pub fn ConsumerTreeEvidence::from_bytes(
   for path in paths {
     files[path] = sha256_hex(snapshot[path])
   }
-  { sha256: consumer_tree_digest(files, dirs), files, directories: dirs, }
+  let execs : Array[String] = []
+  for path in paths {
+    if executable_files.contains(path) {
+      execs.push(path)
+    }
+  }
+  {
+    sha256: consumer_tree_digest(files, dirs, execs),
+    files,
+    directories: dirs,
+    executable_files: execs,
+  }
 }
 
 ///|
@@ -100,8 +119,23 @@ fn parse_consumer_tree_evidence(
     }
     seen[path] = true
   }
-  if sha != consumer_tree_digest(files, directories) {
+  let executable_files = if fields.contains("consumer_tree_executables") {
+    match req_str_array(fields, "consumer_tree_executables") {
+      Ok(paths) => paths
+      Err(e) => return Err(e)
+    }
+  } else {
+    []
+  }
+  let seen_exec : Map[String, Bool] = Map([])
+  for path in executable_files {
+    if !evidence_path_valid(path) || !files.contains(path) || seen_exec.contains(path) {
+      return Err("invalid consumer_tree executable evidence")
+    }
+    seen_exec[path] = true
+  }
+  if sha != consumer_tree_digest(files, directories, executable_files) {
     return Err("consumer_tree evidence SHA-256 mismatch")
   }
-  Ok({ sha256: sha, files, directories, })
+  Ok({ sha256: sha, files, directories, executable_files, })
 }

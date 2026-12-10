@@ -84,7 +84,10 @@ const blockedReport = loadJson(join(blocked, 'report.json'))
 assert.equal(blockedReport.pack_status, 'PACK_DEFECT_DIAGNOSED')
 assert.equal(blockedReport.pack_exit_code, 20)
 assert.equal(blockedReport.packaging_clues.filter(clue => clue.path.startsWith('a_decoy_')).length, 6)
-assert.deepEqual(blockedReport.remediation_hints, diff.remediation_hints)
+assert.deepEqual(
+  blockedReport.remediation_hints,
+  diff.remediation_hints.filter(h => h.path === 'range_native.mbt' || h.path === 'range_wasm.mbt'),
+)
 assert.doesNotMatch(blockedOutput, /^::warning[^\n]*a_decoy_/m)
 const markdownReport = readFileSync(join(blocked, 'report.md'), 'utf8')
 assert.match(markdownReport, /Suggested Packaging Checks/)
@@ -152,3 +155,10 @@ for (const targetFlags of [
   assert.match(run(['diagnose', '--zip', brokenZip, ...args], 2), /duplicate declared --target: wasm-gc/)
 }
 assert(!existsSync(duplicateOutput))
+
+const dryRunOutput = join(root, 'dry run gate')
+assert.match(run([
+  'check-pack', '--tree', defective, '--consumer', consumer, '--target', 'wasm-gc',
+  '--consumer-cmd', 'moon test --target {target} --dry-run', '--out', dryRunOutput,
+], 2), /previews or does not execute/)
+assert(!existsSync(dryRunOutput))

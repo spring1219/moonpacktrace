@@ -574,3 +574,170 @@ test "ZIP rejects empty and truncated input and compares newline bytes exactly" 
   let diff = compute_tree_diff(inspect_zip_bytes(bytes).unwrap(), Map([("a.mbt", b"line\n")]), [], [])
   assert_eq(diff.content_drifted_paths, ["a.mbt"])
 }
+
+///|
+test "double-star ignore rules respect directory boundaries" {
+  let tree : Map[String, Bytes] = Map([
+    (".gitignore", b"src/**/generated.mbt\n**/top.mbt\nsrc/assets/**\n"),
+  ])
+  let clues = collect_packaging_clues(tree, [
+    "src/generated.mbt",
+    "src/a/b/generated.mbt",
+    "src/mygenerated.mbt",
+    "top.mbt",
+    "deep/top.mbt",
+    "mytop.mbt",
+    "src/assets/font.bin",
+    "src/assets/sub/font.bin",
+  ])
+  let matched : Array[String] = []
+  for c in clues {
+    if c.clue_kind == "gitignore_match" {
+      matched.push(c.path)
+    }
+  }
+  assert_true(matched.contains("src/generated.mbt"))
+  assert_true(matched.contains("src/a/b/generated.mbt"))
+  assert_false(matched.contains("src/mygenerated.mbt"))
+  assert_true(matched.contains("top.mbt"))
+  assert_true(matched.contains("deep/top.mbt"))
+  assert_false(matched.contains("mytop.mbt"))
+  assert_true(matched.contains("src/assets/font.bin"))
+  assert_true(matched.contains("src/assets/sub/font.bin"))
+}
+
+///|
+test "multi-target exit code and pack gate are independent of target order" {
+  let make_target = fn(name : String, status : TargetStatus) -> TargetReport {
+    {
+      target: name,
+      consumer_cmd: "moon run . --target " + name,
+      consumer_target_verified: true,
+      status,
+      detail: "",
+      recovered_files: [],
+      replaced_drifted_files: [],
+      unconverged_passing_subset: [],
+      recovered_zip_sha256: "",
+      original_exit_code: 0,
+      original_error_signature: "",
+      rollback_verified: false,
+      trials_used: 0,
+      cold_installs: 0,
+      repro_commands: [],
+      trial_log: [],
+    }
+  }
+  let make_report = fn(targets : Array[TargetReport]) -> DiagnosisReport {
+    {
+      schema_version: "1.2",
+      tool_version: "0.5.0",
+      diagnosis_mode: "missing-only",
+      search_strategy: "ddmin",
+      workspace_warnings: [],
+      scope_note: "",
+      module_name: "demo/pkg",
+      module_version: "0.1.0",
+      zip_path: "a.zip",
+      tree_path: "tree",
+      consumer_path: "consumer",
+      consumer_tree: None,
+      original_zip_sha256: "abc",
+      budget: 10,
+      repeat: 1,
+      missing_candidates: [],
+      content_drifted_paths: [],
+      excluded_noise_paths: [],
+      rejected_unsafe_paths: [],
+      packaging_clues: [],
+      remediation_hints: [],
+      targets,
+    }
+  }
+  let r1 = make_report([
+    make_target("js", OriginalAlreadyPasses),
+    make_target("wasm-gc", FullBackfillFailed),
+  ])
+  let r2 = make_report([
+    make_target("wasm-gc", FullBackfillFailed),
+    make_target("js", OriginalAlreadyPasses),
+  ])
+  assert_eq(r1.overall_exit_code(), 11)
+  assert_eq(r2.overall_exit_code(), 11)
+  assert_eq(r1.pack_gate_result(), (11, "FULL_BACKFILL_FAILED"))
+  assert_eq(r2.pack_gate_result(), (11, "FULL_BACKFILL_FAILED"))
+
+  let r3 = make_report([
+    make_target("js", BudgetExhausted),
+    make_target("native", FullBackfillFailed),
+  ])
+  let r4 = make_report([
+    make_target("native", FullBackfillFailed),
+    make_target("js", BudgetExhausted),
+  ])
+  assert_eq(r3.overall_exit_code(), r4.overall_exit_code())
+  assert_eq(r3.pack_gate_result(), r4.pack_gate_result())
+
+  let r5 = make_report([
+    make_target("js", OriginalAlreadyPasses),
+    make_target("wasm-gc", Recovered),
+  ])
+  let r6 = make_report([
+    make_target("wasm-gc", Recovered),
+    make_target("js", OriginalAlreadyPasses),
+  ])
+  assert_eq(r5.overall_exit_code(), 10)
+  assert_eq(r6.overall_exit_code(), 10)
+  assert_eq(r5.pack_gate_result(), (20, "PACK_DEFECT_DIAGNOSED"))
+  assert_eq(r6.pack_gate_result(), (20, "PACK_DEFECT_DIAGNOSED"))
+}
+
+///|
+test "report parser rejects unknown schema_version and binds executable permissions" {
+  let plain = ConsumerTreeEvidence::from_bytes(
+    Map([("verify.sh", b"#!/bin/sh\necho ok\n")]),
+    Map([]),
+  )
+  let exec = ConsumerTreeEvidence::from_bytes(
+    Map([("verify.sh", b"#!/bin/sh\necho ok\n")]),
+    Map([]),
+    executable_files=Map([("verify.sh", true)]),
+  )
+  assert_true(plain.sha256 != exec.sha256)
+  assert_eq(plain.executable_files, [])
+  assert_eq(exec.executable_files, ["verify.sh"])
+
+  let rep : DiagnosisReport = {
+    schema_version: "1.2",
+    tool_version: "0.5.0",
+    diagnosis_mode: "missing-only",
+    search_strategy: "ddmin",
+    workspace_warnings: [],
+    scope_note: "",
+    module_name: "demo/pkg",
+    module_version: "0.1.0",
+    zip_path: "a.zip",
+    tree_path: "tree",
+    consumer_path: "consumer",
+    consumer_tree: Some(exec),
+    original_zip_sha256: "abc",
+    budget: 10,
+    repeat: 1,
+    missing_candidates: [],
+    content_drifted_paths: [],
+    excluded_noise_paths: [],
+    rejected_unsafe_paths: [],
+    packaging_clues: [],
+    remediation_hints: [],
+    targets: [],
+  }
+  let parsed = parse_report_json(rep.to_json_string()).unwrap()
+  assert_eq(parsed.consumer_tree.unwrap().executable_files, ["verify.sh"])
+
+  let bad_schema = { ..rep, schema_version: "9.9" }.to_json_string()
+  assert_true(parse_report_json(bad_schema) is Err(_))
+  let bad_empty = { ..rep, schema_version: "" }.to_json_string()
+  assert_true(parse_report_json(bad_empty) is Err(_))
+  let ok_v10 = { ..rep, schema_version: "1.0" }.to_json_string()
+  assert_true(parse_report_json(ok_v10) is Ok(_))
+}
