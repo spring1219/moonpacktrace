@@ -220,7 +220,7 @@ pub fn DiagnosisReport::to_json_value(self : DiagnosisReport) -> Json {
     obj["consumer_tree_sha256"] = Json::string(evidence.sha256)
     obj["consumer_tree_files"] = evidence.files_json()
     obj["consumer_tree_directories"] = str_array_to_json(evidence.directories)
-    if !evidence.executable_files.is_empty() {
+    if evidence.binds_executables {
       obj["consumer_tree_executables"] = str_array_to_json(evidence.executable_files)
     }
   }

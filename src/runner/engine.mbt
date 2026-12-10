@@ -820,13 +820,7 @@ async fn diagnose_archive(
   }
   let base_report = {
     ..base_report,
-    consumer_tree: Some(
-      @core.ConsumerTreeEvidence::from_bytes(
-        consumer.files,
-        consumer.directories,
-        executable_files=consumer.executable_files,
-      ),
-    ),
+    consumer_tree: Some(consumer.evidence(bind_executables=!(@async.platform is Windows))),
   }
   let work_root = match create_work_root(cfg.work_dir, cfg.out_dir, "moonpacktrace-") {
     Ok(w) => w
@@ -1070,11 +1064,8 @@ pub async fn run_replay(
     Ok(snapshot) => snapshot
     Err(e) => return (2, "replay failed: " + e)
   }
-  let current_evidence = @core.ConsumerTreeEvidence::from_bytes(
-    consumer.files,
-    consumer.directories,
-    executable_files=consumer.executable_files,
-  )
+  let bind_executables = report.consumer_tree is Some(recorded) && recorded.binds_executables
+  let current_evidence = consumer.evidence(bind_executables~)
   let changed_consumer = match report.consumer_tree {
     Some(recorded) => {
       let different = recorded.sha256 != current_evidence.sha256
@@ -1133,6 +1124,9 @@ pub async fn run_replay(
     details.push("consumer_binding: changed (SHA-256 " + current_evidence.sha256 + ")")
   } else {
     details.push("consumer_binding: matched (SHA-256 " + current_evidence.sha256 + ")")
+  }
+  if report.consumer_tree is Some(recorded) && !recorded.binds_executables {
+    details.push("consumer executable permissions were not recorded")
   }
   if has_workspace_manifest(tree_path) || has_workspace_manifest(consumer_path) {
     details.push("workspace warning: moon.work detected; replay uses isolated registry dependencies")

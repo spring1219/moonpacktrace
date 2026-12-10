@@ -106,7 +106,7 @@ moonpacktrace replay --report path/to/report-dir/report.json --repeat 2
 
 - 强校验输入 ZIP 的 `original_zip_sha256` 及重建补包的 `recovered_zip_sha256`，拒绝空恢复集及模式不一致报告（退出码 `2`）。
 - 默认按报告记载读取输入，相对路径从调用目录解析。搬迁文件后可按需传 `--zip`、`--tree`、`--consumer` 覆盖对应路径。原 ZIP 和重建补包仍须匹配报告摘要，消费端仍须重现原故障并通过恢复与撤回验证。临时路径分隔符在 Windows 和 Linux 上统一。旧版 Windows 报告仍按完整输出摘要比对。
-- 报告记录 `consumer_tree_sha256` 及相对路径、逐文件 SHA-256 与目录清单。快照排除 `_build`、`.mooncakes`、`.git` 等缓存和噪声。换目录时只要有效文件字节和目录结构相同，即为 `consumer_binding: matched`。
+- 报告记录 `consumer_tree_sha256` 及相对路径、逐文件 SHA-256 与目录清单。快照排除 `_build`、`.mooncakes`、`.git` 等缓存和噪声。新 POSIX 报告也记录可执行文件清单。重放会核对报告实际记录的文件字节、目录和执行位；旧报告若未记录执行位，重放会注明。
 - 消费树摘要变化时默认返回 `2`。显式传 `--allow-consumer-change` 会用变更后的用例重新验证原包失败、补包通过与撤回复现，输出 `REVALIDATION PASS` 和 `consumer_binding: changed`。旧报告仍可重放，并显示 `consumer_binding: unbound`。
 - 试验失败带实际退出码及简短错误摘要，隐藏运行时临时路径和已知输入根路径。
 - 若报告含自定义非标准 `moon` 命令，需在确认报告可信后显式附加 `--trust-report-cmd`。

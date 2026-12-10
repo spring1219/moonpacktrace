@@ -5,6 +5,7 @@ pub(all) struct ConsumerTreeEvidence {
   files : Map[String, String]
   directories : Array[String]
   executable_files : Array[String]
+  binds_executables : Bool
 }
 
 ///|
@@ -39,7 +40,7 @@ fn consumer_tree_digest(
 pub fn ConsumerTreeEvidence::from_bytes(
   snapshot : Map[String, Bytes],
   directories : Map[String, Bool],
-  executable_files? : Map[String, Bool] = Map([]),
+  executable_files? : Map[String, Bool],
 ) -> ConsumerTreeEvidence {
   let paths : Array[String] = []
   for path, _ in snapshot {
@@ -57,7 +58,7 @@ pub fn ConsumerTreeEvidence::from_bytes(
   }
   let execs : Array[String] = []
   for path in paths {
-    if executable_files.contains(path) {
+    if executable_files is Some(modes) && modes.contains(path) {
       execs.push(path)
     }
   }
@@ -66,6 +67,7 @@ pub fn ConsumerTreeEvidence::from_bytes(
     files,
     directories: dirs,
     executable_files: execs,
+    binds_executables: executable_files is Some(_),
   }
 }
 
@@ -137,5 +139,7 @@ fn parse_consumer_tree_evidence(
   if sha != consumer_tree_digest(files, directories, executable_files) {
     return Err("consumer_tree evidence SHA-256 mismatch")
   }
-  Ok({ sha256: sha, files, directories, executable_files, })
+  Ok({ sha256: sha, files, directories, executable_files,
+    binds_executables: fields.contains("consumer_tree_executables"),
+  })
 }

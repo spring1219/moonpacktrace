@@ -9,6 +9,15 @@ pub(all) struct ScannedTree {
 }
 
 ///|
+fn ScannedTree::evidence(
+  self : ScannedTree,
+  bind_executables~ : Bool,
+) -> @core.ConsumerTreeEvidence {
+  let modes = if bind_executables { Some(self.executable_files) } else { None }
+  @core.ConsumerTreeEvidence::from_bytes(self.files, self.directories, executable_files?=modes)
+}
+
+///|
 ///|
 pub async fn safe_rmdir(path : String) -> Unit {
   if (@fs.exists(path) catch { _ => false }) {

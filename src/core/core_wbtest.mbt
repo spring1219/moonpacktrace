@@ -704,6 +704,12 @@ test "report parser rejects unknown schema_version and binds executable permissi
     executable_files=Map([("verify.sh", true)]),
   )
   assert_true(plain.sha256 != exec.sha256)
+  assert_false(plain.binds_executables)
+  let known_empty = ConsumerTreeEvidence::from_bytes(
+    Map([("verify.sh", b"#!/bin/sh\necho ok\n")]), Map([]), executable_files=Map([]),
+  )
+  assert_true(known_empty.binds_executables)
+  assert_eq(plain.sha256, known_empty.sha256)
   assert_eq(plain.executable_files, [])
   assert_eq(exec.executable_files, ["verify.sh"])
 
@@ -733,6 +739,10 @@ test "report parser rejects unknown schema_version and binds executable permissi
   }
   let parsed = parse_report_json(rep.to_json_string()).unwrap()
   assert_eq(parsed.consumer_tree.unwrap().executable_files, ["verify.sh"])
+  for evidence in [plain, known_empty] {
+    let restored = parse_report_json({ ..rep, consumer_tree: Some(evidence) }.to_json_string()).unwrap()
+    assert_eq(restored.consumer_tree.unwrap().binds_executables, evidence.binds_executables)
+  }
 
   let bad_schema = { ..rep, schema_version: "9.9" }.to_json_string()
   assert_true(parse_report_json(bad_schema) is Err(_))
