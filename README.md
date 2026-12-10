@@ -23,10 +23,10 @@ MoonPackTrace（仓库：[spring1219/moonpacktrace](https://github.com/spring121
 ## 构建与测试
 
 ```bash
-# 纯逻辑包双后端单测（无需系统 C 编译器也可在 wasm-gc 上运行，21 项）
+# 纯逻辑包双后端单测（无需系统 C 编译器也可在 wasm-gc 上运行）
 moon test src/core --target wasm-gc --deny-warn
 
-# 全量 Native 检查、单测与端到端验收测试（21 核心 + 22 运行器 = 43 项）
+# 全量 Native 检查、单测与端到端验收测试（含核心和运行器）
 moon check --target native --deny-warn
 moon test --target native --deny-warn
 

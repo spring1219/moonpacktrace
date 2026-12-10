@@ -56,3 +56,9 @@ moonpacktrace diff --zip moonspec-0.3.1.zip --tree source-tree --json
 ## 第二个真实库的受控回填试验
 
 以 Mooncakes 的 `bobzhang/zip@0.1.4` 发布包为健康输入，在仓外另制试验 ZIP，只删除 `archive_util.mbt`。独立下游调用公开 API 检查空归档。`wasm-gc` 和 `native` 两个目标都恢复同一文件，分别完成 7 次冷装，撤回和独立 `replay` 通过。这是故意删件的对照试验。发布包没有被修改或重新发布。[公开健康 ZIP](https://download.mooncakes.io/user/bobzhang/zip/0.1.4.zip)
+
+## 0.5.0 候选的离线复验
+
+沿用上文归档和固定下游，在 Linux（Moon 0.1.20261126）用 0.4.0 CLI 生成 schema 1.2 报告，再以候选 CLI 执行 `replay --upstream offline` 并指定已缓存的依赖。Typst 0.1.2 的真实发行 ZIP 与按前节方法删除条目的 bobzhang/zip 0.1.4 对照包，均在 Wasm GC、Native 重现原错、通过回填并重现撤回故障，消费树绑定与补包摘要一致。
+
+对 Moonspec 0.3.0 和 0.3.1 进行了静态对照。两个版本的发行 ZIP 与对照树共有文件逐字节一致。重建的 `src/cmd/main/moon_mod_resource.mbt` 出现在缺件清单，配置线索分别定位到 `.gitignore:15` 和 `src/cmd/main/moon.pkg:18`。这两个样本的证据范围为归档内容和配置规则。
