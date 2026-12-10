@@ -242,6 +242,70 @@ fn eval_ignore_rules(
 }
 
 ///|
+/// Evaluate each path component before descending. Git does not read ignore
+/// files inside an excluded directory, even if they would re-include a file.
+fn effective_gitignore_rule(
+  files : Map[String, Array[ConfigToken]],
+  path : String,
+) -> (String, ConfigToken)? {
+  if files.is_empty() {
+    return None
+  }
+  let active : Array[(String, Array[ConfigToken])] = []
+  let mut dir = ""
+  for segment in path.split("/") {
+    if files.get(dir) is Some(rules) {
+      active.push((dir, rules))
+    }
+    let entry = if dir.is_empty() { segment.to_owned() } else { dir + "/" + segment.to_owned() }
+    let directory = entry != path
+    let mut excluded : (String, ConfigToken)? = None
+    for (base, rules) in active {
+      let relative = if base.is_empty() { entry } else { entry[base.length() + 1:].to_owned() }
+      for token in rules {
+        let rule = token.text
+        guard !rule.is_empty() && !rule.has_prefix("#") else { continue }
+        let negated = rule.has_prefix("!")
+        let pattern = if negated { rule[1:].to_owned() } else { rule }
+        let dir_only = pattern.has_suffix("/")
+        guard !dir_only || directory else { continue }
+        let pattern = if dir_only { pattern[:pattern.length() - 1].to_owned() } else { pattern }
+        if ignore_rule_matches(pattern, relative) {
+          let source = if base.is_empty() { ".gitignore" } else { base + "/.gitignore" }
+          excluded = if negated { None } else { Some((source, token)) }
+        }
+      }
+    }
+    if excluded is Some(_) {
+      return excluded
+    }
+    dir = entry
+  }
+  None
+}
+
+///|
+fn ignore_file_clue(
+  path : String,
+  source : String,
+  kind : String,
+  rule : ConfigToken,
+) -> PackagingClue {
+  {
+    path,
+    clue_kind: kind,
+    source_file: source,
+    line: Some(rule.line),
+    rule: rule.text,
+    note: "clue: path matches ignore rule '" +
+      rule.text +
+      "' in " +
+      source +
+      " (read-only hint; does not assert upstream root cause)",
+  }
+}
+
+///|
 fn target_suffix_clue(path : String) -> PackagingClue? {
   if path.has_suffix(".native.mbt") || path.has_suffix(".c") || path.has_suffix(".h") {
     Some({
@@ -510,7 +574,8 @@ pub fn collect_packaging_clues(
   target_paths : Array[String],
 ) -> Array[PackagingClue] {
   let clues : Array[PackagingClue] = []
-  let ignore_files : Array[(String, String, Array[ConfigToken])] = []
+  let git_files : Map[String, Array[ConfigToken]] = Map([])
+  let moon_files : Array[(String, String, Array[ConfigToken])] = []
   let pkg_manifests : Array[PackageClues] = []
   let module_file = if tree_files.contains("moon.mod") { "moon.mod" } else { "moon.mod.json" }
   let module_tokens = match tree_files.get(module_file) {
@@ -526,7 +591,13 @@ pub fn collect_packaging_clues(
     let base = basename_of(k)
     if base == ".gitignore" || base == ".moonignore" {
       let text = @utf8.decode_lossy(tree_files[k][:])
-      ignore_files.push((k, parent_dir_of(k), read_ignore_rules(text)))
+      let dir = parent_dir_of(k)
+      let rules = read_ignore_rules(text)
+      if base == ".gitignore" {
+        git_files[dir] = rules
+      } else {
+        moon_files.push((k, dir, rules))
+      }
     } else if base == "moon.pkg" || base == "moon.pkg.json" {
       let text = @utf8.decode_lossy(tree_files[k][:])
       pkg_manifests.push(read_package_clues(k, text))
@@ -535,36 +606,13 @@ pub fn collect_packaging_clues(
   let sorted_targets = target_paths.copy()
   sort_strings_lex(sorted_targets)
   for path in sorted_targets {
-    // 1. Check .gitignore / .moonignore rules in ancestor directories
-    for entry in ignore_files {
-      let src_file = entry.0
-      let dir = entry.1
-      let rules = entry.2
-      match strip_dir_prefix(dir, path) {
-        None => ()
-        Some(rel) =>
-          match eval_ignore_rules(rules, rel) {
-            None => ()
-            Some(rule) => {
-              let is_moonignore = basename_of(src_file) == ".moonignore"
-              clues.push({
-                path,
-                clue_kind: if is_moonignore {
-                  "moonignore_match"
-                } else {
-                  "gitignore_match"
-                },
-                source_file: src_file,
-                line: Some(rule.line),
-                rule: rule.text,
-                note: "clue: path matches ignore rule '" +
-                rule.text +
-                "' in " +
-                src_file +
-                " (read-only hint; does not assert upstream root cause)",
-              })
-            }
-          }
+    if effective_gitignore_rule(git_files, path) is Some((source, rule)) {
+      clues.push(ignore_file_clue(path, source, "gitignore_match", rule))
+    }
+    for (source, dir, rules) in moon_files {
+      if strip_dir_prefix(dir, path) is Some(rel) &&
+        eval_ignore_rules(rules, rel) is Some(rule) {
+        clues.push(ignore_file_clue(path, source, "moonignore_match", rule))
       }
     }
     scan_module_rules(module_file, module_tokens, path, clues)

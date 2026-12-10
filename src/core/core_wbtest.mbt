@@ -741,3 +741,25 @@ test "report parser rejects unknown schema_version and binds executable permissi
   let ok_v10 = { ..rep, schema_version: "1.0" }.to_json_string()
   assert_true(parse_report_json(ok_v10) is Ok(_))
 }
+
+///|
+test "nested Git rules honor effective exceptions and stop at excluded directories" {
+  let tree : Map[String, Bytes] = Map([
+    (".gitignore", b"src/**/generated.mbt\nblocked/\nsealed\nopened/\n!opened/\n*.log\n"),
+    ("src/deep/.gitignore", b"# keep generated code\n!generated.mbt\ntrace.log\n"),
+    ("src/deep/.moonignore", b"generated.mbt\n"),
+    ("blocked/.gitignore", b"!file.mbt\n"),
+    ("sealed/.gitignore", b"!file.mbt\n"),
+    ("opened/.gitignore", b"!visible.log\n"),
+  ])
+  let clues = collect_packaging_clues(tree, [
+    "src/deep/generated.mbt", "src/deep/trace.log", "blocked/file.mbt",
+    "sealed/file.mbt", "opened/visible.log",
+  ])
+  let git = clues.filter(c => c.clue_kind == "gitignore_match")
+  assert_eq(git.length(), 3)
+  assert_true(git.any(c => c.path == "blocked/file.mbt" && c.source_file == ".gitignore" && c.line == Some(2)))
+  assert_true(git.any(c => c.path == "sealed/file.mbt" && c.source_file == ".gitignore" && c.line == Some(3)))
+  assert_true(git.any(c => c.path == "src/deep/trace.log" && c.source_file == "src/deep/.gitignore" && c.line == Some(3)))
+  assert_true(clues.any(c => c.path == "src/deep/generated.mbt" && c.clue_kind == "moonignore_match"))
+}
