@@ -69,6 +69,7 @@ moonpacktrace diagnose \
 主要可选参数：
 - `--mode <missing-only|missing-or-drifted>`：诊断模式（默认 `missing-only`；传入 `missing-or-drifted` 显式允许替换 ZIP 内同路径字节漂移文件）。
 - `--consumer-cmd <cmd>`：消费端验证命令模板，`{target}` 会替换为当前目标（默认 `"moon test --target {target}"`）。直接调用 `moon run/test/check/build` 时须指定唯一的 `--target`，并与该轮声明目标一致。`--` 后的程序参数不参与判断。自定义脚本可用于诊断，报告标记 `target_verification: "unverified"`。
+- 使用 `moon test` 时，消费端至少要运行并通过一项测试，并保留 Moon 的测试统计输出。过滤后没有测试或静默模式隐藏统计会返回 `2`。若只验证编译，请使用 `moon check --target {target}` 或 `moon build --target {target}`。预览命令及 `run/test --build-only` 会提前返回 `2`。
 - `--strategy <ddmin|guided>`：缩减顺序，默认 `ddmin`。`guided` 重新排序候选，保留完整搜索候选集。
 - `--budget <N>`：单目标 ddmin 最大探测次数预算（默认 `40`）。
 - `--repeat <K>`：基线与恢复集独立重复验证次数（默认 `2`）。
