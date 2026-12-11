@@ -28,7 +28,7 @@
 
 耗时从启动 CLI 到退出，内存取 GNU `time` 报告的三次峰值 RSS 最大值。这些数字只适用于上述夹具和主机。无提示时两种策略探测次数相同。误导线索下，引导多用 7 次冷装；预算 23 时仅字典序完成恢复。预算 6 时两种策略均返回 `12`。两策略都恢复时，补包摘要一致。
 
-从仓库根目录构建 Release 后执行以下命令。脚本需要 Python 3 和 GNU `time`，生成夹具、三次交替试跑，并输出 JSON。
+从仓库根目录构建 Release 后执行以下命令。历史测试使用 Python 3 和 GNU `time`。当前脚本也会测试 `adaptive`，缺少 GNU `time` 时仍可测量时间和冷装次数。见[自适应搜索实测](adaptive-search.md)。
 
 ```text
 python3 examples/strategy-benchmark/benchmark.py _build/native/release/build/cmd/moonpacktrace/moonpacktrace.exe

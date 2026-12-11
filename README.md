@@ -6,14 +6,15 @@ MoonPackTrace（仓库：[spring1219/moonpacktrace](https://github.com/spring121
 
 > **安全提醒（重要）**：`check-pack`、`diagnose` 与 `replay` 会在隔离的临时工作目录中执行消费端命令（`--consumer-cmd` 或报告中记录的 `consumer_cmd`）。`check-pack` 还会在临时源树副本中运行 `moon package` 及其构建命令。请使用可信的源树、消费端和报告。对于包含非标准 `moon` 命令或 Shell 操作符的外部报告，`replay` 默认拒绝自动执行，除非调用方在确认可信后显式传入 `--trust-report-cmd`。
 
-## 核心能力（`v0.5.0`）
+## 核心能力（当前源码）
 
-- **纯 MoonBit Native 主导**：CLI、ZIP 解析/差集/ZIP STORE 确定性重打（基于 `bobzhang/zip`）、纯 MoonBit SHA-256、安全路径过滤、只读打包规则线索（`packaging_clues`）、ddmin 缩减搜索、进程内回环 HTTP 注册表（基于 `moonbitlang/async`）、隔离消费编排、JSON/Markdown 报告与独立 `replay` 复验全部由 MoonBit 实现（零 Python / Shell 主控胶水）。
+- **纯 MoonBit Native 主导**：CLI、ZIP 解析/差集/ZIP STORE 确定性重打（基于 `bobzhang/zip`）、纯 MoonBit SHA-256、安全路径过滤、只读打包规则线索（`packaging_clues`）、候选集缩减搜索、进程内回环 HTTP 注册表（基于 `moonbitlang/async`）、隔离消费编排、JSON/Markdown 报告与独立 `replay` 复验全部由 MoonBit 实现（零 Python / Shell 主控胶水）。
 - **真实依赖语义**：每轮试验创建独立绝对路径 `MOON_HOME`、独立 `TEMP`/`TMP`/`TMPDIR` 与干净消费副本，强锁 `MOON_REGISTRY_API=0` 与 `NO_PROXY=127.0.0.1,localhost`，经 `127.0.0.1:0` 回环注册表真实下载目标 ZIP 并由 `moon` 工具链校验 SHA-256；支持传递依赖（同一诊断内只读索引快照与上游 ZIP 缓存，本地缓存优先、上游下载兜底）；显式计量目标包拉取次数，区分「基础设施/未实际消费目标包」与「用例失败」。
 - **发布门禁**：`check-pack` 调用真实 `moon package`，用独立下游消费刚生成的 ZIP。全目标稳定通过返回 `0`。原包缺陷经恢复和撤回复验后仍阻止发布，返回 `20` 并保留可重放报告。
-- **逐目标独立证据**：显式支持 `--target wasm-gc`、`--target native` 与 `--target js`（可重复或逗号分隔指定），同一目标只能声明一次。每个目标独立执行「原包稳定失败 → 全量回填通过 → ddmin 缩减 → 独立复跑通过 → 撤回至原包重现去除临时路径后的同特征故障」。
+- **逐目标独立证据**：显式支持 `--target wasm-gc`、`--target native` 与 `--target js`（可重复或逗号分隔指定），同一目标只能声明一次。每个目标独立执行「原包稳定失败 → 全量回填通过 → 缩减搜索 → 独立复跑通过 → 撤回至原包重现去除临时路径后的同特征故障」。
 - **只读打包规则线索（`packaging_clues`）**：对候选/恢复文件输出只读规则线索（旧清单 `include`、`exclude`、`source`，忽略规则、`moon.pkg` 的 `targets`、`pre-build`、`native-stub` 及目标后缀）。检测 `moon.work` 时显示警告，隔离试验禁用工作区依赖替换，配置规则提供 1-based `line`，后缀线索的 `line` 为 `null`。`remediation_hints` 列出可核查的打包配置与操作建议。
-- **可选引导搜索**：`--strategy guided` 使用打包线索、目标和原始错误中出现的路径或符号来重排候选。默认 `ddmin` 沿用字典序。两种策略均受同一预算及复跑、撤回校验约束。实测中误导线索会增加冷安装，预算较小时也可能让 `guided` 无法收敛。见[策略对照](docs/december-validation.md)。
+- **可选引导搜索**：`--strategy guided` 使用打包线索、目标和原始错误中出现的路径或符号来重排候选。默认 `ddmin` 沿用字典序。各策略均受同一预算及复跑、撤回校验约束。实测中误导线索会增加冷安装，预算较小时也可能让 `guided` 无法收敛。见[策略对照](docs/december-validation.md)。
+- **自适应搜索（新）**：从当前源码构建后，在 `diagnose` 或 `check-pack` 加上 `--strategy adaptive`。适用于大量候选中只有少数文件影响下游的情况。可在报告中逐件核对撤去某个改动后的失败记录。已发布的 `v0.5.0` 不含此选项。
 - **双模式与诚实边界**：
   - 默认 `--mode missing-only` 仅回填缺失文件，同路径字节漂移仅记录于 `content_drifted_paths` 作为负对照绝不覆盖；可选 `--mode missing-or-drifted` 支持诊断并恢复 ZIP 内同路径字节过期的生成物（并在报告与 `replay` 中显式区分 `recovered_files` 与 `replaced_drifted_files`）；
   - 结论严格限定于固定下游用例与指定目标下经复验足够恢复的文件组，**不宣称全局最小解或上游代码根因**；
@@ -70,8 +71,8 @@ moonpacktrace diagnose \
 - `--mode <missing-only|missing-or-drifted>`：诊断模式（默认 `missing-only`；传入 `missing-or-drifted` 显式允许替换 ZIP 内同路径字节漂移文件）。
 - `--consumer-cmd <cmd>`：消费端验证命令模板，`{target}` 会替换为当前目标（默认 `"moon test --target {target}"`）。直接调用 `moon run/test/check/build` 时须指定唯一的 `--target`，并与该轮声明目标一致。`--` 后的程序参数不参与判断。自定义脚本可用于诊断，报告标记 `target_verification: "unverified"`。
 - 使用 `moon test` 时，消费端至少要运行并通过一项测试，并保留 Moon 的测试统计输出。过滤后没有测试或静默模式隐藏统计会返回 `2`。若只验证编译，请使用 `moon check --target {target}` 或 `moon build --target {target}`。预览命令及 `run/test --build-only` 会提前返回 `2`。
-- `--strategy <ddmin|guided>`：缩减顺序，默认 `ddmin`。`guided` 重新排序候选，保留完整搜索候选集。
-- `--budget <N>`：单目标 ddmin 最大探测次数预算（默认 `40`）。
+- `--strategy <ddmin|guided|adaptive>`：默认 `ddmin` 按字典序缩减，`guided` 先按线索重排，`adaptive` 先试直接线索再二分缩减。
+- `--budget <N>`：单目标搜索探测次数上限（默认 `40`）。
 - `--repeat <K>`：基线与恢复集独立重复验证次数（默认 `2`）。
 - `--upstream <url|offline>`：传递依赖上游注册表基地址（默认 `https://download.mooncakes.io`，传 `offline` 强制纯离线）。
 - `--upstream-cache <dir>`：本地注册表缓存/索引根目录（默认自动探测 `$MOON_HOME/registry` 或 `~/.moon/registry`）。
@@ -80,6 +81,23 @@ moonpacktrace diagnose \
 - `--github-annotations`：输出 GitHub Actions 的错误和警告注解，可用于 `diagnose` 与 `check-pack`。默认关闭。命令的退出码和报告仍按既有约定生成。
 
 使用同一 `--out` 目录时，`diagnose` 和 `check-pack` 会暂存结果，并在替换文件时独占 `.mpt-publish` 目录。发布失败时会尝试恢复旧文件。并行任务建议各用独立输出目录，命令结束后再读取结果。若进程被强制终止，先检查该目录中是否留有待恢复的备份。
+
+#### 试用自适应搜索
+
+在仓库根目录用已构建的 CLI 诊断演示包，输出目录放在示例源树之外。
+
+```bash
+_build/native/release/build/cmd/moonpacktrace/moonpacktrace.exe diagnose \
+  --zip examples/cross-target-demo/omitted-ranges.zip \
+  --tree examples/cross-target-demo/library \
+  --consumer examples/cross-target-demo/consumer \
+  --target wasm-gc,native --consumer-cmd "moon run . --target {target}" \
+  --strategy adaptive --upstream offline --out _build/adaptive-demo
+```
+
+原包失败且全量回填通过后，先尝试报错路径或缺失符号所指向的文件。若线索不完整，剩余文件仍参与搜索。二分阶段在已通过的集合中寻找让结果由失败变为通过的边界，暂时保留边界文件，继续缩减其他文件。最终逐件尝试撤销，能撤销就缩小集合并重新检查。相同集合只在搜索中复用结果。预算不足返回 `12`，独立复跑和整包撤回仍需冷安装。
+
+查看 `report.json` 中每个目标的 `removal_checks`。例如 `change: "add"` 表示少补该文件会失败，`"replace"` 表示恢复归档中的旧字节会失败。`trial_index` 从 0 开始，指向同一目标的 `trial_log`，可核对 ZIP 摘要、退出码和拉包次数。单件恢复直接引用撤回试验。未恢复目标的数组为空。证据仅适用于当前组合及下游用例，无法证明全局最小。若很多文件必须同时存在，逐件检查也可能耗尽预算。见[三策略实测](docs/adaptive-search.md)。
 
 ### 3. 发布前体检（`check-pack`）
 

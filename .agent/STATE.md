@@ -19,7 +19,8 @@
 
 - 已优化 SHA-256、通配符、候选归档和试验副本。诊断与门禁共用报告发布锁和回滚路径。
 - 打包线索按目录索引配置，按来源路径排序，保留父子目录的报告顺序。
-- 本轮 Linux 严格检查、Wasm GC 28/28、Native 58/58、Release 和三后端演示通过。性能对照见交接簿。
+- 当前源码新增可选 `--strategy adaptive` 及逐件撤销证据，尚未发布。实测见 `docs/adaptive-search.md`。
+- 本轮 Linux 严格检查、Wasm GC 31/31、Native 62/62、Release 和三后端演示通过。
 
 ## 下一步
 
