@@ -43,18 +43,21 @@ fn hex_nibble(v : UInt) -> Char {
 pub fn sha256_hex(data : Bytes) -> String {
   let len = data.length()
   let bit_len = len.to_uint64() * 8UL
-  let rem = (len + 9) % 64
-  let pad_zeros = if rem == 0 { 0 } else { 64 - rem }
-  let total_len = len + 1 + pad_zeros + 8
-  let padded = FixedArray::make(total_len, b'\x00')
-  for i = 0; i < len; i = i + 1 {
-    padded[i] = data[i]
-  }
-  padded[len] = b'\x80'
-  for i = 0; i < 8; i = i + 1 {
-    let shift = (7 - i) * 8
-    padded[total_len - 8 + i] = ((bit_len >> shift) & 0xffUL).to_byte()
-  }
+  let blocks = len / 64
+  let remainder = len % 64
+  // Only the final one or two blocks need padding. Read earlier blocks in place.
+  let tail_length = if remainder < 56 { 64 } else { 128 }
+  let tail = Bytes::makei(tail_length, fn(i) {
+    if i < remainder {
+      data[blocks * 64 + i]
+    } else if i == remainder {
+      b'\x80'
+    } else if i >= tail_length - 8 {
+      (bit_len >> ((tail_length - 1 - i) * 8)).to_byte()
+    } else {
+      b'\x00'
+    }
+  })
   let mut h0 = 0x6a09e667U
   let mut h1 = 0xbb67ae85U
   let mut h2 = 0x3c6ef372U
@@ -64,13 +67,15 @@ pub fn sha256_hex(data : Bytes) -> String {
   let mut h6 = 0x1f83d9abU
   let mut h7 = 0x5be0cd19U
   let w = FixedArray::make(64, 0U)
-  for chunk = 0; chunk < total_len; chunk = chunk + 64 {
-    for i = 0; i < 16; i = i + 1 {
-      let off = chunk + i * 4
-      w[i] = (padded[off].to_uint() << 24) |
-        (padded[off + 1].to_uint() << 16) |
-        (padded[off + 2].to_uint() << 8) |
-        padded[off + 3].to_uint()
+  for block in 0..<(blocks + tail_length / 64) {
+    let (source, offset) = if block < blocks {
+      (data, block * 64)
+    } else {
+      (tail, (block - blocks) * 64)
+    }
+    for i in 0..<16 {
+      // Each source block has exactly 64 readable bytes from offset.
+      w[i] = source.unsafe_read_uint32_be(offset + i * 4)
     }
     for i = 16; i < 64; i = i + 1 {
       let s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >> 3)

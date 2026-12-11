@@ -148,18 +148,14 @@ pub fn is_safe_tree_target(root_real : String, target_real : String) -> Bool {
 
 ///|
 pub fn lex_compare(a : String, b : String) -> Int {
-  let ca = a.to_array()
-  let cb = b.to_array()
-  let n = if ca.length() < cb.length() { ca.length() } else { cb.length() }
-  for i = 0; i < n; i = i + 1 {
-    if ca[i] < cb[i] {
-      return -1
-    }
-    if ca[i] > cb[i] {
-      return 1
+  let right = b.iter()
+  for left in a {
+    guard right.next() is Some(ch) else { return 1 }
+    if left != ch {
+      return left.compare(ch)
     }
   }
-  ca.length().compare(cb.length())
+  if right.next() is Some(_) { -1 } else { 0 }
 }
 
 ///|

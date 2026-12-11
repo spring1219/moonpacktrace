@@ -773,3 +773,65 @@ test "nested Git rules honor effective exceptions and stop at excluded directori
   assert_true(git.any(c => c.path == "src/deep/trace.log" && c.source_file == "src/deep/.gitignore" && c.line == Some(3)))
   assert_true(clues.any(c => c.path == "src/deep/generated.mbt" && c.clue_kind == "moonignore_match"))
 }
+
+///|
+test "SHA-256 handles one and two padding blocks after complete input blocks" {
+  for (size, digest) in [
+    (55, "463eb28e72f82e0a96c0a4cc53690c571281131f672aa229e0d45ae59b598b59"),
+    (56, "da2ae4d6b36748f2a318f23e7ab1dfdf45acdc9d049bd80e59de82a60895f562"),
+    (63, "29af2686fd53374a36b0846694cc342177e428d1647515f078784d69cdb9e488"),
+    (64, "fdeab9acf3710362bd2658cdc9a29e8f9c757fcf9811603a8c447cd1d9151108"),
+    (65, "4bfd2c8b6f1eec7a2afeb48b934ee4b2694182027e6d0fc075074f2fabb31781"),
+    (119, "da18797ed7c3a777f0847f429724a2d8cd5138e6ed2895c3fa1a6d39d18f7ec6"),
+    (120, "f52b23db1fbb6ded89ef42a23ce0c8922c45f25c50b568a93bf1c075420bbb7c"),
+    (127, "92ca0fa6651ee2f97b884b7246a562fa71250fedefe5ebf270d31c546bfea976"),
+    (128, "471fb943aa23c511f6f72f8d1652d9c880cfa392ad80503120547703e56a2be5"),
+    (129, "5099c6a56203f9687f7d33f4bfdf576d31dc91f6b695ecea38b2770c87631135"),
+    (1024, "785b0751fc2c53dc14a4ce3d800e69ef9ce1009eb327ccf458afe09c242c26c9"),
+  ] {
+    assert_eq(sha256_hex(Bytes::makei(size, i => i.to_byte())), digest)
+  }
+}
+
+///|
+test "archive sorting preserves Unicode scalar order and prefixes" {
+  let paths = ["😀.mbt", "é", "abc", "\u{e000}", "ab", "😀"]
+  sort_strings_lex(paths)
+  assert_eq(paths, ["ab", "abc", "é", "\u{e000}", "😀", "😀.mbt"])
+}
+
+///|
+test "archive digest mismatch takes precedence over malformed archive errors" {
+  assert_true(inspect_zip_bytes(b"invalid", expected_sha256="wrong") is Err(msg) &&
+    msg.contains("original ZIP SHA-256 mismatch"))
+  assert_true(inspect_zip_bytes(b"invalid", expected_sha256=sha256_hex(b"invalid")) is Err(msg) &&
+    msg.contains("failed to decode zip archive"))
+}
+
+///|
+test "glob matching respects directory boundaries and long ambiguous patterns" {
+  assert_true(glob_match("**/src/**/?.mbt", "src/🍃.mbt"))
+  assert_true(glob_match("**/src/**/?.mbt", "a/src/lib/中.mbt"))
+  assert_false(glob_match("src/*/?.mbt", "src/lib/sub/a.mbt"))
+  assert_false(glob_match("src/**.mbt", "src/lib/a.mbt"))
+  assert_false(glob_match("a/?/b", "a///b"))
+  assert_true(glob_match("src/**", "src/lib/data/file"))
+  assert_false(glob_match("src/**", "src"))
+  assert_false(glob_match("*a".repeat(64) + "b", "a".repeat(128)))
+  assert_true(glob_match("*a".repeat(64) + "b", "a".repeat(128) + "b"))
+}
+
+///|
+test "patcher merges additions before, between and after original members" {
+  let (base, _) = build_zip_from_entries([("d", b"d"), ("b", b"b")]).unwrap()
+  let patcher = ZipPatcher::new(inspect_zip_bytes(base).unwrap())
+  let mixed = patcher.build(
+    [("e", b"e"), ("c", b"c"), ("a", b"a")],
+    [("b", b"changed")],
+  ).unwrap()
+  assert_eq(mixed, build_zip_from_entries([
+    ("a", b"a"), ("b", b"changed"), ("c", b"c"), ("d", b"d"), ("e", b"e"),
+  ]).unwrap())
+  assert_eq(patcher.build([], []).unwrap(),
+    build_zip_from_entries([("b", b"b"), ("d", b"d")]).unwrap())
+}

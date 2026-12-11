@@ -10,144 +10,80 @@ pub(all) struct PackagingClue {
 }
 
 ///|
-fn glob_match_chars(
-  pat : Array[Char],
-  pi : Int,
-  txt : Array[Char],
-  ti : Int,
-) -> Bool {
-  let plen = pat.length()
-  let tlen = txt.length()
-  let mut p = pi
-  let mut t = ti
-  while p < plen {
-    let pc = pat[p]
-    if pc == '*' {
-      // Handle `**` (directory-bounded crosses `/`) vs single `*` (does not cross `/`)
-      let is_double = p + 1 < plen && pat[p + 1] == '*'
-      if is_double {
-        let at_start = p == 0 || pat[p - 1] == '/'
-        let has_slash_after = p + 2 < plen && pat[p + 2] == '/'
-        let at_end = p + 2 == plen
-        if at_start && has_slash_after {
-          let next_p = p + 3
-          if glob_match_chars(pat, next_p, txt, t) {
-            return true
-          }
-          let mut k = t
-          while k < tlen {
-            if txt[k] == '/' && glob_match_chars(pat, next_p, txt, k + 1) {
-              return true
-            }
-            k = k + 1
-          }
-          return false
-        } else if at_start && at_end {
-          return true
-        } else {
-          let mut next_p = p + 2
-          while next_p < plen && pat[next_p] == '*' {
-            next_p = next_p + 1
-          }
-          let mut k = t
-          while k <= tlen {
-            if glob_match_chars(pat, next_p, txt, k) {
-              return true
-            }
-            if k < tlen && txt[k] == '/' {
-              break
-            }
-            k = k + 1
-          }
-          return false
-        }
-      } else {
-        let next_p = p + 1
-        let mut k = t
-        while k <= tlen {
-          if glob_match_chars(pat, next_p, txt, k) {
-            return true
-          }
-          if k < tlen && txt[k] == '/' {
-            break
-          }
-          k = k + 1
-        }
-        return false
+/// Track the text prefixes matched so far. Each wildcard costs at most one
+/// pass over the path, even when many stars can match the same characters.
+fn glob_match(pattern : String, text : String) -> Bool {
+  if !pattern.contains("*") && !pattern.contains("?") {
+    return pattern == text
+  }
+  let pat = pattern.to_array()
+  let chars = text.to_array()
+  let matched = FixedArray::make(chars.length() + 1, false)
+  matched[0] = true
+  let mut p = 0
+  while p < pat.length() {
+    let token = pat[p]
+    if token != '*' {
+      // Walk backwards so each literal or question mark consumes one scalar.
+      for i = chars.length(); i > 0; i = i - 1 {
+        let c = chars[i - 1]
+        matched[i] = matched[i - 1] &&
+          (if token == '?' { c != '/' } else { c == token })
       }
-    } else if pc == '?' {
-      if t >= tlen || txt[t] == '/' {
-        return false
+      matched[0] = false
+      p += 1
+      continue
+    }
+    let start = p
+    while p < pat.length() && pat[p] == '*' {
+      p += 1
+    }
+    let globstar = p - start == 2 && (start == 0 || pat[start - 1] == '/')
+    if globstar && p == pat.length() {
+      return matched.any(found => found)
+    }
+    if globstar && pat[p] == '/' {
+      // **/ consumes zero or more complete directories.
+      let mut reachable = matched[0]
+      for i in 0..<chars.length() {
+        matched[i + 1] = matched[i + 1] || (reachable && chars[i] == '/')
+        reachable = reachable || matched[i + 1]
       }
-      p = p + 1
-      t = t + 1
+      p += 1
     } else {
-      if t >= tlen || txt[t] != pc {
-        return false
+      for i in 0..<chars.length() {
+        matched[i + 1] = matched[i + 1] || (matched[i] && chars[i] != '/')
       }
-      p = p + 1
-      t = t + 1
     }
   }
-  t == tlen
-}
-
-///|
-fn glob_match(pattern : String, text : String) -> Bool {
-  glob_match_chars(pattern.to_array(), 0, text.to_array(), 0)
+  matched[chars.length()]
 }
 
 ///|
 fn parent_dir_of(path : String) -> String {
-  let chars = path.to_array()
-  let mut last_slash = -1
-  for i = 0; i < chars.length(); i = i + 1 {
-    if chars[i] == '/' {
-      last_slash = i
-    }
+  match path.rev_find("/") {
+    Some(i) => path[:i].to_owned()
+    None => ""
   }
-  if last_slash < 0 {
-    return ""
-  }
-  let sb = StringBuilder()
-  for i = 0; i < last_slash; i = i + 1 {
-    sb.write_char(chars[i])
-  }
-  sb.to_string()
 }
 
 ///|
 fn basename_of(path : String) -> String {
-  let chars = path.to_array()
-  let mut last_slash = -1
-  for i = 0; i < chars.length(); i = i + 1 {
-    if chars[i] == '/' {
-      last_slash = i
-    }
+  match path.rev_find("/") {
+    Some(i) => path[i + 1:].to_owned()
+    None => path
   }
-  let sb = StringBuilder()
-  for i = last_slash + 1; i < chars.length(); i = i + 1 {
-    sb.write_char(chars[i])
-  }
-  sb.to_string()
 }
 
 ///|
 fn strip_dir_prefix(dir : String, path : String) -> String? {
   if dir.is_empty() {
-    return Some(path)
+    Some(path)
+  } else if path.has_prefix(dir + "/") {
+    Some(path[dir.length() + 1:].to_owned())
+  } else {
+    None
   }
-  let prefix = dir + "/"
-  if !path.has_prefix(prefix) {
-    return None
-  }
-  let chars = path.to_array()
-  let p_len = prefix.to_array().length()
-  let sb = StringBuilder()
-  for i = p_len; i < chars.length(); i = i + 1 {
-    sb.write_char(chars[i])
-  }
-  Some(sb.to_string())
 }
 
 ///|
@@ -204,7 +140,7 @@ fn ignore_rule_matches(rule_raw : String, rel_path : String) -> Bool {
   if anchored || rule.contains("/") {
     glob_match(rule, rel_path)
   } else {
-    glob_match(rule, basename_of(rel_path)) || glob_match(rule, rel_path)
+    glob_match(rule, basename_of(rel_path))
   }
 }
 
@@ -511,17 +447,18 @@ fn read_package_clues(file : String, text : String) -> PackageClues {
 ///|
 fn scan_module_rules(
   file : String,
-  tokens : Array[ConfigToken],
+  source : (String, Int)?,
+  include_field : ConfigField?,
+  excludes : Array[ConfigToken],
   path : String,
   clues : Array[PackagingClue],
 ) -> Unit {
-  if config_values(tokens, "source").get(0) is Some(source) &&
-    normalize_rel_path(source.text) is Ok(source_dir) {
+  if source is Some((source_dir, line)) {
     clues.push({
       path,
       clue_kind: "module_source",
       source_file: file,
-      line: Some(source.line),
+      line: Some(line),
       rule: source_dir,
       note: if strip_dir_prefix(source_dir, path) is Some(_) {
         "path is under the declared module source directory"
@@ -530,7 +467,7 @@ fn scan_module_rules(
       },
     })
   }
-  if config_field(tokens, "include") is Some(field) {
+  if include_field is Some(field) {
     let mut included = false
     let mut line = field.key.line
     for token in field.values {
@@ -554,8 +491,7 @@ fn scan_module_rules(
       })
     }
   } else {
-    let rules = config_values(tokens, "exclude").filter(token => token.quoted)
-    if eval_ignore_rules(rules, path) is Some(rule) {
+    if eval_ignore_rules(excludes, path) is Some(rule) {
       clues.push({
         path,
         clue_kind: "module_exclude",
@@ -573,6 +509,9 @@ pub fn collect_packaging_clues(
   tree_files : Map[String, Bytes],
   target_paths : Array[String],
 ) -> Array[PackagingClue] {
+  if target_paths.is_empty() {
+    return []
+  }
   let clues : Array[PackagingClue] = []
   let git_files : Map[String, Array[ConfigToken]] = Map([])
   let moon_files : Array[(String, String, Array[ConfigToken])] = []
@@ -582,9 +521,18 @@ pub fn collect_packaging_clues(
     Some(bytes) => config_tokens(@utf8.decode_lossy(bytes[:]))
     None => []
   }
+  let source = if config_values(module_tokens, "source").get(0) is Some(token) &&
+    normalize_rel_path(token.text) is Ok(dir) {
+    Some((dir, token.line))
+  } else { None }
+  let include_field = config_field(module_tokens, "include")
+  let excludes = config_values(module_tokens, "exclude").filter(token => token.quoted)
   let keys : Array[String] = []
   for k, _ in tree_files {
-    keys.push(k)
+    match basename_of(k) {
+      ".gitignore" | ".moonignore" | "moon.pkg" | "moon.pkg.json" => keys.push(k)
+      _ => ()
+    }
   }
   sort_strings_lex(keys)
   for k in keys {
@@ -615,7 +563,7 @@ pub fn collect_packaging_clues(
         clues.push(ignore_file_clue(path, source, "moonignore_match", rule))
       }
     }
-    scan_module_rules(module_file, module_tokens, path, clues)
+    scan_module_rules(module_file, source, include_field, excludes, path, clues)
     for pkg in pkg_manifests {
       guard strip_dir_prefix(pkg.directory, path) is Some(relative) else { continue }
       for output in pkg.outputs {
