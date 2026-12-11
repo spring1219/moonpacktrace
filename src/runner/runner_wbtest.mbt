@@ -860,6 +860,16 @@ async test "acceptance 11: opt-in missing-or-drifted mode recovers drifted + mis
   ])
   assert_true(rep_drift.targets[0].rollback_verified)
 
+  let adaptive = run_diagnose(
+    { ..cfg_drift, out_dir: join_path(root, "out_adaptive"), repeat: 1 },
+    strategy=Adaptive,
+  ).unwrap()
+  assert_eq(adaptive.overall_exit_code(), 0)
+  assert_eq(adaptive.targets[0].recovered_zip_sha256, rep_drift.targets[0].recovered_zip_sha256)
+  let markdown = adaptive.render_markdown()
+  assert_true(markdown.contains("Omitting `missing_gen.mbt` failed"))
+  assert_true(markdown.contains("Restoring original bytes for `stale_gen.mbt` failed"))
+
   let rep_path = join_path(out_drift, "report.json")
   let (rc, msg) = run_replay(rep_path, Some(2), "offline", None, None, 120000)
   assert_eq(rc, 0)
@@ -1738,4 +1748,51 @@ async test "early trial errors clean the disposable snapshot and honor keep-work
     assert_eq(@fs.exists(join_path(root, "trial_" + id.to_string())), keep)
   }
   safe_rmdir(root)
+}
+
+///|
+async test "adaptive cold installs verify focused recovery, replay and strict budget" {
+  let root = make_test_root("mpt-adaptive-")
+  defer @async.protect_from_cancel(() => safe_rmdir(root))
+  let (zip_path, tree_path, consumer_path) = setup_dual_missing_fixture(
+    root, false, false, false,
+  )
+  let cfg : RunConfig = {
+    zip_path, tree_path, consumer_path,
+    targets: ["wasm-gc"],
+    consumer_cmd_template: "moon run . --target {target}",
+    budget: 3, repeat: 1, upstream_url: "offline", upstream_cache_dir: None,
+    work_dir: None, out_dir: join_path(root, "ok"), timeout_ms: 120000,
+    strict_unsafe_paths: true, keep_work: false, allow_drift_replace: false,
+  }
+  let report = run_diagnose(cfg, strategy=Adaptive).unwrap()
+  assert_eq(report.search_strategy, "adaptive")
+  let target = report.targets[0]
+  assert_eq(target.status, @core.TargetStatus::Recovered)
+  assert_eq(target.recovered_files, ["part_x.mbt", "part_y.mbt"])
+  assert_eq(target.trials_used, 3)
+  assert_eq(target.cold_installs, 7)
+  assert_true(target.rollback_verified)
+  assert_true(target.trial_log.all(trial => trial.target_zip_fetches > 0))
+  let focus = target.trial_log[2]
+  assert_eq(focus.phase, "adaptive_focus")
+  assert_eq(focus.added_files, target.recovered_files)
+  assert_true(focus.passed)
+  assert_eq(focus.zip_sha256, target.recovered_zip_sha256)
+  let (code, _) = run_replay(
+    join_path(cfg.out_dir, "report.json"), Some(1), "offline", None, None, 120000,
+  )
+  assert_eq(code, 0)
+  let tight = run_diagnose(
+    { ..cfg, budget: 1, out_dir: join_path(root, "tight") },
+    strategy=Adaptive,
+  ).unwrap()
+  assert_eq(tight.overall_exit_code(), 12)
+  let exhausted = tight.targets[0]
+  assert_eq(exhausted.trials_used, 1)
+  assert_eq(exhausted.cold_installs, 3)
+  assert_eq(exhausted.unconverged_passing_subset, target.recovered_files)
+  assert_true(exhausted.recovered_files.is_empty())
+  assert_true(exhausted.recovered_zip_sha256.is_empty())
+  assert_false(exhausted.rollback_verified)
 }

@@ -1,4 +1,20 @@
 ///|
+pub(all) enum SearchStrategy {
+  Ddmin
+  Guided
+  Adaptive
+}
+
+///|
+fn SearchStrategy::name(self : SearchStrategy) -> String {
+  match self {
+    Ddmin => "ddmin"
+    Guided => "guided"
+    Adaptive => "adaptive"
+  }
+}
+
+///|
 let scope_disclaimer : String = "Verified sufficient file set for the fixed consumer case and explicit target(s) only; does not claim global minimality or upstream root cause."
 
 ///|
@@ -99,7 +115,7 @@ async fn diagnose_single_target(
   next_trial_id : Ref[Int],
   index_snapshot : RegistryIndexSnapshot,
   clues : Array[@core.PackagingClue],
-  guided : Bool,
+  strategy : SearchStrategy,
 ) -> @core.TargetReport {
   let consumer_cmd = substitute_target(cfg.consumer_cmd_template, target)
   let log : Array[@core.TrialRecord] = []
@@ -371,12 +387,14 @@ async fn diagnose_single_target(
   }
 
   // Stage 3: Delta-debugging reduction under strict trial budget
-  let candidates = if guided {
-    @core.rank_candidates(search_pool, tree.files, clues, target, orig_output)
-  } else {
-    search_pool
+  let ddmin = match strategy {
+    Ddmin => @core.DdminState::new(search_pool, cfg.budget, preserve_order=true)
+    Guided => {
+      let ordered = @core.rank_candidates(search_pool, tree.files, clues, target, orig_output)
+      @core.DdminState::new(ordered, cfg.budget, preserve_order=true)
+    }
+    Adaptive => @core.DdminState::adaptive(search_pool, tree.files, orig_output, cfg.budget)
   }
-  let ddmin = @core.DdminState::new(candidates, cfg.budget, preserve_order=true)
   // A passing probe becomes ddmin's current subset. Keep its exact ZIP for
   // independent cold re-verification without repeating the repack and digest.
   let mut passing_zip = (full_zip_bytes, full_zip_sha256)
@@ -424,7 +442,7 @@ async fn diagnose_single_target(
           cfg.keep_work,
           target~,
         )
-        log.push(make_trial_record("ddmin_probe", sub, psha, res))
+        log.push(make_trial_record(ddmin.probe_phase(), sub, psha, res))
         if !res.infra_error.is_empty() {
           return make_report(
             @core.TargetStatus::InfraError,
@@ -649,8 +667,9 @@ async fn create_work_root(
 pub async fn run_diagnose(
   cfg : RunConfig,
   guided? : Bool = false,
+  strategy? : SearchStrategy = if guided { Guided } else { Ddmin },
 ) -> Result[@core.DiagnosisReport, String] {
-  match run_diagnose_with_code(cfg, guided~) {
+  match run_diagnose_with_code(cfg, strategy~) {
     Ok(report) => Ok(report)
     Err((_, message)) => Err(message)
   }
@@ -660,6 +679,7 @@ pub async fn run_diagnose(
 pub async fn run_diagnose_with_code(
   cfg : RunConfig,
   guided? : Bool = false,
+  strategy? : SearchStrategy = if guided { Guided } else { Ddmin },
 ) -> Result[@core.DiagnosisReport, (Int32, String)] {
   if validate_consumer_targets(cfg, require_verified=false) is Err(e) {
     return Err((2, e))
@@ -675,7 +695,7 @@ pub async fn run_diagnose_with_code(
     Ok(t) => t
     Err(e) => return Err((2, e))
   }
-  match diagnose_archive(cfg, orig_zip_bytes, zip_snap, tree, guided~) {
+  match diagnose_archive(cfg, orig_zip_bytes, zip_snap, tree, strategy~) {
     Err(e) => Err((2, e))
     Ok(report) => match write_report_outputs(cfg.out_dir, report) {
       Ok(_) => Ok(report)
@@ -715,7 +735,7 @@ async fn diagnose_archive(
   orig_zip_bytes : Bytes,
   zip_snap : @core.ZipSnapshot,
   tree : ScannedTree,
-  guided~ : Bool,
+  strategy~ : SearchStrategy,
   pack_work_root? : String,
 ) -> Result[@core.DiagnosisReport, String] {
   let manifest = match @core.extract_manifest_from_zip(zip_snap) {
@@ -757,7 +777,7 @@ async fn diagnose_archive(
     schema_version: "1.2",
     tool_version: @core.tool_version,
     diagnosis_mode: diag_mode,
-    search_strategy: if guided { "guided" } else { "ddmin" },
+    search_strategy: strategy.name(),
     workspace_warnings,
     scope_note: scope_disclaimer,
     module_name: manifest.name,
@@ -867,7 +887,7 @@ async fn diagnose_archive(
           next_trial_id,
           index_snapshot,
           all_clues,
-          guided,
+          strategy,
         )
         targets_out.push(rep)
       }

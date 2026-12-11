@@ -63,14 +63,11 @@ fn target_suffix_score(path : String, target : String) -> Int32 {
 }
 
 ///|
-/// Rank all candidates. A misleading hint changes probe order only.
-pub fn rank_candidates(
+fn diagnostic_scores(
   candidates : Array[String],
   files : Map[String, Bytes],
-  clues : Array[PackagingClue],
-  target : String,
   failure : String,
-) -> Array[String] {
+) -> Map[String, Int32] {
   let normalized = replace_all_str(failure, "\\", "/")
   let terms : Map[String, Bool] = Map([])
   for line in normalized.split("\n") {
@@ -84,7 +81,7 @@ pub fn rank_candidates(
   }
   let scores : Map[String, Int32] = Map([])
   for path in candidates {
-    let mut score = target_suffix_score(path, target)
+    let mut score = 0
     if normalized.contains("/" + path) ||
       normalized.contains("'" + path + "'") ||
       normalized.contains("\"" + path + "\"") {
@@ -97,6 +94,22 @@ pub fn rank_candidates(
       score = score + 18
     }
     scores[path] = score
+  }
+  scores
+}
+
+///|
+/// Rank all candidates. A misleading hint changes probe order only.
+pub fn rank_candidates(
+  candidates : Array[String],
+  files : Map[String, Bytes],
+  clues : Array[PackagingClue],
+  target : String,
+  failure : String,
+) -> Array[String] {
+  let scores = diagnostic_scores(candidates, files, failure)
+  for path in candidates {
+    scores[path] = scores[path] + target_suffix_score(path, target)
   }
   for clue in clues {
     guard scores.get(clue.path) is Some(score) else { continue }

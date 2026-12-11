@@ -14,3 +14,10 @@
 
 ## 2. 复用策略结论
 - 选择 **策略 C（组合库 + 自建核心诊断引擎）**：复用 `moonbitlang/async@0.22.10` 与 `bobzhang/zip@0.1.4`，内置零依赖纯 MoonBit SHA-256（避免 `moonbitlang/x@0.5.10` 的 `core/simd` 工具链版本耦合），在 MoonBit Native 下实现一体化依赖消费漏件诊断与复验引擎。
+
+## 自适应缩减调研（2026-12-11）
+
+- [Picire](https://github.com/renatahodovan/picire)（BSD-3-Clause）支持子集、补集与不同遍历顺序，适合对比探测代价。并行外部执行器不适用于当前单份试验注册表。
+- [The Debugging Book 的 DeltaDebugger](https://github.com/uds-se/debuggingbook/blob/master/docs/code/DeltaDebugger.py)（代码 MIT）展示了按补集逐步缩减的做法，适合作为最终单件删除检查的参考。
+- [Git bisect](https://git-scm.com/docs/git-bisect)（Git 为 GPL-2.0）以已知好坏端点二分定位变更。文件组合可能出现非单调结果，不能把边界外推为必需性结论。
+- 选用策略 C，沿用现有 MoonBit 诊断解析、探测缓存和冷装引擎，只参考以上思路，不复制外部代码或引入运行时依赖。

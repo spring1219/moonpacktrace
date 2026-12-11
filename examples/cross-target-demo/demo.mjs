@@ -74,7 +74,8 @@ cpSync(tree, defective, { recursive: true })
 addIgnoredDecoys(defective, readFileSync(join(defective, '.moonignore'), 'utf8'))
 const blocked = join(root, 'blocked gate')
 const blockedOutput = run([
-  'check-pack', '--tree', defective, ...consumerOptions, '--github-annotations', '--out', blocked,
+  'check-pack', '--tree', defective, ...consumerOptions, '--strategy', 'adaptive',
+  '--github-annotations', '--out', blocked,
 ], 20, root, { ...process.env, GITHUB_WORKSPACE: root })
 assert.match(blockedOutput, /^::error::.*PACK_DEFECT_DIAGNOSED/m)
 assert.match(blockedOutput, /^::warning file=defective library\/\.moonignore,line=1::/m)
@@ -83,6 +84,17 @@ const packed = join(blocked, 'packed.zip')
 const blockedReport = loadJson(join(blocked, 'report.json'))
 assert.equal(blockedReport.pack_status, 'PACK_DEFECT_DIAGNOSED')
 assert.equal(blockedReport.pack_exit_code, 20)
+assert.equal(blockedReport.search_strategy, 'adaptive')
+for (const target of blockedReport.targets.slice(0, 2)) {
+  assert.equal(target.trials_used, 1)
+  assert.equal(target.removal_checks.length, 1)
+  const [check] = target.removal_checks
+  assert.equal(check.path, target.recovered_files[0])
+  assert.equal(check.change, 'add')
+  assert.equal(target.trial_log[check.trial_index].phase, 'rollback')
+  assert.equal(target.trial_log[check.trial_index].passed, false)
+}
+assert.deepEqual(blockedReport.targets[2].removal_checks, [])
 assert.equal(blockedReport.packaging_clues.filter(clue => clue.path.startsWith('a_decoy_')).length, 6)
 assert.deepEqual(
   blockedReport.remediation_hints,

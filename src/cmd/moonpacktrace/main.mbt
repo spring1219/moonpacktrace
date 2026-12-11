@@ -7,7 +7,7 @@ fn print_help() -> Unit {
   println("")
   println("Usage:")
   println("  moonpacktrace diagnose --zip <zip> --tree <dir> --consumer <dir> --target <wasm-gc|native|js> [--target ...]")
-  println("                         [--mode <missing-only|missing-or-drifted>] [--strategy <ddmin|guided>]")
+  println("                         [--mode <missing-only|missing-or-drifted>] [--strategy <ddmin|guided|adaptive>]")
   println("                         [--consumer-cmd <cmd>] [--budget <N>] [--repeat <K>]")
   println("                         [--upstream <url|offline>] [--upstream-cache <dir>]")
   println("                         [--work-dir <dir>] [--timeout-ms <ms>] [--keep-work]")
@@ -193,7 +193,7 @@ async fn cmd_diagnose(args : Array[String], pack_gate~ : Bool = false) -> Int {
   let mut timeout_ms = 120000
   let mut keep_work = false
   let mut allow_drift_replace = false
-  let mut guided = false
+  let mut strategy : @runner.SearchStrategy = Ddmin
   let mut github_annotations = false
   let mut i = 0
   while i < args.length() {
@@ -269,10 +269,11 @@ async fn cmd_diagnose(args : Array[String], pack_gate~ : Bool = false) -> Int {
       i = i + 2
     } else if a == "--strategy" && i + 1 < args.length() {
       match args[i + 1] {
-        "ddmin" => guided = false
-        "guided" => guided = true
+        "ddmin" => strategy = Ddmin
+        "guided" => strategy = Guided
+        "adaptive" => strategy = Adaptive
         _ => {
-          println("Error: --strategy must be ddmin or guided")
+          println("Error: --strategy must be ddmin, guided or adaptive")
           return 2
         }
       }
@@ -333,9 +334,9 @@ async fn cmd_diagnose(args : Array[String], pack_gate~ : Bool = false) -> Int {
     allow_drift_replace,
   }
   let result = if pack_gate {
-    @runner.run_check_pack(cfg, guided~)
+    @runner.run_check_pack(cfg, strategy~)
   } else {
-    @runner.run_diagnose_with_code(cfg, guided~)
+    @runner.run_diagnose_with_code(cfg, strategy~)
   }
   match result {
     Err((code, e)) => {

@@ -26,3 +26,10 @@
 - 在现有 `packaging_clues` 中附上实读配置的 1-based 行号。后缀类线索使用 `null`。模块 include 没有匹配条目时，定位到 include 字段本身。
 - 在 schema `1.2` 追加 `remediation_hints`。旧报告省略行号和建议时使用空值。重放继续依据包摘要、消费树绑定和实际试验校验，建议字段仅供阅读。
 - 复用现有候选排序和报告序列化。Actions 注解参考官方工作流指令与 `actions/toolkit` 转义实现。[工作流指令](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-commands) · [转义实现](https://github.com/actions/toolkit/blob/main/packages/core/src/command.ts)
+
+## ADR-006 — 可选的自适应缩减
+
+- 保持原有两种搜索顺序，新增 `adaptive`。优先尝试错误直接提及的路径和声明，再在已通过的集合内按前缀二分。每次只接受实测通过的缩减，边界文件先保留，最后对剩余文件逐件尝试删除，删除成功后重新检查。
+- 原包失败和全补通过是既有基线。所有新探测共用每目标预算和精确子集缓存。预算耗尽不能报告恢复。复跑使用最近通过的 ZIP，撤回验证与重放保持原样。
+- 验收覆盖四文件全部确定性结果、错误线索、千文件稀疏集合、真实双缺件消费、预算和门禁。对比相同输入的冷装次数与补包摘要。
+- 在 schema 1.2 上仅为新策略追加 `removal_checks`，按恢复文件和漂移替换文件的顺序引用已消费且失败的试验。重放仍独立校验摘要和消费结果，无需信任这些引用。

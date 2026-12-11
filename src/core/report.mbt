@@ -174,7 +174,7 @@ pub fn RemediationHint::to_json_value(h : RemediationHint) -> Json {
 }
 
 ///|
-fn target_report_to_json(r : TargetReport) -> Json {
+fn target_report_to_json(r : TargetReport, adaptive~ : Bool) -> Json {
   let obj : Map[String, Json] = Map([])
   obj["target"] = Json::string(r.target)
   obj["consumer_cmd"] = Json::string(r.consumer_cmd)
@@ -199,6 +199,11 @@ fn target_report_to_json(r : TargetReport) -> Json {
     log_arr.push(trial_to_json(tr))
   }
   obj["trial_log"] = Json::array(log_arr)
+  if adaptive {
+    obj["removal_checks"] = Json::array(
+      r.removal_checks().map(check => check.to_json_value()),
+    )
+  }
   Json::object(obj)
 }
 
@@ -239,7 +244,7 @@ pub fn DiagnosisReport::to_json_value(self : DiagnosisReport) -> Json {
   )
   let targets_arr : Array[Json] = []
   for t in self.targets {
-    targets_arr.push(target_report_to_json(t))
+    targets_arr.push(target_report_to_json(t, adaptive=self.search_strategy == "adaptive"))
   }
   obj["targets"] = Json::array(targets_arr)
   Json::object(obj)
@@ -741,6 +746,19 @@ pub fn DiagnosisReport::render_markdown(self : DiagnosisReport) -> String {
       sb.write_string("- **Replaced Drifted Files**:\n")
       for f in t.replaced_drifted_files {
         sb.write_string("  - `" + f + "`\n")
+      }
+    }
+    if self.search_strategy == "adaptive" {
+      let checks = t.removal_checks()
+      if !checks.is_empty() {
+        sb.write_string("- **Single-change removal checks** (other recovered changes retained):\n")
+        for check in checks {
+          let action = if check.drifted { "Restoring original bytes for" } else { "Omitting" }
+          sb.write_string(
+            "  - " + action + " `" + check.path + "` failed with exit " +
+            check.exit_code.to_string() + " (`trial_log[" + check.trial_index.to_string() + "]`).\n",
+          )
+        }
       }
     }
     if !t.unconverged_passing_subset.is_empty() {

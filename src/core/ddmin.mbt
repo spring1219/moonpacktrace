@@ -21,6 +21,7 @@ pub struct DdminState {
   budget : Int
   mut probes_issued : Int
   seen : Map[String, Bool]
+  priv mut adaptive : AdaptivePhase?
   mut active_probe : Array[String]?
   mut active_is_subset : Bool
 }
@@ -95,6 +96,7 @@ pub fn DdminState::new(
     budget,
     probes_issued: 0,
     seen,
+    adaptive: None,
     active_probe: None,
     active_is_subset: true,
   }
@@ -112,8 +114,8 @@ pub fn DdminState::current_subset(self : DdminState) -> Array[String] {
 
 ///|
 pub fn DdminState::next_step(self : DdminState) -> DdminStep {
-  if self.current.length() <= 1 {
-    return Done(self.current.copy())
+  if self.adaptive is Some(_) {
+    return self.next_adaptive()
   }
   while true {
     if self.current.length() <= 1 {
@@ -203,7 +205,9 @@ pub fn DdminState::record_result(self : DdminState, passed : Bool) -> Unit {
     Some(cand) => {
       self.active_probe = None
       self.seen[subset_key(cand)] = passed
-      if passed {
+      if self.adaptive is Some(phase) {
+        self.advance_adaptive(phase, cand, passed)
+      } else if passed {
         self.current = cand
         if self.active_is_subset {
           self.granularity = 2

@@ -185,6 +185,7 @@ async fn package_snapshot(
 pub async fn run_check_pack(
   cfg : RunConfig,
   guided? : Bool = false,
+  strategy? : SearchStrategy = if guided { Guided } else { Ddmin },
 ) -> Result[@core.DiagnosisReport, (Int32, String)] {
   if validate_consumer_targets(cfg, require_verified=true) is Err(e) {
     return Err((2, e))
@@ -251,7 +252,7 @@ pub async fn run_check_pack(
       @async.protect_from_cancel(() => safe_rmdir(work_root))
     }
   }
-  check_packed_snapshot(cfg, tree, consumer, work_root, out_dir, guided~)
+  check_packed_snapshot(cfg, tree, consumer, work_root, out_dir, strategy~)
 }
 
 ///|
@@ -261,7 +262,7 @@ async fn check_packed_snapshot(
   consumer : String,
   work_root : String,
   out_dir : String,
-  guided~ : Bool,
+  strategy~ : SearchStrategy,
 ) -> Result[@core.DiagnosisReport, (Int32, String)] {
   let bytes = match package_snapshot(tree, work_root, cfg.timeout_ms) {
     Ok(bytes) => bytes
@@ -281,7 +282,7 @@ async fn check_packed_snapshot(
     consumer_path: strip_win_extended_prefix(consumer),
     out_dir,
   }
-  match diagnose_archive(cfg, bytes, zip, tree, guided~, pack_work_root=work_root) {
+  match diagnose_archive(cfg, bytes, zip, tree, strategy~, pack_work_root=work_root) {
     Err(e) => Err((2, e))
     Ok(report) =>
       match write_report_outputs(out_dir, report, packed=bytes) {
