@@ -16,6 +16,13 @@
 
 ---
 
+### 切换 Moon 注册表模式后提示 module was not found in the registry
+- **场景**：Linux 上仅在 `MOON_REGISTRY_API=1` 下更新依赖后，新终端直接运行 `moon check` 仍找不到 zip 和 async。
+- **原因**：Moon 0.1.20261207 默认模式所需的本地注册表索引尚未初始化。
+- **✅ 解法**：开发终端沿用 CI 的 `export MOON_REGISTRY_API=1`，或执行 `MOON_REGISTRY_API=0 moon update` 补齐默认索引。保留试验子进程的独立设置。
+- **验证**：补齐索引后，在未指定模式的终端运行 `moon check --target native --deny-warn` 通过。
+- **日期**：2026-12-11
+
 ### `moonbitlang/x@0.5.10` 在旧版工具链报 `Cannot find import 'moonbitlang/core/simd'`
 - **场景**：在 `moon 0.1.20261119`（Windows）编译引入 `moonbitlang/x@0.5.10` 的项目时依赖解析失败。
 - **原因**：`moonbitlang/x@0.5.10` 引入了更高版本核心库的 `moonbitlang/core/simd`。
