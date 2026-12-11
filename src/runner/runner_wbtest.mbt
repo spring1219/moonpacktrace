@@ -234,6 +234,14 @@ async test "acceptance 2: healthy original ZIP returns ORIGINAL_ALREADY_PASSES (
   assert_eq(report.overall_exit_code(), 10)
   assert_eq(report.targets[0].status, @core.TargetStatus::OriginalAlreadyPasses)
   assert_eq(report.targets[0].trials_used, 0)
+  // A healthy report remains ineligible even after its inputs have moved away.
+  let work = join_path(root, "replay-work")
+  let replay = run_replay(
+    join_path(cfg.out_dir, "report.json"), None, "offline", None, Some(work),
+    120000, zip_override=join_path(root, "absent.zip"),
+  )
+  assert_eq(replay, (2, "replay failed: report contains no RECOVERED targets to replay"))
+  assert_false(@fs.exists(work))
   safe_rmdir(root)
 }
 

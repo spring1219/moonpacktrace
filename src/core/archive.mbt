@@ -125,7 +125,7 @@ pub fn compute_tree_diff(
     match zip.entries.get(path) {
       None => missing_candidates.push(path)
       Some(zbytes) =>
-        if sha256_hex(zbytes) == sha256_hex(tbytes) {
+        if zbytes == tbytes {
           identical_paths.push(path)
         } else {
           content_drifted_paths.push(path)

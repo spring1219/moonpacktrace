@@ -1010,6 +1010,9 @@ pub async fn run_replay(
     Ok(r) => r
     Err(e) => return (2, "replay failed: invalid report JSON: " + e)
   }
+  if !report.targets.any(target => target.status == @core.TargetStatus::Recovered) {
+    return (2, "replay failed: report contains no RECOVERED targets to replay")
+  }
   for t in report.targets {
     if t.status != @core.TargetStatus::Recovered {
       continue
@@ -1084,8 +1087,7 @@ pub async fn run_replay(
       different
     }
     None => {
-      if report.schema_version == "1.2" &&
-        report.targets.any(target => target.status == @core.TargetStatus::Recovered) {
+      if report.schema_version == "1.2" {
         return (2, "replay rejected: report is missing consumer tree evidence")
       }
       false
@@ -1119,7 +1121,6 @@ pub async fn run_replay(
   let patcher = @core.ZipPatcher::new(zip_snap)
   let index_snapshot = prepare_registry_index(upstream_cache_dir, consumer.files, manifest, owner, pkg)
   let mut all_ok = true
-  let mut verified_targets = 0
   let details : Array[String] = []
   let redact_paths = [consumer.root_real, tree.root_real, work_root]
   for path in [zip_path, report_path] {
@@ -1159,7 +1160,6 @@ pub async fn run_replay(
         }
         if t.recovered_files.is_empty() && t.replaced_drifted_files.is_empty() {
           all_ok = false
-          verified_targets = verified_targets + 1
           details.push(
             t.target +
             ": FAIL (recorded status RECOVERED has empty recovered_files and replaced_drifted_files)",
@@ -1169,7 +1169,6 @@ pub async fn run_replay(
         if !t.replaced_drifted_files.is_empty() &&
           report.diagnosis_mode != "missing-or-drifted" {
           all_ok = false
-          verified_targets = verified_targets + 1
           details.push(
             t.target +
             ": FAIL (report contains replaced_drifted_files under diagnosis_mode=" +
@@ -1178,7 +1177,6 @@ pub async fn run_replay(
           )
           continue
         }
-        verified_targets = verified_targets + 1
         let missing_pairs = match collect_file_pairs(tree.files, t.recovered_files) {
           Ok(p) => p
           Err(e) => {
@@ -1332,9 +1330,6 @@ pub async fn run_replay(
   match exec_err {
     Some(e) => return (2, "replay runtime error: " + e)
     None => ()
-  }
-  if verified_targets == 0 {
-    return (2, "replay failed: report contains no RECOVERED targets to replay")
   }
   let sb = StringBuilder()
   sb.write_string(if changed_consumer { "REVALIDATION" } else { "REPLAY" })
