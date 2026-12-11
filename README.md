@@ -79,6 +79,8 @@ moonpacktrace diagnose \
 - `--timeout-ms <ms>`：单次试验超时毫秒数（默认 `120000`）。
 - `--github-annotations`：输出 GitHub Actions 的错误和警告注解，可用于 `diagnose` 与 `check-pack`。默认关闭。命令的退出码和报告仍按既有约定生成。
 
+使用同一 `--out` 目录时，`diagnose` 和 `check-pack` 会暂存结果，并在替换文件时独占 `.mpt-publish` 目录。发布失败时会尝试恢复旧文件。并行任务建议各用独立输出目录，命令结束后再读取结果。若进程被强制终止，先检查该目录中是否留有待恢复的备份。
+
 ### 3. 发布前体检（`check-pack`）
 
 ```text

@@ -254,11 +254,19 @@ async fn write_tree_snapshot(tree : ScannedTree, dst : String) -> Unit {
     @fs.mkdir(join_path(dst, path), recursive=true, allow_exist=true)
   }
   for path, bytes in tree.files {
-    let file = @path.Path(join_path(dst, path))
-    @fs.mkdir(file.dirname().to_string(), recursive=true, allow_exist=true)
-    @fs.write_file(file.to_string(), bytes, create_mode=CreateNew)
+    // Snapshots are disposable. Closing each file makes it available to the
+    // consumer without forcing a disk flush for every file in every trial.
+    let file = join_path(dst, path)
+    // A normalized separator in a POSIX filename can introduce a new parent.
+    if path.rev_find("/") is Some(i) {
+      let parent = path[:i].to_owned()
+      if !tree.directories.contains(parent) {
+        @fs.mkdir(join_path(dst, parent), recursive=true, allow_exist=true)
+      }
+    }
+    @fs.write_file(file, bytes, create_mode=CreateNew, sync=NoSync)
     if !(@async.platform is Windows) && tree.executable_files.contains(path) {
-      @fs.chmod(file.to_string(), 0o755)
+      @fs.chmod(file, 0o755)
     }
   }
 }

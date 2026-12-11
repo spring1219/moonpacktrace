@@ -244,7 +244,7 @@ async fn seed_transitive_indices(
   for entry in snapshot.dependencies {
     let owner = join_path(trial_index_user_dir, entry.0)
     @fs.mkdir(owner, recursive=true, allow_exist=true)
-    @fs.write_file(join_path(owner, entry.1 + ".index"), entry.2, create_mode=CreateOrTruncate)
+    @fs.write_file(join_path(owner, entry.1 + ".index"), entry.2, create_mode=CreateOrTruncate, sync=NoSync)
   }
 }
 
@@ -340,6 +340,11 @@ async fn run_isolated_trial(
         infra_error: "failed to create trial dir: " + e.to_string(),
       }
   }
+  defer {
+    if !keep_work {
+      @async.protect_from_cancel(() => safe_rmdir(trial_dir))
+    }
+  }
   let trial_moon_home = join_path(trial_dir, "moon_home")
   let trial_index_user = join_path(
     join_path(join_path(trial_moon_home, "registry"), "index"),
@@ -368,7 +373,7 @@ async fn run_isolated_trial(
   let target_idx_path = join_path(target_owner_dir, pkg + ".index")
   try {
     seed_transitive_indices(trial_index_user, index_snapshot)
-    @fs.write_file(target_idx_path, target_idx_content, create_mode=CreateOrTruncate)
+    @fs.write_file(target_idx_path, target_idx_content, create_mode=CreateOrTruncate, sync=NoSync)
   } catch {
     e =>
       return {
@@ -388,6 +393,7 @@ async fn run_isolated_trial(
     cfg_path,
     build_config_json(port),
     create_mode=CreateOrTruncate,
+    sync=NoSync,
   ) catch {
     e =>
       return {
@@ -504,9 +510,6 @@ async fn run_isolated_trial(
   match (try Some(@fs.realpath(trial_dir)) catch { _ => None }) {
     Some(rp) => strip_paths.push(rp)
     None => ()
-  }
-  if !keep_work {
-    safe_rmdir(trial_dir)
   }
   match run_res {
     Err(err_msg) =>

@@ -154,6 +154,12 @@ async test "acceptance 1: dual missing + 20 decoys on wasm-gc and native + repla
     assert_eq(t.recovered_files, ["part_x.mbt", "part_y.mbt"])
     assert_true(t.rollback_verified)
     assert_true(t.cold_installs >= 6)
+    let verified = t.trial_log.filter(trial => trial.phase == "reverify")
+    assert_eq(verified.length(), cfg.repeat)
+    for trial in verified {
+      assert_true(trial.passed && trial.target_zip_fetches > 0)
+      assert_eq(trial.zip_sha256, t.recovered_zip_sha256)
+    }
   }
 
   // Independent replay must PASS
@@ -353,6 +359,14 @@ async test "acceptance 5: unsafe path traversal and colliding ZIP entries reject
 
   let unwritable = run_diagnose_with_code({ ..cfg, out_dir: bad_zip })
   assert_true(unwritable is Err((15, message)) && message.contains("failed to"))
+
+  let blocked = join_path(root, "blocked")
+  @fs.mkdir(join_path(blocked, "report.md"), recursive=true)
+  let previous = join_path(blocked, "report.json")
+  write_text(previous, "previous report")
+  assert_true(run_diagnose_with_code({ ..cfg, out_dir: blocked }) is Err((15, _)))
+  assert_eq(@fs.read_file(previous).text(), "previous report")
+  assert_false(@fs.exists(join_path(blocked, ".mpt-publish")))
 
   // Also test escaping symlink in tree when OS permits symlink creation
   let outside = join_path(root, "outside_secret.txt")
@@ -1431,7 +1445,9 @@ async test "acceptance 22: POSIX consumer snapshot preserves executable bit and 
     allow_drift_replace: false,
   }
   let report = run_diagnose(cfg).unwrap()
-  assert_eq(report.overall_exit_code(), 0)
+  if report.overall_exit_code() != 0 {
+    fail(report.render_markdown())
+  }
   assert_eq(report.targets[0].recovered_files, ["part_x.mbt", "part_y.mbt"])
   assert_eq(report.consumer_tree.unwrap().executable_files, ["verify.sh"])
 
@@ -1646,13 +1662,13 @@ async test "partial pack publication restores the previous outputs" {
     write_text(join_path(root, file), "previous " + file)
   }
   write_text(join_path(stage, "packed.zip"), "new zip")
-  assert_true(publish_pack_files(stage, root) is Err(_))
+  assert_true(publish_files(stage, root, files) is Err(_))
   for file in files {
     assert_eq(@fs.read_file(join_path(root, file)).text(), "previous " + file)
   }
   write_text(join_path(stage, "report.md"), "new md")
   write_text(join_path(stage, "report.json"), "new json")
-  assert_eq(publish_pack_files(stage, root), Ok(()))
+  assert_eq(publish_files(stage, root, files), Ok(()))
   assert_eq(@fs.read_file(join_path(root, "packed.zip")).text(), "new zip")
   safe_rmdir(root)
 }
@@ -1672,5 +1688,54 @@ async test "linked worktree reads info/exclude from its common Git directory" {
   let dest = join_path(root, "snapshot/.git")
   copy_git_info_exclude(tree, dest)
   assert_eq(@fs.read_file(join_path(dest, "info/exclude")).text(), "private.mbt\n")
+  safe_rmdir(root)
+}
+
+///|
+async test "diagnosis publication respects the shared lock and leaves other outputs alone" {
+  let root = make_test_root("report-lock")
+  let stage = fresh_work_root(root, "stage-")
+  let lock = join_path(root, ".mpt-publish")
+  let files = ["report.md", "report.json"]
+  for file in files {
+    write_text(join_path(stage, file), "new " + file)
+    write_text(join_path(root, file), "old " + file)
+  }
+  write_text(join_path(root, "packed.zip"), "previous archive")
+  @fs.mkdir(lock)
+  assert_true(publish_files(stage, root, files) is Err(_))
+  assert_true(@fs.exists(lock))
+  for file in files {
+    assert_eq(@fs.read_file(join_path(root, file)).text(), "old " + file)
+  }
+  @fs.rmdir(lock)
+  assert_eq(publish_files(stage, root, files), Ok(()))
+  assert_eq(@fs.read_file(join_path(root, "packed.zip")).text(), "previous archive")
+  for file in files {
+    assert_eq(@fs.read_file(join_path(root, file)).text(), "new " + file)
+  }
+  safe_rmdir(root)
+}
+
+///|
+async test "early trial errors clean the disposable snapshot and honor keep-work" {
+  let root = make_test_root("early-cleanup")
+  let (zip_path, _, consumer_dir) = setup_dual_missing_fixture(root, false, false, false)
+  let consumer = read_consumer_tree(consumer_dir).unwrap()
+  let bytes = @fs.read_file(zip_path).binary()
+  let snapshot = @core.inspect_zip_bytes(bytes).unwrap()
+  let manifest = @core.extract_manifest_from_zip(snapshot).unwrap()
+  let registry = LoopbackRegistry::new(
+    "demo", "alpha", manifest.version, bytes, snapshot.sha256, "offline", None,
+  )
+  let index = prepare_registry_index(None, consumer.files, manifest, "demo", "alpha")
+  for id, keep in [false, true] {
+    let result = run_isolated_trial(
+      root, id, 0, registry, manifest, bytes, snapshot.sha256, consumer, "",
+      index, 1000, keep, target="wasm-gc",
+    )
+    assert_eq(result.infra_error, "empty consumer command")
+    assert_eq(@fs.exists(join_path(root, "trial_" + id.to_string())), keep)
+  }
   safe_rmdir(root)
 }

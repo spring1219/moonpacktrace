@@ -17,7 +17,6 @@ fn collect_file_pairs(
 }
 
 ///|
-///|
 fn partition_candidate_subset(
   subset : Array[String],
   drifted_set : Map[String, Bool],
@@ -31,8 +30,6 @@ fn partition_candidate_subset(
       missing_out.push(p)
     }
   }
-  @core.sort_strings_lex(missing_out)
-  @core.sort_strings_lex(drifted_out)
   (missing_out, drifted_out)
 }
 
@@ -143,21 +140,6 @@ async fn diagnose_single_target(
       trial_log: log,
     }
   }
-  let drifted_set : Map[String, Bool] = Map([])
-  for p in diff.content_drifted_paths {
-    drifted_set[p] = true
-  }
-  let search_pool : Array[String] = []
-  for p in diff.missing_candidates {
-    search_pool.push(p)
-  }
-  if cfg.allow_drift_replace {
-    for p in diff.content_drifted_paths {
-      search_pool.push(p)
-    }
-  }
-  @core.sort_strings_lex(search_pool)
-
   // Stage 1: Original ZIP baseline (repeat times)
   let mut orig_pass_count = 0
   let mut orig_fail_count = 0
@@ -251,6 +233,18 @@ async fn diagnose_single_target(
   }
 
   // Stage 2: Full candidate backfill baseline (repeat times)
+  let drifted_set : Map[String, Bool] = Map([])
+  for p in diff.content_drifted_paths {
+    drifted_set[p] = true
+  }
+  let search_pool = if cfg.allow_drift_replace && !diff.content_drifted_paths.is_empty() {
+    let combined = diff.missing_candidates + diff.content_drifted_paths
+    @core.sort_strings_lex(combined)
+    combined
+  } else {
+    diff.missing_candidates
+  }
+
   if search_pool.is_empty() {
     let note = if !diff.content_drifted_paths.is_empty() {
       "no missing files in tree relative to ZIP; content-drifted files exist and are not replaced in missing-only mode (pass --mode missing-or-drifted to opt in)"
@@ -382,7 +376,10 @@ async fn diagnose_single_target(
   } else {
     search_pool
   }
-  let ddmin = @core.DdminState::new(candidates, cfg.budget, preserve_order=guided)
+  let ddmin = @core.DdminState::new(candidates, cfg.budget, preserve_order=true)
+  // A passing probe becomes ddmin's current subset. Keep its exact ZIP for
+  // independent cold re-verification without repeating the repack and digest.
+  let mut passing_zip = (full_zip_bytes, full_zip_sha256)
   let mut reduced_subset : Array[String] = []
   while true {
     match ddmin.next_step() {
@@ -442,6 +439,9 @@ async fn diagnose_single_target(
             ddmin.probes_used(),
           )
         }
+        if res.passed {
+          passing_zip = (pbytes, psha)
+        }
         ddmin.record_result(res.passed)
       }
       @core.DdminStep::BudgetExhausted(unconverged) =>
@@ -471,29 +471,10 @@ async fn diagnose_single_target(
     reduced_subset,
     drifted_set,
   )
-  let (rec_zip_bytes, rec_zip_sha256) = match
-    build_trial_zip(
-      patcher,
-      tree.files,
-      reduced_subset,
-      drifted_set,
-      cfg.allow_drift_replace,
-    ) {
-    Ok(p) => p
-    Err(e) =>
-      return make_report(
-        @core.TargetStatus::InfraError,
-        e,
-        [],
-        [],
-        [],
-        "",
-        orig_exit,
-        orig_sig,
-        false,
-        ddmin.probes_used(),
-      )
-  }
+  // Only the public report needs sorted partitions. ZipPatcher orders members.
+  @core.sort_strings_lex(rec_missing)
+  @core.sort_strings_lex(rec_drifted)
+  let (rec_zip_bytes, rec_zip_sha256) = passing_zip
   for _r = 0; _r < repeat; _r = _r + 1 {
     next_trial_id.val = next_trial_id.val + 1
     cold_installs = cold_installs + 1
@@ -835,6 +816,11 @@ async fn diagnose_archive(
         Err(e) => return Err(e)
       }
   }
+  defer {
+    if !cfg.keep_work && pack_work_root is None {
+      @async.protect_from_cancel(() => safe_rmdir(work_root))
+    }
+  }
   let registry = LoopbackRegistry::new(
     owner,
     pkg,
@@ -850,6 +836,7 @@ async fn diagnose_archive(
   let server = @http.Server(addr, reuse_addr=true) catch {
     e => return Err("failed to bind loopback HTTP registry: " + e.to_string())
   }
+  defer server.close()
   let port = server.addr.port()
   let patcher = @core.ZipPatcher::new(zip_snap)
   let index_snapshot = prepare_registry_index(cfg.upstream_cache_dir, consumer.files, manifest, owner, pkg)
@@ -889,10 +876,6 @@ async fn diagnose_archive(
   } catch {
     e => Some(e.to_string())
   }
-  server.close()
-  if !cfg.keep_work && pack_work_root is None {
-    safe_rmdir(work_root)
-  }
   match run_err {
     Some(e) => return Err("diagnosis runtime failure: " + e)
     None => ()
@@ -905,20 +888,80 @@ async fn diagnose_archive(
 }
 
 ///|
+async fn publish_files(
+  stage : String,
+  out_dir : String,
+  files : Array[String],
+) -> Result[Unit, String] {
+  let lock = join_path(out_dir, ".mpt-publish")
+  @fs.mkdir(lock, permission=0o700) catch {
+    e => return Err("could not acquire publication directory '" + lock + "': " + e.to_string())
+  }
+  let backups : Array[String] = []
+  let installed : Array[String] = []
+  try {
+    for file in files {
+      let dst = join_path(out_dir, file)
+      if @fs.exists(dst) {
+        if !(@fs.kind(dst, follow_symlink=false) is @fs.FileKind::Regular) {
+          fail("expected regular output file: " + dst)
+        }
+        @fs.rename(dst, join_path(lock, file))
+        backups.push(file)
+      }
+    }
+    for file in files {
+      @fs.rename(join_path(stage, file), join_path(out_dir, file))
+      installed.push(file)
+    }
+  } catch {
+    publish_error => {
+      try {
+        for file in installed {
+          @fs.rename(join_path(out_dir, file), join_path(stage, file))
+        }
+        for file in backups {
+          @fs.rename(join_path(lock, file), join_path(out_dir, file))
+        }
+      } catch {
+        restore_error =>
+          return Err("publication failed: " + publish_error.to_string() +
+            "; restore failed: " + restore_error.to_string() + "; inspect " + lock)
+      }
+      @fs.rmdir(lock) catch {
+        e => return Err("publication failed: " + publish_error.to_string() +
+          "; could not release " + lock + ": " + e.to_string())
+      }
+      return Err("publication failed: " + publish_error.to_string())
+    }
+  }
+  @fs.rmdir(lock, recursive=true) catch {
+    e => return Err("outputs published, but could not remove " + lock + ": " + e.to_string())
+  }
+  Ok(())
+}
+
+///|
 async fn write_report_outputs(
   out_dir : String,
   report : @core.DiagnosisReport,
-  pack_gate? : Bool = false,
+  packed? : Bytes,
 ) -> Result[Unit, String] {
   if out_dir.is_empty() {
     return Ok(())
   }
-  @fs.mkdir(out_dir, recursive=true, allow_exist=true) catch {
-    e => return Err("failed to create out dir '" + out_dir + "': " + e.to_string())
+  let stage = fresh_work_root(out_dir, "mpt-p-") catch {
+    e => return Err("failed to stage outputs in '" + out_dir + "': " + e.to_string())
   }
+  defer @async.protect_from_cancel(() => safe_rmdir(stage))
+  let files : Array[String] = []
   let json = report.to_json_value()
   let markdown = report.render_markdown()
-  let markdown = if pack_gate {
+  let markdown = if packed is Some(bytes) {
+    @fs.write_file(join_path(stage, "packed.zip"), bytes, create_mode=CreateNew) catch {
+      e => return Err("failed to write packed.zip: " + e.to_string())
+    }
+    files.push("packed.zip")
     let (code, status) = report.pack_gate_result()
     if json is Object(fields) {
       fields["pack_status"] = Json::string(status)
@@ -928,23 +971,26 @@ async fn write_report_outputs(
   } else {
     markdown
   }
-  let json_path = join_path(out_dir, "report.json")
+  let json_path = join_path(stage, "report.json")
   @fs.write_file(
     json_path,
     json.stringify(indent=2) + "\n",
-    create_mode=CreateOrTruncate,
+    create_mode=CreateNew,
   ) catch {
     e => return Err("failed to write report.json: " + e.to_string())
   }
-  let md_path = join_path(out_dir, "report.md")
+  let md_path = join_path(stage, "report.md")
   @fs.write_file(
     md_path,
     markdown,
-    create_mode=CreateOrTruncate,
+    create_mode=CreateNew,
   ) catch {
     e => return Err("failed to write report.md: " + e.to_string())
   }
-  Ok(())
+  files.push("report.md")
+  files.push("report.json")
+  // Finish the short replacement/rollback sequence even if the caller cancels.
+  @async.protect_from_cancel(() => publish_files(stage, out_dir, files))
 }
 
 ///|
@@ -1039,21 +1085,11 @@ pub async fn run_replay(
         e.to_string(),
       )
   }).binary()
-  let actual_orig_sha = @core.sha256_hex(orig_bytes)
-  if actual_orig_sha != report.original_zip_sha256 {
-    return (
-      2,
-      "replay rejected: original ZIP SHA-256 mismatch (expected " +
-      report.original_zip_sha256 +
-      ", got " +
-      actual_orig_sha +
-      ")",
-    )
+  let zip_snap = match @core.inspect_zip_bytes(orig_bytes, expected_sha256=report.original_zip_sha256) {
+    Ok(snapshot) => snapshot
+    Err(e) => return (2, "replay rejected: " + e)
   }
-  let zip_snap = match @core.inspect_zip_bytes(orig_bytes) {
-    Ok(s) => s
-    Err(e) => return (2, "replay failed: " + e)
-  }
+  let actual_orig_sha = zip_snap.sha256
   if !zip_snap.unsafe_paths.is_empty() {
     return (15, "replay rejected: original ZIP contains unsafe paths")
   }
@@ -1101,6 +1137,7 @@ pub async fn run_replay(
     Ok(w) => w
     Err(e) => return (2, "replay failed: " + e)
   }
+  defer @async.protect_from_cancel(() => safe_rmdir(work_root))
   let registry = LoopbackRegistry::new(
     owner,
     pkg,
@@ -1116,6 +1153,7 @@ pub async fn run_replay(
   let server = @http.Server(addr, reuse_addr=true) catch {
     e => return (2, "replay failed: bind error: " + e.to_string())
   }
+  defer server.close()
   let port = server.addr.port()
   let next_trial_id : Ref[Int] = { val: 0 }
   let patcher = @core.ZipPatcher::new(zip_snap)
@@ -1325,8 +1363,6 @@ pub async fn run_replay(
   } catch {
     e => Some(e.to_string())
   }
-  server.close()
-  safe_rmdir(work_root)
   match exec_err {
     Some(e) => return (2, "replay runtime error: " + e)
     None => ()

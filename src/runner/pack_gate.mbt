@@ -182,83 +182,6 @@ async fn package_snapshot(
 }
 
 ///|
-async fn publish_pack_files(stage : String, out_dir : String) -> Result[Unit, String] {
-  let lock = join_path(out_dir, ".mpt-publish")
-  @fs.mkdir(lock, permission=0o700) catch {
-    e => return Err("could not acquire publication directory '" + lock + "': " + e.to_string())
-  }
-  let files = ["packed.zip", "report.md", "report.json"]
-  let backups : Array[String] = []
-  let installed : Array[String] = []
-  try {
-    for file in files {
-      let dst = join_path(out_dir, file)
-      if @fs.exists(dst) {
-        if !(@fs.kind(dst, follow_symlink=false) is @fs.FileKind::Regular) {
-          fail("expected regular output file: " + dst)
-        }
-        @fs.rename(dst, join_path(lock, file))
-        backups.push(file)
-      }
-    }
-    for file in files {
-      @fs.rename(join_path(stage, file), join_path(out_dir, file))
-      installed.push(file)
-    }
-  } catch {
-    publish_error => {
-      try {
-        for file in installed {
-          @fs.rename(join_path(out_dir, file), join_path(stage, file))
-        }
-        for file in backups {
-          @fs.rename(join_path(lock, file), join_path(out_dir, file))
-        }
-      } catch {
-        restore_error =>
-          return Err("publication failed: " + publish_error.to_string() +
-            "; restore failed: " + restore_error.to_string() + "; inspect " + lock)
-      }
-      @fs.rmdir(lock) catch {
-        e => return Err("publication failed: " + publish_error.to_string() +
-          "; could not release " + lock + ": " + e.to_string())
-      }
-      return Err("publication failed: " + publish_error.to_string())
-    }
-  }
-  @fs.rmdir(lock, recursive=true) catch {
-    e => return Err("outputs published, but could not remove " + lock + ": " + e.to_string())
-  }
-  Ok(())
-}
-
-///|
-async fn export_pack_outputs(
-  out_dir : String,
-  packed : Bytes,
-  report : @core.DiagnosisReport,
-) -> Result[Unit, String] {
-  let stage = fresh_work_root(out_dir, "mpt-p-") catch {
-    e => return Err("could not stage pack outputs: " + e.to_string())
-  }
-  let result = try {
-    @fs.write_file(
-      join_path(stage, "packed.zip"),
-      packed,
-      create_mode=CreateNew,
-    )
-    match write_report_outputs(stage, report, pack_gate=true) {
-      Err(e) => Err(e)
-      Ok(_) => publish_pack_files(stage, out_dir)
-    }
-  } catch {
-    e => Err("could not publish pack outputs: " + e.to_string())
-  }
-  safe_rmdir(stage)
-  result
-}
-
-///|
 pub async fn run_check_pack(
   cfg : RunConfig,
   guided? : Bool = false,
@@ -323,11 +246,12 @@ pub async fn run_check_pack(
       candidate
     }
   }
-  let result = check_packed_snapshot(cfg, tree, consumer, work_root, out_dir, guided~)
-  if !cfg.keep_work {
-    safe_rmdir(work_root)
+  defer {
+    if !cfg.keep_work {
+      @async.protect_from_cancel(() => safe_rmdir(work_root))
+    }
   }
-  result
+  check_packed_snapshot(cfg, tree, consumer, work_root, out_dir, guided~)
 }
 
 ///|
@@ -360,7 +284,7 @@ async fn check_packed_snapshot(
   match diagnose_archive(cfg, bytes, zip, tree, guided~, pack_work_root=work_root) {
     Err(e) => Err((2, e))
     Ok(report) =>
-      match export_pack_outputs(out_dir, bytes, report) {
+      match write_report_outputs(out_dir, report, packed=bytes) {
         Err(e) => Err((2, e))
         Ok(_) => Ok(report)
       }
