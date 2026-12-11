@@ -505,6 +505,32 @@ fn scan_module_rules(
 }
 
 ///|
+/// Only ancestor directories can contribute rules. Preserve the report's
+/// source-file order, which can differ from directory depth order.
+fn[T] ancestor_configs(
+  index : Map[String, Array[T]],
+  path : String,
+  source : (T) -> String,
+) -> Array[T] {
+  let matches : Array[T] = []
+  if index.is_empty() {
+    return matches
+  }
+  let mut dir = parent_dir_of(path)
+  while true {
+    if index.get(dir) is Some(configs) {
+      matches.append(configs[:])
+    }
+    if dir.is_empty() {
+      break
+    }
+    dir = parent_dir_of(dir)
+  }
+  matches.sort_by((a, b) => lex_compare(source(a), source(b)))
+  matches
+}
+
+///|
 pub fn collect_packaging_clues(
   tree_files : Map[String, Bytes],
   target_paths : Array[String],
@@ -514,8 +540,8 @@ pub fn collect_packaging_clues(
   }
   let clues : Array[PackagingClue] = []
   let git_files : Map[String, Array[ConfigToken]] = Map([])
-  let moon_files : Array[(String, String, Array[ConfigToken])] = []
-  let pkg_manifests : Array[PackageClues] = []
+  let moon_files : Map[String, Array[(String, String, Array[ConfigToken])]] = Map([])
+  let pkg_manifests : Map[String, Array[PackageClues]] = Map([])
   let module_file = if tree_files.contains("moon.mod") { "moon.mod" } else { "moon.mod.json" }
   let module_tokens = match tree_files.get(module_file) {
     Some(bytes) => config_tokens(@utf8.decode_lossy(bytes[:]))
@@ -527,28 +553,21 @@ pub fn collect_packaging_clues(
   } else { None }
   let include_field = config_field(module_tokens, "include")
   let excludes = config_values(module_tokens, "exclude").filter(token => token.quoted)
-  let keys : Array[String] = []
-  for k, _ in tree_files {
-    match basename_of(k) {
-      ".gitignore" | ".moonignore" | "moon.pkg" | "moon.pkg.json" => keys.push(k)
-      _ => ()
-    }
-  }
-  sort_strings_lex(keys)
-  for k in keys {
+  for k, bytes in tree_files {
     let base = basename_of(k)
     if base == ".gitignore" || base == ".moonignore" {
-      let text = @utf8.decode_lossy(tree_files[k][:])
+      let text = @utf8.decode_lossy(bytes[:])
       let dir = parent_dir_of(k)
       let rules = read_ignore_rules(text)
       if base == ".gitignore" {
         git_files[dir] = rules
       } else {
-        moon_files.push((k, dir, rules))
+        moon_files.get_or_init(dir, () => []).push((k, dir, rules))
       }
     } else if base == "moon.pkg" || base == "moon.pkg.json" {
-      let text = @utf8.decode_lossy(tree_files[k][:])
-      pkg_manifests.push(read_package_clues(k, text))
+      let text = @utf8.decode_lossy(bytes[:])
+      let pkg = read_package_clues(k, text)
+      pkg_manifests.get_or_init(pkg.directory, () => []).push(pkg)
     }
   }
   let sorted_targets = target_paths.copy()
@@ -557,14 +576,14 @@ pub fn collect_packaging_clues(
     if effective_gitignore_rule(git_files, path) is Some((source, rule)) {
       clues.push(ignore_file_clue(path, source, "gitignore_match", rule))
     }
-    for (source, dir, rules) in moon_files {
+    for (source, dir, rules) in ancestor_configs(moon_files, path, cfg => cfg.0) {
       if strip_dir_prefix(dir, path) is Some(rel) &&
         eval_ignore_rules(rules, rel) is Some(rule) {
         clues.push(ignore_file_clue(path, source, "moonignore_match", rule))
       }
     }
     scan_module_rules(module_file, source, include_field, excludes, path, clues)
-    for pkg in pkg_manifests {
+    for pkg in ancestor_configs(pkg_manifests, path, pkg => pkg.file) {
       guard strip_dir_prefix(pkg.directory, path) is Some(relative) else { continue }
       for output in pkg.outputs {
         if output.text == relative || output.text == path {

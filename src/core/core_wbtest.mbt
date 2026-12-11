@@ -835,3 +835,21 @@ test "patcher merges additions before, between and after original members" {
   assert_eq(patcher.build([], []).unwrap(),
     build_zip_from_entries([("b", b"b"), ("d", b"d")]).unwrap())
 }
+
+///|
+test "packaging clues use only ancestor configs in source path order" {
+  let tree : Map[String, Bytes] = Map([
+    ("moon.pkg", b"options(\"native-stub\": [\"a/stub.c\"])"),
+    ("a/moon.pkg.json", b"{\"native-stub\": [\"stub.c\"]}"),
+    ("a/moon.pkg", b"options(\"native-stub\": [\"stub.c\"])"),
+    ("a/.moonignore", b"stub.c\n"),
+    (".moonignore", b"*.c\n"),
+    ("ab/.moonignore", b"*.c\n"),
+    ("ab/moon.pkg", b"options(\"native-stub\": [\"stub.c\"])"),
+  ])
+  let clues = collect_packaging_clues(tree, ["a/stub.c", "b/stub.c"])
+  assert_eq(clues.map(c => c.source_file), [
+    ".moonignore", "a/.moonignore", "a/moon.pkg", "a/moon.pkg.json",
+    "moon.pkg", "a/stub.c", ".moonignore", "b/stub.c",
+  ])
+}
