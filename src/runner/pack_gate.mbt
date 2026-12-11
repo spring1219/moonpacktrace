@@ -16,9 +16,9 @@ async fn resolve_output_dir(path : @path.Path) -> @path.Path {
 }
 
 ///|
-async fn pack_work_root(parent : String) -> String {
+async fn fresh_work_root(parent : String, prefix : String) -> String {
   @fs.mkdir(parent, recursive=true, allow_exist=true)
-  let prefix = "mpt-p-" + @env.now().to_string() + "-"
+  let prefix = prefix + @env.now().to_string() + "-"
   for index = 0; index < 32; index = index + 1 {
     let candidate = join_path(parent, prefix + index.to_string())
     @fs.mkdir(candidate, permission=0o700) catch {
@@ -26,7 +26,7 @@ async fn pack_work_root(parent : String) -> String {
     }
     return candidate
   }
-  fail("could not allocate a fresh pack workspace")
+  fail("could not allocate a fresh workspace")
 }
 
 ///|
@@ -88,8 +88,15 @@ async fn copy_git_info_exclude(git_root : String, dst_git_dir : String) -> Unit 
         let raw_dir = trimmed[7:].trim().to_owned()
         if !raw_dir.is_empty() {
           let resolved_gitdir = @path.Path(git_root).join(@path.Path(raw_dir)).to_string()
+          let common_file = join_path(resolved_gitdir, "commondir")
+          let common_dir = if @fs.exists(common_file) {
+            let relative = @fs.read_file(common_file).text().trim().to_owned()
+            @path.Path(resolved_gitdir).join(@path.Path(relative)).to_string()
+          } else {
+            resolved_gitdir
+          }
           copy_optional_regular_file(
-            join_path(join_path(resolved_gitdir, "info"), "exclude"),
+            join_path(join_path(common_dir, "info"), "exclude"),
             join_path(join_path(dst_git_dir, "info"), "exclude"),
           )
         }
@@ -175,12 +182,63 @@ async fn package_snapshot(
 }
 
 ///|
+async fn publish_pack_files(stage : String, out_dir : String) -> Result[Unit, String] {
+  let lock = join_path(out_dir, ".mpt-publish")
+  @fs.mkdir(lock, permission=0o700) catch {
+    e => return Err("could not acquire publication directory '" + lock + "': " + e.to_string())
+  }
+  let files = ["packed.zip", "report.md", "report.json"]
+  let backups : Array[String] = []
+  let installed : Array[String] = []
+  try {
+    for file in files {
+      let dst = join_path(out_dir, file)
+      if @fs.exists(dst) {
+        if !(@fs.kind(dst, follow_symlink=false) is @fs.FileKind::Regular) {
+          fail("expected regular output file: " + dst)
+        }
+        @fs.rename(dst, join_path(lock, file))
+        backups.push(file)
+      }
+    }
+    for file in files {
+      @fs.rename(join_path(stage, file), join_path(out_dir, file))
+      installed.push(file)
+    }
+  } catch {
+    publish_error => {
+      try {
+        for file in installed {
+          @fs.rename(join_path(out_dir, file), join_path(stage, file))
+        }
+        for file in backups {
+          @fs.rename(join_path(lock, file), join_path(out_dir, file))
+        }
+      } catch {
+        restore_error =>
+          return Err("publication failed: " + publish_error.to_string() +
+            "; restore failed: " + restore_error.to_string() + "; inspect " + lock)
+      }
+      @fs.rmdir(lock) catch {
+        e => return Err("publication failed: " + publish_error.to_string() +
+          "; could not release " + lock + ": " + e.to_string())
+      }
+      return Err("publication failed: " + publish_error.to_string())
+    }
+  }
+  @fs.rmdir(lock, recursive=true) catch {
+    e => return Err("outputs published, but could not remove " + lock + ": " + e.to_string())
+  }
+  Ok(())
+}
+
+///|
 async fn export_pack_outputs(
   out_dir : String,
   packed : Bytes,
   report : @core.DiagnosisReport,
 ) -> Result[Unit, String] {
-  let stage = pack_work_root(out_dir) catch {
+  let stage = fresh_work_root(out_dir, "mpt-p-") catch {
     e => return Err("could not stage pack outputs: " + e.to_string())
   }
   let result = try {
@@ -191,13 +249,7 @@ async fn export_pack_outputs(
     )
     match write_report_outputs(stage, report, pack_gate=true) {
       Err(e) => Err(e)
-      Ok(_) => {
-        // Stage in the output directory so each rename stays on the same volume.
-        for file in ["packed.zip", "report.md", "report.json"] {
-          @fs.rename(join_path(stage, file), join_path(out_dir, file))
-        }
-        Ok(())
-      }
+      Ok(_) => publish_pack_files(stage, out_dir)
     }
   } catch {
     e => Err("could not publish pack outputs: " + e.to_string())
@@ -251,7 +303,7 @@ pub async fn run_check_pack(
     }
   }
   let work_root = if cfg.work_dir is Some(_) {
-    pack_work_root(work_parent) catch {
+    fresh_work_root(work_parent, "mpt-p-") catch {
       e => return Err((2, "could not create isolated pack workspace: " + e.to_string()))
     }
   } else {
@@ -264,7 +316,7 @@ pub async fn run_check_pack(
     if @core.is_safe_tree_target(source, candidate) ||
       @core.is_safe_tree_target(consumer_root, candidate) {
       safe_rmdir(candidate)
-      pack_work_root(out_dir) catch {
+      fresh_work_root(out_dir, "mpt-p-") catch {
         e => return Err((2, "could not create isolated pack workspace: " + e.to_string()))
       }
     } else {

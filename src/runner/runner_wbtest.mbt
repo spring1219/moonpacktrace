@@ -343,6 +343,9 @@ async test "acceptance 5: unsafe path traversal and colliding ZIP entries reject
   assert_eq(report.targets[0].status, @core.TargetStatus::UnsafePathRejected)
   assert_false(report.rejected_unsafe_paths.is_empty())
 
+  let unwritable = run_diagnose_with_code({ ..cfg, out_dir: bad_zip })
+  assert_true(unwritable is Err((15, message)) && message.contains("failed to"))
+
   // Also test escaping symlink in tree when OS permits symlink creation
   let outside = join_path(root, "outside_secret.txt")
   write_text(outside, "top secret")
@@ -1612,5 +1615,54 @@ async test "acceptance 23: gate rejects run/test --build-only, zero-test filter,
   )
   let test_ok = run_check_pack(make_cfg("moon test --target {target}", "out-test-ok")).unwrap()
   assert_eq(test_ok.pack_gate_result(), (0, "PACK_VERIFIED"))
+  safe_rmdir(root)
+}
+
+///|
+async test "work roots under one parent have independent lifetimes" {
+  let root = make_test_root("work-root")
+  let first = create_work_root(Some(root), "", "trial-").unwrap()
+  let second = create_work_root(Some(root), "", "trial-").unwrap()
+  assert_false(first == second)
+  safe_rmdir(first)
+  assert_true(@fs.exists(second))
+  safe_rmdir(root)
+}
+
+///|
+async test "partial pack publication restores the previous outputs" {
+  let root = make_test_root("pack-publish")
+  let stage = fresh_work_root(root, "stage-")
+  let files = ["packed.zip", "report.md", "report.json"]
+  for file in files {
+    write_text(join_path(root, file), "previous " + file)
+  }
+  write_text(join_path(stage, "packed.zip"), "new zip")
+  assert_true(publish_pack_files(stage, root) is Err(_))
+  for file in files {
+    assert_eq(@fs.read_file(join_path(root, file)).text(), "previous " + file)
+  }
+  write_text(join_path(stage, "report.md"), "new md")
+  write_text(join_path(stage, "report.json"), "new json")
+  assert_eq(publish_pack_files(stage, root), Ok(()))
+  assert_eq(@fs.read_file(join_path(root, "packed.zip")).text(), "new zip")
+  safe_rmdir(root)
+}
+
+///|
+async test "linked worktree reads info/exclude from its common Git directory" {
+  let root = make_test_root("common-exclude")
+  let tree = join_path(root, "tree")
+  let common = join_path(root, "common")
+  let entry = join_path(common, "worktrees/linked")
+  @fs.mkdir(entry, recursive=true)
+  @fs.mkdir(join_path(common, "info"))
+  @fs.mkdir(tree)
+  write_text(join_path(tree, ".git"), "gitdir: ../common/worktrees/linked\n")
+  write_text(join_path(entry, "commondir"), "../..\n")
+  write_text(join_path(common, "info/exclude"), "private.mbt\n")
+  let dest = join_path(root, "snapshot/.git")
+  copy_git_info_exclude(tree, dest)
+  assert_eq(@fs.read_file(join_path(dest, "info/exclude")).text(), "private.mbt\n")
   safe_rmdir(root)
 }

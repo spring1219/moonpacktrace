@@ -633,13 +633,10 @@ async fn create_work_root(
   prefix : String,
 ) -> Result[String, String] {
   let raw_dir = match work_dir {
-    Some(w) => {
-      let run_sub = join_path(w, prefix + @env.now().to_string())
-      @fs.mkdir(run_sub, recursive=true, allow_exist=true) catch {
-        e => return Err("failed to create work dir '" + run_sub + "': " + e.to_string())
+    Some(w) =>
+      fresh_work_root(w, prefix) catch {
+        e => return Err("failed to create work dir in '" + w + "': " + e.to_string())
       }
-      run_sub
-    }
     None =>
       try @fs.tmpdir(prefix~) catch {
         primary_error => {
@@ -648,22 +645,18 @@ async fn create_work_root(
           } else {
             "."
           }
-          let run_sub = join_path(
-            join_path(base, ".mpt_work"),
-            prefix + @env.now().to_string(),
-          )
-          @fs.mkdir(run_sub, recursive=true, allow_exist=true) catch {
+          let parent = join_path(base, ".mpt_work")
+          fresh_work_root(parent, prefix) catch {
             fallback_error =>
               return Err(
                 "failed to create system temporary work dir: " +
                 primary_error.to_string() +
                 "\nfailed to create fallback work dir '" +
-                run_sub +
+                parent +
                 "': " +
                 fallback_error.to_string(),
               )
           }
-          run_sub
         }
       }
   }
@@ -676,25 +669,36 @@ pub async fn run_diagnose(
   cfg : RunConfig,
   guided? : Bool = false,
 ) -> Result[@core.DiagnosisReport, String] {
+  match run_diagnose_with_code(cfg, guided~) {
+    Ok(report) => Ok(report)
+    Err((_, message)) => Err(message)
+  }
+}
+
+///|
+pub async fn run_diagnose_with_code(
+  cfg : RunConfig,
+  guided? : Bool = false,
+) -> Result[@core.DiagnosisReport, (Int32, String)] {
   if validate_consumer_targets(cfg, require_verified=false) is Err(e) {
-    return Err(e)
+    return Err((2, e))
   }
   let orig_zip_bytes = (@fs.read_file(cfg.zip_path) catch {
-    e => return Err("failed to read zip '" + cfg.zip_path + "': " + e.to_string())
+    e => return Err((2, "failed to read zip '" + cfg.zip_path + "': " + e.to_string()))
   }).binary()
   let zip_snap = match @core.inspect_zip_bytes(orig_zip_bytes) {
     Ok(s) => s
-    Err(e) => return Err(e)
+    Err(e) => return Err((2, e))
   }
   let tree = match scan_source_tree(cfg.tree_path) {
     Ok(t) => t
-    Err(e) => return Err(e)
+    Err(e) => return Err((2, e))
   }
   match diagnose_archive(cfg, orig_zip_bytes, zip_snap, tree, guided~) {
-    Err(e) => Err(e)
+    Err(e) => Err((2, e))
     Ok(report) => match write_report_outputs(cfg.out_dir, report) {
       Ok(_) => Ok(report)
-      Err(e) => if report.overall_exit_code() == 15 { Ok(report) } else { Err(e) }
+      Err(e) => Err((if report.overall_exit_code() == 15 { 15 } else { 2 }, e))
     }
   }
 }

@@ -335,10 +335,7 @@ async fn cmd_diagnose(args : Array[String], pack_gate~ : Bool = false) -> Int {
   let result = if pack_gate {
     @runner.run_check_pack(cfg, guided~)
   } else {
-    match @runner.run_diagnose(cfg, guided~) {
-      Ok(report) => Ok(report)
-      Err(e) => Err((2, e))
-    }
+    @runner.run_diagnose_with_code(cfg, guided~)
   }
   match result {
     Err((code, e)) => {
