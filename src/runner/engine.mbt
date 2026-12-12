@@ -672,7 +672,21 @@ pub async fn run_diagnose_with_code(
   }
   if !cfg.out_dir.is_empty() {
     check_diagnosis_outputs(cfg.out_dir, cfg.zip_path) catch {
-      e => return Err((2, e.to_string()))
+      e => {
+        // Preserve unsafe input precedence even if the output cannot be inspected.
+        let unsafe_input = cfg.strict_unsafe_paths &&
+          (!zip_snap.unsafe_paths.is_empty() || !tree.unsafe_paths.is_empty())
+        return Err(
+          (
+            if unsafe_input {
+              15
+            } else {
+              2
+            },
+            "failed to check diagnosis outputs: " + e.to_string(),
+          ),
+        )
+      }
     }
   }
   match diagnose_archive(cfg, orig_zip_bytes, zip_snap, tree, strategy~) {
