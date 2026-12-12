@@ -1,0 +1,58 @@
+"""Compare the shipping archive and gate ZIP using the CLI built from the former."""
+
+import hashlib
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+from zipfile import ZipFile
+
+ROOT = Path(__file__).resolve().parents[1]
+CLI, DIRECT = (Path(arg).resolve() for arg in sys.argv[1:])
+TARGETS = ["wasm-gc", "native", "js"]
+
+
+def entries(archive):
+    with ZipFile(archive) as z:
+        members = [item for item in z.infolist() if not item.is_dir()]
+        result = {item.filename: z.read(item) for item in members}
+        assert len(members) == len(result), "duplicate ZIP entries"
+        return result
+
+
+def main(root):
+    version = re.search(r'^version = "([^"]+)"', (ROOT / "moon.mod").read_text(), re.M)[1]
+    consumer = root / "client"
+    consumer.mkdir()
+    (consumer / "moon.mod").write_text(
+        'name = "demo/verify"\nversion = "0.1.0"\n'
+        f'import {{ "spring1219/moonpacktrace@{version}" }}\n')
+    (consumer / "moon.pkg").write_text('import { "spring1219/moonpacktrace/core" }\n')
+    expected = hashlib.sha256(b"abc").hexdigest()
+    (consumer / "check_test.mbt").write_text(
+        f'test "packaged core" {{ assert_eq(@core.sha256_hex(b"abc"), "{expected}") }}\n')
+    gate = root / "check-pack/packed.zip"
+    for command, archive, code in [("check-pack", gate, 0), ("diagnose", DIRECT, 10)]:
+        out = root / command
+        args = [CLI, command, "--tree", ROOT, "--consumer", consumer, "--upstream", "offline",
+                "--target", ",".join(TARGETS), "--out", out]
+        if command == "diagnose":
+            args.extend(["--zip", archive])
+        run = subprocess.run(args, capture_output=True, text=True)
+        assert run.returncode == code, (run.stdout, run.stderr)
+        report = json.loads((out / "report.json").read_bytes())
+        assert report["original_zip_sha256"] == hashlib.sha256(archive.read_bytes()).hexdigest()
+        assert [t["target"] for t in report["targets"]] == TARGETS
+        assert all(t["status"] == "ORIGINAL_ALREADY_PASSES" for t in report["targets"])
+        print(command, report["original_zip_sha256"], "all consumers passed")
+    direct, packed = entries(DIRECT), entries(gate)
+    different = sorted(k for k in direct.keys() | packed.keys() if direct.get(k) != packed.get(k))
+    assert not different, different
+    print(f"{len(direct)} distribution paths and file contents agree")
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory(prefix="mpt-dist-") as directory:
+        main(Path(directory))
