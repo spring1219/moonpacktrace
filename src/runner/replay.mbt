@@ -1,15 +1,32 @@
 ///|
-fn matches_replay_failure(record : @core.TargetReport, trial : TrialOutcome) -> Bool {
+fn matches_replay_failure(
+  record : @core.TargetReport,
+  trial : TrialOutcome,
+) -> Bool {
   let original = record.original_error_signature
-  @core.rollback_matches(record.original_exit_code, original, trial.exit_code, trial.signature) ||
-  trial.legacy_signatures.any(signature =>
-    @core.rollback_matches(record.original_exit_code, original, trial.exit_code, signature),
-  )
+  @core.rollback_matches(
+    record.original_exit_code,
+    original,
+    trial.exit_code,
+    trial.signature,
+  ) ||
+  trial.legacy_signatures.any(signature => {
+    @core.rollback_matches(
+      record.original_exit_code,
+      original,
+      trial.exit_code,
+      signature,
+    )
+  })
 }
 
 ///|
 fn replay_trial_summary(trial : TrialOutcome, paths : Array[String]) -> String {
-  let diagnostic = if trial.infra_error.is_empty() { trial.signature } else { trial.infra_error }
+  let diagnostic = if trial.infra_error.is_empty() {
+    trial.signature
+  } else {
+    trial.infra_error
+  }
   let summary = StringBuilder()
   summary.write_string("exit=" + trial.exit_code.to_string())
   let parts : Array[String] = []
@@ -43,17 +60,17 @@ fn replay_trial_summary(trial : TrialOutcome, paths : Array[String]) -> String {
 ///|
 pub async fn run_replay(
   report_path : String,
-  repeat_override : Int?,
+  repeat_override : Int32?,
   upstream_url : String,
   upstream_cache_dir : String?,
   work_dir : String?,
-  timeout_ms : Int,
-  trust_report_cmd? : Bool = false,
+  timeout_ms : Int32,
+  trust_report_cmd~ : Bool = false,
   zip_override? : String,
   tree_override? : String,
   consumer_override? : String,
-  allow_consumer_change? : Bool = false,
-) -> (Int, String) {
+  allow_consumer_change~ : Bool = false,
+) -> (Int32, String) {
   let report_text = @fs.read_file(report_path).text() catch {
     e => return (2, "replay failed: cannot read report: " + e.to_string())
   }
@@ -61,7 +78,9 @@ pub async fn run_replay(
     Ok(r) => r
     Err(e) => return (2, "replay failed: invalid report JSON: " + e)
   }
-  if !report.targets.any(target => target.status == @core.TargetStatus::Recovered) {
+  if !report.targets.any(target => {
+      target.status == @core.TargetStatus::Recovered
+    }) {
     return (2, "replay failed: report contains no RECOVERED targets to replay")
   }
   for t in report.targets {
@@ -71,12 +90,18 @@ pub async fn run_replay(
     match validate_consumer_command(t.consumer_cmd, t.target) {
       Err(e) => return (2, "replay rejected: " + e)
       Ok(false) if !trust_report_cmd =>
-        return (2, "replay refused untrusted custom consumer_cmd '" + t.consumer_cmd + "' (pass --trust-report-cmd only if you trust this report)")
+        return (
+          2,
+          "replay refused untrusted custom consumer_cmd '" +
+          t.consumer_cmd +
+          "' (pass --trust-report-cmd only if you trust this report)",
+        )
       _ => ()
     }
   }
   let legacy_replay = report.tool_version == "0.3.0" ||
-    report.tool_version == "0.2.0" || report.tool_version == "0.1.0"
+    report.tool_version == "0.2.0" ||
+    report.tool_version == "0.1.0"
   let zip_path = zip_override.unwrap_or(report.zip_path)
   let tree_path = tree_override.unwrap_or(report.tree_path)
   let consumer_path = consumer_override.unwrap_or(report.consumer_path)
@@ -84,13 +109,14 @@ pub async fn run_replay(
     e =>
       return (
         2,
-        "replay failed: cannot read zip '" +
-        zip_path +
-        "': " +
-        e.to_string(),
+        "replay failed: cannot read zip '" + zip_path + "': " + e.to_string(),
       )
   }).binary()
-  let zip_snap = match @core.inspect_zip_bytes(orig_bytes, expected_sha256=report.original_zip_sha256) {
+  let zip_snap = match
+    @core.inspect_zip_bytes(
+      orig_bytes,
+      expected_sha256=report.original_zip_sha256,
+    ) {
     Ok(snapshot) => snapshot
     Err(e) => return (2, "replay rejected: " + e)
   }
@@ -102,8 +128,11 @@ pub async fn run_replay(
     Ok(m) => m
     Err(e) => return (2, "replay failed: " + e)
   }
-  if report.module_name != manifest.name || report.module_version != manifest.version {
-    return (2, "replay rejected: report module name/version differs from original ZIP")
+  if report.module_name != manifest.name ||
+    report.module_version != manifest.version {
+    return (
+      2, "replay rejected: report module name/version differs from original ZIP",
+    )
   }
   let (owner, pkg) = match @core.split_module_name(manifest.name) {
     Ok(p) => p
@@ -123,13 +152,21 @@ pub async fn run_replay(
     Ok(snapshot) => snapshot
     Err(e) => return (2, "replay failed: " + e)
   }
-  let bind_executables = report.consumer_tree is Some(recorded) && recorded.binds_executables
+  let bind_executables = report.consumer_tree is Some(recorded) &&
+    recorded.binds_executables
   let current_evidence = consumer.evidence(bind_executables~)
   let changed_consumer = match report.consumer_tree {
     Some(recorded) => {
       let different = recorded.sha256 != current_evidence.sha256
       if different && !allow_consumer_change {
-        return (2, "replay rejected: consumer tree SHA-256 mismatch (consumer_binding: changed; expected " + recorded.sha256 + ", got " + current_evidence.sha256 + "). Use --allow-consumer-change to revalidate a different consumer case.")
+        return (
+          2,
+          "replay rejected: consumer tree SHA-256 mismatch (consumer_binding: changed; expected " +
+          recorded.sha256 +
+          ", got " +
+          current_evidence.sha256 +
+          "). Use --allow-consumer-change to revalidate a different consumer case.",
+        )
       }
       different
     }
@@ -146,7 +183,11 @@ pub async fn run_replay(
   }
   if work_dir is Some(dir) {
     let parent = resolve_output_dir(@path.Path(dir).resolve()).to_string() catch {
-      e => return (2, "replay failed: could not resolve work directory: " + e.to_string())
+      e =>
+        return (
+          2,
+          "replay failed: could not resolve work directory: " + e.to_string(),
+        )
     }
     for source in [tree.root_real, consumer.root_real] {
       if @core.is_safe_tree_target(source, parent) {
@@ -154,7 +195,8 @@ pub async fn run_replay(
       }
     }
   }
-  let work_root = match create_work_root(work_dir, "", "moonpacktrace-replay-") {
+  let work_root = match
+    create_work_root(work_dir, "", "moonpacktrace-replay-") {
     Ok(w) => w
     Err(e) => return (2, "replay failed: " + e)
   }
@@ -176,9 +218,15 @@ pub async fn run_replay(
   }
   defer server.close()
   let port = server.addr.port()
-  let next_trial_id : Ref[Int] = { val: 0 }
+  let next_trial_id : Ref[Int32] = { val: 0, }
   let patcher = @core.ZipPatcher::new(zip_snap)
-  let index_snapshot = prepare_registry_index(upstream_cache_dir, consumer.files, manifest, owner, pkg)
+  let index_snapshot = prepare_registry_index(
+    upstream_cache_dir,
+    consumer.files,
+    manifest,
+    owner,
+    pkg,
+  )
   let mut all_ok = true
   let details : Array[String] = []
   let redact_paths = [consumer.root_real, tree.root_real, work_root]
@@ -188,17 +236,25 @@ pub async fn run_replay(
     }
   }
   if report.consumer_tree is None {
-    details.push("consumer_binding: unbound (legacy report; the original consumer bytes are unknown)")
+    details.push(
+      "consumer_binding: unbound (legacy report; the original consumer bytes are unknown)",
+    )
   } else if changed_consumer {
-    details.push("consumer_binding: changed (SHA-256 " + current_evidence.sha256 + ")")
+    details.push(
+      "consumer_binding: changed (SHA-256 " + current_evidence.sha256 + ")",
+    )
   } else {
-    details.push("consumer_binding: matched (SHA-256 " + current_evidence.sha256 + ")")
+    details.push(
+      "consumer_binding: matched (SHA-256 " + current_evidence.sha256 + ")",
+    )
   }
   if report.consumer_tree is Some(recorded) && !recorded.binds_executables {
     details.push("consumer executable permissions were not recorded")
   }
   if has_workspace_manifest(tree_path) || has_workspace_manifest(consumer_path) {
-    details.push("workspace warning: moon.work detected; replay uses isolated registry dependencies")
+    details.push(
+      "workspace warning: moon.work detected; replay uses isolated registry dependencies",
+    )
   }
   let exec_err = try {
     @async.with_task_group(async fn(group) {
@@ -215,7 +271,9 @@ pub async fn run_replay(
           continue
         }
         if !is_standard_moon_cmd(t.consumer_cmd) {
-          details.push(t.target + ": consumer target is unverified for this custom command")
+          details.push(
+            t.target + ": consumer target is unverified for this custom command",
+          )
         }
         if t.recovered_files.is_empty() && t.replaced_drifted_files.is_empty() {
           all_ok = false
@@ -236,7 +294,8 @@ pub async fn run_replay(
           )
           continue
         }
-        let missing_pairs = match collect_file_pairs(tree.files, t.recovered_files) {
+        let missing_pairs = match
+          collect_file_pairs(tree.files, t.recovered_files) {
           Ok(p) => p
           Err(e) => {
             all_ok = false
@@ -253,7 +312,8 @@ pub async fn run_replay(
             continue
           }
         }
-        let (rec_bytes, rec_sha) = match patcher.build(missing_pairs, drifted_pairs) {
+        let (rec_bytes, rec_sha) = match
+          patcher.build(missing_pairs, drifted_pairs) {
           Ok(p) => p
           Err(e) => {
             all_ok = false
@@ -298,8 +358,13 @@ pub async fn run_replay(
           details.push(
             t.target +
             ": FAIL (" +
-            (if changed_consumer { "original ZIP did not fail the new consumer case" } else { "original ZIP did not reproduce recorded failure" }) +
-            "; " + replay_trial_summary(o1, redact_paths) +
+            (if changed_consumer {
+              "original ZIP did not fail the new consumer case"
+            } else {
+              "original ZIP did not reproduce recorded failure"
+            }) +
+            "; " +
+            replay_trial_summary(o1, redact_paths) +
             ")",
           )
           continue
@@ -357,14 +422,22 @@ pub async fn run_replay(
           legacy_replay~,
         )
         let rollback_same = if changed_consumer {
-          @core.rollback_matches(o1.exit_code, o1.signature, rb.exit_code, rb.signature)
+          @core.rollback_matches(
+            o1.exit_code,
+            o1.signature,
+            rb.exit_code,
+            rb.signature,
+          )
         } else {
           matches_replay_failure(t, rb)
         }
         if !rb.infra_error.is_empty() || rb.passed || !rollback_same {
           all_ok = false
           details.push(
-            t.target + ": FAIL (rollback failure fingerprint did not match: " + replay_trial_summary(rb, redact_paths) + ")",
+            t.target +
+            ": FAIL (rollback failure fingerprint did not match: " +
+            replay_trial_summary(rb, redact_paths) +
+            ")",
           )
           continue
         }

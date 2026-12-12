@@ -15,11 +15,17 @@ async fn publish_files(
   stage : String,
   out_dir : String,
   files : Array[String],
-  diagnosis_only? : Bool = false,
+  diagnosis_only~ : Bool = false,
 ) -> Result[Unit, String] {
   let lock = join_path(out_dir, ".mpt-publish")
   @fs.mkdir(lock, permission=0o700) catch {
-    e => return Err("could not acquire publication directory '" + lock + "': " + e.to_string())
+    e =>
+      return Err(
+        "could not acquire publication directory '" +
+        lock +
+        "': " +
+        e.to_string(),
+      )
   }
   let backups : Array[String] = []
   let installed : Array[String] = []
@@ -53,18 +59,34 @@ async fn publish_files(
         }
       } catch {
         restore_error =>
-          return Err("publication failed: " + publish_error.to_string() +
-            "; restore failed: " + restore_error.to_string() + "; inspect " + lock)
+          return Err(
+            "publication failed: " +
+            publish_error.to_string() +
+            "; restore failed: " +
+            restore_error.to_string() +
+            "; inspect " +
+            lock,
+          )
       }
       @fs.rmdir(lock) catch {
-        e => return Err("publication failed: " + publish_error.to_string() +
-          "; could not release " + lock + ": " + e.to_string())
+        e =>
+          return Err(
+            "publication failed: " +
+            publish_error.to_string() +
+            "; could not release " +
+            lock +
+            ": " +
+            e.to_string(),
+          )
       }
       return Err("publication failed: " + publish_error.to_string())
     }
   }
   @fs.rmdir(lock, recursive=true) catch {
-    e => return Err("outputs published, but could not remove " + lock + ": " + e.to_string())
+    e =>
+      return Err(
+        "outputs published, but could not remove " + lock + ": " + e.to_string(),
+      )
   }
   Ok(())
 }
@@ -79,7 +101,10 @@ async fn write_report_outputs(
     return Ok(())
   }
   let stage = fresh_work_root(out_dir, "mpt-p-") catch {
-    e => return Err("failed to stage outputs in '" + out_dir + "': " + e.to_string())
+    e =>
+      return Err(
+        "failed to stage outputs in '" + out_dir + "': " + e.to_string(),
+      )
   }
   defer @async.protect_from_cancel(() => safe_rmdir(stage))
   let files : Array[String] = []
@@ -87,8 +112,10 @@ async fn write_report_outputs(
   if json is Object(fields) &&
     report.targets.any(t => t.status == @core.TargetStatus::Recovered) {
     fields["replay_argv"] = Json::array([
-      Json::string("moonpacktrace"), Json::string("replay"),
-      Json::string("--report"), Json::string(join_path(out_dir, "report.json")),
+      Json::string("moonpacktrace"),
+      Json::string("replay"),
+      Json::string("--report"),
+      Json::string(join_path(out_dir, "report.json")),
     ])
   }
   let markdown = report.render_markdown()
@@ -102,7 +129,12 @@ async fn write_report_outputs(
       fields["pack_status"] = Json::string(status)
       fields["pack_exit_code"] = Json::number(code.to_double())
     }
-    "**Pack gate:** " + status + " (exit " + code.to_string() + ")\n\n" + markdown
+    "**Pack gate:** " +
+    status +
+    " (exit " +
+    code.to_string() +
+    ")\n\n" +
+    markdown
   } else {
     markdown
   }
@@ -115,17 +147,13 @@ async fn write_report_outputs(
     e => return Err("failed to write report.json: " + e.to_string())
   }
   let md_path = join_path(stage, "report.md")
-  @fs.write_file(
-    md_path,
-    markdown,
-    create_mode=CreateNew,
-  ) catch {
+  @fs.write_file(md_path, markdown, create_mode=CreateNew) catch {
     e => return Err("failed to write report.md: " + e.to_string())
   }
   files.push("report.md")
   files.push("report.json")
   // Finish the short replacement/rollback sequence even if the caller cancels.
-  @async.protect_from_cancel(() =>
+  @async.protect_from_cancel(() => {
     publish_files(stage, out_dir, files, diagnosis_only=packed is None)
-  )
+  })
 }

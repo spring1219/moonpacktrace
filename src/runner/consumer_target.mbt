@@ -91,7 +91,7 @@ fn is_standard_moon_test_cmd(cmd : String) -> Bool {
 }
 
 ///|
-fn parse_nonneg_int_strict(text : String) -> Int? {
+fn parse_nonneg_int_strict(text : String) -> Int32? {
   let chars = text.trim().to_array()
   if chars.is_empty() {
     return None
@@ -112,7 +112,7 @@ fn parse_nonneg_int_strict(text : String) -> Int? {
 }
 
 ///|
-fn parse_moon_test_summary_line(line : String) -> (Int, Int, Int)? {
+fn parse_moon_test_summary_line(line : String) -> (Int32, Int32, Int32)? {
   let mut trimmed = line.trim().to_owned()
   if trimmed.has_suffix(".") {
     trimmed = trimmed[:trimmed.length() - 1].to_owned()
@@ -132,8 +132,8 @@ fn parse_moon_test_summary_line(line : String) -> (Int, Int, Int)? {
     Some(n) => n
     None => return None
   }
-  let mut passed : Int? = None
-  let mut failed : Int? = None
+  let mut passed : Int32? = None
+  let mut failed : Int32? = None
   for i = 1; i < parts.length(); i = i + 1 {
     let seg = parts[i]
     if seg.has_prefix("passed:") {
@@ -149,8 +149,8 @@ fn parse_moon_test_summary_line(line : String) -> (Int, Int, Int)? {
 }
 
 ///|
-fn find_moon_test_summary(output : String) -> (Int, Int, Int)? {
-  let mut found : (Int, Int, Int)? = None
+fn find_moon_test_summary(output : String) -> (Int32, Int32, Int32)? {
+  let mut found : (Int32, Int32, Int32)? = None
   for raw in output.split("\n") {
     match parse_moon_test_summary_line(raw.to_owned()) {
       Some(summary) => found = Some(summary)
@@ -240,11 +240,19 @@ fn validate_consumer_command(
       break
     }
     if tokens[1] == "test" &&
-      (updates_snapshot(token) || token == "--patch-file" || token.has_prefix("--patch-file=")) {
-      return Err("moon test must use the original assertions without --update, -u or --patch-file")
+      (
+        updates_snapshot(token) ||
+        token == "--patch-file" ||
+        token.has_prefix("--patch-file=")
+      ) {
+      return Err(
+        "moon test must use the original assertions without --update, -u or --patch-file",
+      )
     }
     if token == "--target-dir" || token.has_prefix("--target-dir=") {
-      return Err("consumer command must use the isolated build directory, omit --target-dir")
+      return Err(
+        "consumer command must use the isolated build directory, omit --target-dir",
+      )
     }
     if is_non_executing_moon_option(tokens[1], token) {
       return Err(

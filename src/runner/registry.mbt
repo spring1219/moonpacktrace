@@ -3,12 +3,12 @@ pub struct LoopbackRegistry {
   target_url_path : String
   mut active_zip_bytes : Bytes
   mut active_zip_sha256 : String
-  mut target_zip_fetches : Int
+  mut target_zip_fetches : Int32
   mut last_served_sha256 : String
   upstream_base : String
   upstream_cache_dir : String?
   memory_upstream_cache : Map[String, Bytes]
-  mut upstream_fetches : Int
+  mut upstream_fetches : Int32
   mut upstream_error : String
 }
 
@@ -124,7 +124,7 @@ async fn fetch_upstream_zip(
     Some(cache_root) => {
       let c1 = join_path(join_path(cache_root, "cache"), rel_zip)
       if (@fs.exists(c1) catch { _ => false }) {
-        let loaded = try Some(@fs.read_file(c1).binary()) catch { _ => None }
+        let loaded = Some(@fs.read_file(c1).binary()) catch { _ => None }
         match loaded {
           Some(b) => {
             state.memory_upstream_cache[rel_zip] = b
@@ -135,7 +135,7 @@ async fn fetch_upstream_zip(
       }
       let c2 = join_path(cache_root, rel_zip)
       if (@fs.exists(c2) catch { _ => false }) {
-        let loaded = try Some(@fs.read_file(c2).binary()) catch { _ => None }
+        let loaded = Some(@fs.read_file(c2).binary()) catch { _ => None }
         match loaded {
           Some(b) => {
             state.memory_upstream_cache[rel_zip] = b
@@ -161,7 +161,7 @@ async fn fetch_upstream_zip(
     state.upstream_base
   }
   let url = base + clean_path
-  let res = try Some(@http.get(url)) catch { _ => None }
+  let res = Some(@http.get(url)) catch { _ => None }
   match res {
     Some((resp, data)) =>
       if resp.code == 200 {
@@ -199,7 +199,8 @@ pub async fn handle_registry_request(
         Some(bytes) => send_zip_response(conn, bytes)
         None => {
           if state.upstream_error.is_empty() {
-            let reason = if state.upstream_base.is_empty() || state.upstream_base == "offline" {
+            let reason = if state.upstream_base.is_empty() ||
+              state.upstream_base == "offline" {
               "offline registry cache miss for "
             } else {
               "failed to fetch upstream dependency "

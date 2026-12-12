@@ -1,8 +1,13 @@
 name = "spring1219/moonpacktrace"
+
 version = "0.6.0-dev"
+
 license = "Apache-2.0"
+
 readme = "README.md"
+
 repository = "https://github.com/spring1219/moonpacktrace"
+
 keywords = [
   "moonbit",
   "packaging",
@@ -11,7 +16,9 @@ keywords = [
   "cli",
   "developer-tools",
 ]
+
 description = "MoonBit Native dependency-consumption missing-file diagnostic and replay tool"
+
 source = "src"
 
 import {

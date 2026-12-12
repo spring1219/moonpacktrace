@@ -56,10 +56,13 @@ async fn create_work_root(
   let raw_dir = match work_dir {
     Some(w) =>
       fresh_work_root(w, prefix) catch {
-        e => return Err("failed to create work dir in '" + w + "': " + e.to_string())
+        e =>
+          return Err(
+            "failed to create work dir in '" + w + "': " + e.to_string(),
+          )
       }
     None =>
-      try @fs.tmpdir(prefix~) catch {
+      @fs.tmpdir(prefix~) catch {
         primary_error => {
           let base = if !fallback_parent.is_empty() {
             fallback_parent
@@ -90,7 +93,7 @@ async fn resolve_run_dirs(
   cfg : RunConfig,
   tree : ScannedTree,
   command : String,
-) -> Result[(String, String, String), (Int, String)] {
+) -> Result[(String, String, String), (Int32, String)] {
   let (out_dir, work_parent, consumer) = try {
     let out = resolve_output_dir(@path.Path(cfg.out_dir).resolve()).to_string()
     let work = match cfg.work_dir {
@@ -112,7 +115,9 @@ async fn resolve_run_dirs(
       @core.is_safe_tree_target(source, work_parent) {
       return Err(
         (
-          2, command + " requires --out and --work-dir outside --tree and --consumer",
+          2,
+          command +
+          " requires --out and --work-dir outside --tree and --consumer",
         ),
       )
     }

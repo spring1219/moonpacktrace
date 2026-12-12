@@ -58,8 +58,7 @@ fn build_trial_zip(
   allow_drift_replace : Bool,
 ) -> Result[(Bytes, String), String] {
   let (missing_paths, drifted_paths) = partition_candidate_subset(
-    subset,
-    drifted_set,
+    subset, drifted_set,
   )
   let missing_pairs = match collect_file_pairs(tree_files, missing_paths) {
     Ok(p) => p
@@ -69,7 +68,9 @@ fn build_trial_zip(
     return patcher.build(missing_pairs, [])
   }
   if !allow_drift_replace {
-    return Err("internal guard: drifted replacement attempted in missing-only mode")
+    return Err(
+      "internal guard: drifted replacement attempted in missing-only mode",
+    )
   }
   let drifted_pairs = match collect_file_pairs(tree_files, drifted_paths) {
     Ok(p) => p
@@ -103,7 +104,7 @@ async fn diagnose_single_target(
   target : String,
   consumer_target_verified : Bool,
   work_root : String,
-  port : Int,
+  port : Int32,
   registry : LoopbackRegistry,
   manifest : @core.ModManifest,
   orig_zip_bytes : Bytes,
@@ -112,7 +113,7 @@ async fn diagnose_single_target(
   tree : ScannedTree,
   consumer : ScannedTree,
   diff : @core.DiffReport,
-  next_trial_id : Ref[Int],
+  next_trial_id : Ref[Int32],
   index_snapshot : RegistryIndexSnapshot,
   clues : Array[@core.PackagingClue],
   strategy : SearchStrategy,
@@ -128,13 +129,16 @@ async fn diagnose_single_target(
     replaced_drifted_files : Array[String],
     unconverged : Array[String],
     rec_sha : String,
-    orig_exit : Int,
+    orig_exit : Int32,
     orig_sig : String,
     rb_ok : Bool,
-    trials_used : Int,
+    trials_used : Int32,
   ) -> @core.TargetReport {
     let detail = if consumer_target_verified &&
-      (status == @core.TargetStatus::OriginalAlreadyPasses || status == @core.TargetStatus::Recovered) {
+      (
+        status == @core.TargetStatus::OriginalAlreadyPasses ||
+        status == @core.TargetStatus::Recovered
+      ) {
       let evidence = match parse_command_argv(consumer_cmd) {
         [_, "test", ..] => "compiled dependency and passing consumer tests"
         [_, "run", ..] => "compiled dependency and successful consumer run"
@@ -159,7 +163,8 @@ async fn diagnose_single_target(
       rollback_verified: rb_ok,
       trials_used,
       cold_installs,
-      repro_commands: if status == @core.TargetStatus::Recovered && !cfg.out_dir.is_empty() {
+      repro_commands: if status == @core.TargetStatus::Recovered &&
+        !cfg.out_dir.is_empty() {
         [replay_command(join_path(cfg.out_dir, "report.json"))]
       } else {
         []
@@ -214,7 +219,12 @@ async fn diagnose_single_target(
         orig_exit = res.exit_code
         orig_sig = res.signature
         orig_output = res.stderr + "\n" + res.stdout
-      } else if !@core.rollback_matches(orig_exit, orig_sig, res.exit_code, res.signature) {
+      } else if !@core.rollback_matches(
+          orig_exit,
+          orig_sig,
+          res.exit_code,
+          res.signature,
+        ) {
         return make_report(
           @core.TargetStatus::FlakyOracle,
           "original ZIP produced inconsistent failure signatures across repeated baseline runs",
@@ -264,7 +274,8 @@ async fn diagnose_single_target(
   for p in diff.content_drifted_paths {
     drifted_set[p] = true
   }
-  let search_pool = if cfg.allow_drift_replace && !diff.content_drifted_paths.is_empty() {
+  let search_pool = if cfg.allow_drift_replace &&
+    !diff.content_drifted_paths.is_empty() {
     let combined = diff.missing_candidates + diff.content_drifted_paths
     @core.sort_strings_lex(combined)
     combined
@@ -335,12 +346,7 @@ async fn diagnose_single_target(
       target~,
     )
     log.push(
-      make_trial_record(
-        "full_backfill",
-        search_pool,
-        full_zip_sha256,
-        res,
-      ),
+      make_trial_record("full_backfill", search_pool, full_zip_sha256, res),
     )
     if !res.infra_error.is_empty() {
       return make_report(
@@ -377,7 +383,8 @@ async fn diagnose_single_target(
     )
   }
   if full_pass_count == 0 {
-    let extra = if !cfg.allow_drift_replace && !diff.content_drifted_paths.is_empty() {
+    let extra = if !cfg.allow_drift_replace &&
+      !diff.content_drifted_paths.is_empty() {
       " (note: content-drifted files detected and intentionally not replaced in missing-only mode)"
     } else {
       ""
@@ -401,10 +408,22 @@ async fn diagnose_single_target(
   let ddmin = match strategy {
     Ddmin => @core.DdminState::new(search_pool, cfg.budget, preserve_order=true)
     Guided => {
-      let ordered = @core.rank_candidates(search_pool, tree.files, clues, target, orig_output)
+      let ordered = @core.rank_candidates(
+        search_pool,
+        tree.files,
+        clues,
+        target,
+        orig_output,
+      )
       @core.DdminState::new(ordered, cfg.budget, preserve_order=true)
     }
-    Adaptive => @core.DdminState::adaptive(search_pool, tree.files, orig_output, cfg.budget)
+    Adaptive =>
+      @core.DdminState::adaptive(
+        search_pool,
+        tree.files,
+        orig_output,
+        cfg.budget,
+      )
   }
   // A passing probe becomes ddmin's current subset. Keep its exact ZIP for
   // independent cold re-verification without repeating the repack and digest.
@@ -497,8 +516,7 @@ async fn diagnose_single_target(
 
   // Stage 4: Independent re-verification (repeat times) + Rollback check
   let (rec_missing, rec_drifted) = partition_candidate_subset(
-    reduced_subset,
-    drifted_set,
+    reduced_subset, drifted_set,
   )
   // Only the public report needs sorted partitions. ZipPatcher orders members.
   @core.sort_strings_lex(rec_missing)
@@ -522,9 +540,7 @@ async fn diagnose_single_target(
       cfg.keep_work,
       target~,
     )
-    log.push(
-      make_trial_record("reverify", reduced_subset, rec_zip_sha256, res),
-    )
+    log.push(make_trial_record("reverify", reduced_subset, rec_zip_sha256, res))
     if !res.infra_error.is_empty() {
       return make_report(
         @core.TargetStatus::InfraError,
@@ -619,8 +635,8 @@ async fn diagnose_single_target(
 ///|
 pub async fn run_diagnose(
   cfg : RunConfig,
-  guided? : Bool = false,
-  strategy? : SearchStrategy = if guided { Guided } else { Ddmin },
+  guided~ : Bool = false,
+  strategy~ : SearchStrategy = if guided { Guided } else { Ddmin },
 ) -> Result[@core.DiagnosisReport, String] {
   match run_diagnose_with_code(cfg, strategy~) {
     Ok(report) => Ok(report)
@@ -631,14 +647,17 @@ pub async fn run_diagnose(
 ///|
 pub async fn run_diagnose_with_code(
   cfg : RunConfig,
-  guided? : Bool = false,
-  strategy? : SearchStrategy = if guided { Guided } else { Ddmin },
+  guided~ : Bool = false,
+  strategy~ : SearchStrategy = if guided { Guided } else { Ddmin },
 ) -> Result[@core.DiagnosisReport, (Int32, String)] {
   if validate_consumer_targets(cfg, require_verified=false) is Err(e) {
     return Err((2, e))
   }
   let orig_zip_bytes = (@fs.read_file(cfg.zip_path) catch {
-    e => return Err((2, "failed to read zip '" + cfg.zip_path + "': " + e.to_string()))
+    e =>
+      return Err(
+        (2, "failed to read zip '" + cfg.zip_path + "': " + e.to_string()),
+      )
   }).binary()
   let zip_snap = match @core.inspect_zip_bytes(orig_zip_bytes) {
     Ok(s) => s
@@ -653,15 +672,18 @@ pub async fn run_diagnose_with_code(
   }
   // Avoid costly cold installs if this is already a pack output. Publication
   // repeats the check under its lock in case a concurrent pack just finished.
-  if !cfg.out_dir.is_empty() && (try @fs.exists(join_path(cfg.out_dir, "packed.zip")) catch { _ => false }) {
+  if !cfg.out_dir.is_empty() &&
+    (@fs.exists(join_path(cfg.out_dir, "packed.zip")) catch { _ => false }) {
     return Err((2, mixed_output_error))
   }
   match diagnose_archive(cfg, orig_zip_bytes, zip_snap, tree, strategy~) {
     Err(e) => Err((2, e))
-    Ok(report) => match write_report_outputs(cfg.out_dir, report) {
-      Ok(_) => Ok(report)
-      Err(e) => Err((if report.overall_exit_code() == 15 { 15 } else { 2 }, e))
-    }
+    Ok(report) =>
+      match write_report_outputs(cfg.out_dir, report) {
+        Ok(_) => Ok(report)
+        Err(e) =>
+          Err((if report.overall_exit_code() == 15 { 15 } else { 2 }, e))
+      }
   }
 }
 
@@ -682,8 +704,12 @@ fn diagnosis_remediation_hints(
     }
   }
   if !recovered.is_empty() {
-    @core.collect_remediation_hints(clues.filter(clue => recovered.contains(clue.path)))
-  } else if targets.all(target => target.status == @core.TargetStatus::OriginalAlreadyPasses) {
+    @core.collect_remediation_hints(
+      clues.filter(clue => recovered.contains(clue.path)),
+    )
+  } else if targets.all(target => {
+      target.status == @core.TargetStatus::OriginalAlreadyPasses
+    }) {
     []
   } else {
     @core.collect_remediation_hints(clues)
@@ -722,12 +748,18 @@ async fn diagnose_archive(
   }
   let all_clues = @core.collect_packaging_clues(tree.files, clue_targets)
   let workspace_warnings : Array[String] = []
-  if tree.files.keys().any(path => path == "moon.work" || path.has_suffix("/moon.work")) ||
+  if tree.files
+    .keys()
+    .any(path => path == "moon.work" || path.has_suffix("/moon.work")) ||
     has_workspace_manifest(cfg.tree_path) {
-    workspace_warnings.push("source tree has a moon.work workspace; workspace builds can mask missing registry files")
+    workspace_warnings.push(
+      "source tree has a moon.work workspace; workspace builds can mask missing registry files",
+    )
   }
   if has_workspace_manifest(cfg.consumer_path) {
-    workspace_warnings.push("consumer is in a moon.work workspace; isolated trials use registry dependencies")
+    workspace_warnings.push(
+      "consumer is in a moon.work workspace; isolated trials use registry dependencies",
+    )
   }
   let diag_mode = if cfg.allow_drift_replace {
     "missing-or-drifted"
@@ -790,7 +822,9 @@ async fn diagnose_archive(
   }
   let base_report = {
     ..base_report,
-    consumer_tree: Some(consumer.evidence(bind_executables=!(@async.platform is Windows))),
+    consumer_tree: Some(
+      consumer.evidence(bind_executables=!(@async.platform is Windows)),
+    ),
   }
   let work_root = match pack_work_root {
     Some(root) => root
@@ -800,11 +834,9 @@ async fn diagnose_archive(
         Err(e) => return Err(e)
       }
   }
-  defer {
-    if !cfg.keep_work && pack_work_root is None {
-      @async.protect_from_cancel(() => safe_rmdir(work_root))
-    }
-  }
+  defer (if !cfg.keep_work && pack_work_root is None {
+    @async.protect_from_cancel(() => safe_rmdir(work_root))
+  })
   let registry = LoopbackRegistry::new(
     owner,
     pkg,
@@ -823,8 +855,14 @@ async fn diagnose_archive(
   defer server.close()
   let port = server.addr.port()
   let patcher = @core.ZipPatcher::new(zip_snap)
-  let index_snapshot = prepare_registry_index(cfg.upstream_cache_dir, consumer.files, manifest, owner, pkg)
-  let next_trial_id : Ref[Int] = { val: 0 }
+  let index_snapshot = prepare_registry_index(
+    cfg.upstream_cache_dir,
+    consumer.files,
+    manifest,
+    owner,
+    pkg,
+  )
+  let next_trial_id : Ref[Int32] = { val: 0, }
   let targets_out : Array[@core.TargetReport] = []
   let run_err = try {
     @async.with_task_group(async fn(group) {
@@ -837,7 +875,9 @@ async fn diagnose_archive(
         let rep = diagnose_single_target(
           cfg,
           target,
-          is_standard_moon_cmd(substitute_target(cfg.consumer_cmd_template, target)),
+          is_standard_moon_cmd(
+            substitute_target(cfg.consumer_cmd_template, target),
+          ),
           work_root,
           port,
           registry,

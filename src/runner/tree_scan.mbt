@@ -14,14 +14,19 @@ fn ScannedTree::evidence(
   bind_executables~ : Bool,
 ) -> @core.ConsumerTreeEvidence {
   let modes = if bind_executables { Some(self.executable_files) } else { None }
-  @core.ConsumerTreeEvidence::from_bytes(self.files, self.directories, executable_files?=modes)
+  @core.ConsumerTreeEvidence::from_bytes(
+    self.files,
+    self.directories,
+    executable_files?=modes,
+  )
 }
 
 ///|
+
 ///|
 pub async fn safe_rmdir(path : String) -> Unit {
   if (@fs.exists(path) catch { _ => false }) {
-    try @fs.rmdir(path, recursive=true, allow_missing=true) catch {
+    @fs.rmdir(path, recursive=true, allow_missing=true) catch {
       _ => ()
     }
   }
@@ -56,7 +61,9 @@ async fn scan_dir_rec(
 ) -> Unit {
   let entries = @fs.readdir(abs_dir, include_hidden=true, sort=true) catch {
     e => {
-      unsafe_paths.push("tree:" + rel_prefix + " (readdir failed: " + e.to_string() + ")")
+      unsafe_paths.push(
+        "tree:" + rel_prefix + " (readdir failed: " + e.to_string() + ")",
+      )
       return
     }
   }
@@ -83,7 +90,9 @@ async fn scan_dir_rec(
     }
     let kind_no_follow = @fs.kind(full, follow_symlink=false) catch {
       e => {
-        unsafe_paths.push("tree:" + norm + " (stat failed: " + e.to_string() + ")")
+        unsafe_paths.push(
+          "tree:" + norm + " (stat failed: " + e.to_string() + ")",
+        )
         continue
       }
     }
@@ -91,7 +100,9 @@ async fn scan_dir_rec(
       @fs.FileKind::SymLink => {
         let resolved = @fs.realpath(full) catch {
           _ => {
-            unsafe_paths.push("tree:" + norm + " (broken or unresolvable symlink)")
+            unsafe_paths.push(
+              "tree:" + norm + " (broken or unresolvable symlink)",
+            )
             continue
           }
         }
@@ -113,22 +124,17 @@ async fn scan_dir_rec(
               visited_dirs[resolved] = true
               directories[norm] = true
               scan_dir_rec(
-                root_real,
-                full,
-                norm,
-                files,
-                directories,
-                executable_files,
-                noise_paths,
-                unsafe_paths,
-                visited_dirs,
+                root_real, full, norm, files, directories, executable_files, noise_paths,
+                unsafe_paths, visited_dirs,
               )
               visited_dirs.remove(resolved)
             }
           @fs.FileKind::Regular => {
             let data = @fs.read_file(full) catch {
               e => {
-                unsafe_paths.push("tree:" + norm + " (read failed: " + e.to_string() + ")")
+                unsafe_paths.push(
+                  "tree:" + norm + " (read failed: " + e.to_string() + ")",
+                )
                 continue
               }
             }
@@ -156,15 +162,8 @@ async fn scan_dir_rec(
           visited_dirs[resolved] = true
           directories[norm] = true
           scan_dir_rec(
-            root_real,
-            full,
-            norm,
-            files,
-            directories,
-            executable_files,
-            noise_paths,
-            unsafe_paths,
-            visited_dirs,
+            root_real, full, norm, files, directories, executable_files, noise_paths,
+            unsafe_paths, visited_dirs,
           )
           visited_dirs.remove(resolved)
         }
@@ -182,7 +181,9 @@ async fn scan_dir_rec(
         }
         let data = @fs.read_file(full) catch {
           e => {
-            unsafe_paths.push("tree:" + norm + " (read failed: " + e.to_string() + ")")
+            unsafe_paths.push(
+              "tree:" + norm + " (read failed: " + e.to_string() + ")",
+            )
             continue
           }
         }
@@ -200,7 +201,10 @@ async fn scan_dir_rec(
 ///|
 pub async fn scan_source_tree(tree_dir : String) -> Result[ScannedTree, String] {
   let root_real = @fs.realpath(tree_dir) catch {
-    e => return Err("failed to resolve tree path '" + tree_dir + "': " + e.to_string())
+    e =>
+      return Err(
+        "failed to resolve tree path '" + tree_dir + "': " + e.to_string(),
+      )
   }
   let root_kind = @fs.kind(root_real, follow_symlink=true) catch {
     e => return Err("failed to inspect tree path: " + e.to_string())
@@ -216,26 +220,31 @@ pub async fn scan_source_tree(tree_dir : String) -> Result[ScannedTree, String] 
   let visited_dirs : Map[String, Bool] = Map([])
   visited_dirs[root_real] = true
   scan_dir_rec(
+    root_real, root_real, "", files, directories, executable_files, noise_paths,
+    unsafe_paths, visited_dirs,
+  )
+  @core.sort_strings_lex(noise_paths)
+  @core.sort_strings_lex(unsafe_paths)
+  Ok({
     root_real,
-    root_real,
-    "",
     files,
     directories,
     executable_files,
     noise_paths,
     unsafe_paths,
-    visited_dirs,
-  )
-  @core.sort_strings_lex(noise_paths)
-  @core.sort_strings_lex(unsafe_paths)
-  Ok({ root_real, files, directories, executable_files, noise_paths, unsafe_paths })
+  })
 }
 
 ///|
 async fn has_workspace_manifest(path : String) -> Bool {
   let mut dir = @path.Path(@fs.realpath(path) catch { _ => return false })
   while true {
-    if (try @fs.kind(join_path(dir.to_string(), "moon.work")) is @fs.FileKind::Regular catch { _ => false }) {
+    if (try (
+        @fs.kind(join_path(dir.to_string(), "moon.work"))
+        is @fs.FileKind::Regular
+      ) catch {
+        _ => false
+      }) {
       return true
     }
     let parent = dir.dirname()

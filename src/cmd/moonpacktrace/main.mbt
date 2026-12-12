@@ -1,39 +1,69 @@
 ///|
 fn print_help() -> Unit {
-  println("MoonPackTrace " + @core.tool_version + " — MoonBit dependency-consumption missing-file diagnostic tool")
+  println(
+    "MoonPackTrace " +
+    @core.tool_version +
+    " — MoonBit dependency-consumption missing-file diagnostic tool",
+  )
   println("")
-  println("SECURITY NOTICE: `diagnose` and `replay` execute consumer commands in isolated temp dirs.")
+  println(
+    "SECURITY NOTICE: `diagnose` and `replay` execute consumer commands in isolated temp dirs.",
+  )
   println("Only run trusted consumer code and trusted reports.")
   println("")
   println("Usage:")
-  println("  moonpacktrace diagnose --zip <zip> --tree <dir> --consumer <dir> --target <wasm-gc|native|js> [--target ...]")
-  println("                         [--mode <missing-only|missing-or-drifted>] [--strategy <ddmin|guided|adaptive>]")
-  println("                         [--consumer-cmd <cmd>] [--budget <N>] [--repeat <K>]")
-  println("                         [--upstream <url|offline>] [--upstream-cache <dir>]")
-  println("                         [--work-dir <dir>] [--timeout-ms <ms>] [--keep-work]")
+  println(
+    "  moonpacktrace diagnose --zip <zip> --tree <dir> --consumer <dir> --target <wasm-gc|native|js> [--target ...]",
+  )
+  println(
+    "                         [--mode <missing-only|missing-or-drifted>] [--strategy <ddmin|guided|adaptive>]",
+  )
+  println(
+    "                         [--consumer-cmd <cmd>] [--budget <N>] [--repeat <K>]",
+  )
+  println(
+    "                         [--upstream <url|offline>] [--upstream-cache <dir>]",
+  )
+  println(
+    "                         [--work-dir <dir>] [--timeout-ms <ms>] [--keep-work]",
+  )
   println("                         [--github-annotations] --out <dir>")
-  println("  moonpacktrace check-pack --tree <dir> --consumer <dir> --target <wasm-gc|native|js> [--target ...] --out <dir>")
-  println("                         accepts the same optional flags as diagnose")
-  println("  moonpacktrace replay   --report <report.json> [--repeat <K>] [--trust-report-cmd]")
-  println("                         [--zip <zip>] [--tree <dir>] [--consumer <dir>] [--allow-consumer-change]")
-  println("                         [--upstream <url|offline>] [--upstream-cache <dir>] [--work-dir <dir>]")
+  println(
+    "  moonpacktrace check-pack --tree <dir> --consumer <dir> --target <wasm-gc|native|js> [--target ...] --out <dir>",
+  )
+  println(
+    "                         accepts the same optional flags as diagnose",
+  )
+  println(
+    "  moonpacktrace replay   --report <report.json> [--repeat <K>] [--trust-report-cmd]",
+  )
+  println(
+    "                         [--zip <zip>] [--tree <dir>] [--consumer <dir>] [--allow-consumer-change]",
+  )
+  println(
+    "                         [--upstream <url|offline>] [--upstream-cache <dir>] [--work-dir <dir>]",
+  )
   println("  moonpacktrace diff     --zip <zip> --tree <dir> [--json]")
   println("  moonpacktrace --version | --help")
   println("")
   println("Exit codes:")
-  println("  0  RECOVERED (all targets verified via repeat + rollback) / replay or diff OK")
+  println(
+    "  0  RECOVERED (all targets verified via repeat + rollback) / replay or diff OK",
+  )
   println("  10 ORIGINAL_ALREADY_PASSES")
   println("  11 FULL_BACKFILL_FAILED")
   println("  12 BUDGET_EXHAUSTED")
   println("  13 FLAKY_ORACLE")
   println("  14 ROLLBACK_CHECK_FAILED")
   println("  15 UNSAFE_PATH_REJECTED")
-  println("  20 PACK_DEFECT_DIAGNOSED (check-pack: recovery verified, original ZIP blocked)")
+  println(
+    "  20 PACK_DEFECT_DIAGNOSED (check-pack: recovery verified, original ZIP blocked)",
+  )
   println("  2  CLI/config/digest/infrastructure/unconsumed-target error")
 }
 
 ///|
-fn parse_positive_int(s : String, flag : String) -> Result[Int, String] {
+fn parse_positive_int(s : String, flag : String) -> Result[Int32, String] {
   let chars = s.to_array()
   if chars.is_empty() {
     return Err("empty integer for " + flag)
@@ -46,7 +76,9 @@ fn parse_positive_int(s : String, flag : String) -> Result[Int, String] {
     }
     let digit = c.to_int() - '0'.to_int()
     if v > (max_value - digit) / 10 {
-      return Err("integer out of range for \{flag}: \{s} (maximum \{max_value})")
+      return Err(
+        "integer out of range for \{flag}: \{s} (maximum \{max_value})",
+      )
     }
     v = v * 10 + digit
   }
@@ -61,12 +93,16 @@ fn validate_target(t : String) -> Result[String, String] {
   if t == "wasm-gc" || t == "native" || t == "wasm" || t == "js" {
     Ok(t)
   } else {
-    Err("unsupported --target value: " + t + " (expected wasm-gc, native, js, or wasm)")
+    Err(
+      "unsupported --target value: " +
+      t +
+      " (expected wasm-gc, native, js, or wasm)",
+    )
   }
 }
 
 ///|
-async fn cmd_diff(args : Array[String]) -> Int {
+async fn cmd_diff(args : Array[String]) -> Int32 {
   let mut zip_path = ""
   let mut tree_path = ""
   let mut as_json = false
@@ -143,31 +179,58 @@ async fn cmd_diff(args : Array[String]) -> Int {
       ("rejected_unsafe_paths", to_arr(diff.rejected_unsafe_paths)),
       ("zip_only_paths", to_arr(diff.zip_only_paths)),
       ("packaging_clues", Json::array(clues.map(clue => clue.to_json_value()))),
-      ("remediation_hints", Json::array(hints.map(hint => hint.to_json_value()))),
+      (
+        "remediation_hints",
+        Json::array(hints.map(hint => hint.to_json_value())),
+      ),
     ])
     println(Json::object(obj).stringify(indent=2))
   } else {
     println("ZIP SHA-256: " + snap.sha256)
-    println("Missing candidates (" + diff.missing_candidates.length().to_string() + "):")
+    println(
+      "Missing candidates (" +
+      diff.missing_candidates.length().to_string() +
+      "):",
+    )
     for p in diff.missing_candidates {
       println("  + " + p)
     }
-    println("Content drifted (" + diff.content_drifted_paths.length().to_string() + "):")
+    println(
+      "Content drifted (" +
+      diff.content_drifted_paths.length().to_string() +
+      "):",
+    )
     for p in diff.content_drifted_paths {
       println("  ~ " + p)
     }
-    println("Excluded noise (" + diff.excluded_noise_paths.length().to_string() + "):")
+    println(
+      "Excluded noise (" + diff.excluded_noise_paths.length().to_string() + "):",
+    )
     for p in diff.excluded_noise_paths {
       println("  - " + p)
     }
-    println("Rejected unsafe (" + diff.rejected_unsafe_paths.length().to_string() + "):")
+    println(
+      "Rejected unsafe (" +
+      diff.rejected_unsafe_paths.length().to_string() +
+      "):",
+    )
     for p in diff.rejected_unsafe_paths {
       println("  ! " + p)
     }
     println("Packaging clues (" + clues.length().to_string() + "):")
     for c in clues {
       let location = @core.packaging_rule_location(c.source_file, c.line)
-      println("  ? " + c.path + " [" + c.clue_kind + " via " + location + ": " + c.rule + "]")
+      println(
+        "  ? " +
+        c.path +
+        " [" +
+        c.clue_kind +
+        " via " +
+        location +
+        ": " +
+        c.rule +
+        "]",
+      )
     }
   }
   if !diff.rejected_unsafe_paths.is_empty() {
@@ -178,7 +241,7 @@ async fn cmd_diff(args : Array[String]) -> Int {
 }
 
 ///|
-async fn cmd_diagnose(args : Array[String], pack_gate~ : Bool = false) -> Int {
+async fn cmd_diagnose(args : Array[String], pack_gate~ : Bool = false) -> Int32 {
   let mut zip_path = ""
   let mut tree_path = ""
   let mut consumer_path = ""
@@ -310,9 +373,13 @@ async fn cmd_diagnose(args : Array[String], pack_gate~ : Bool = false) -> Int {
     out_dir.is_empty() ||
     targets.is_empty() {
     if pack_gate {
-      println("Error: `check-pack` requires --tree, --consumer, --target (at least one), and --out")
+      println(
+        "Error: `check-pack` requires --tree, --consumer, --target (at least one), and --out",
+      )
     } else {
-      println("Error: `diagnose` requires --zip, --tree, --consumer, --target (at least one), and --out")
+      println(
+        "Error: `diagnose` requires --zip, --tree, --consumer, --target (at least one), and --out",
+      )
     }
     return 2
   }
@@ -369,7 +436,11 @@ async fn cmd_diagnose(args : Array[String], pack_gate~ : Bool = false) -> Int {
           t.rollback_verified.to_string() +
           ")",
         )
-        let verification = if t.consumer_target_verified { "verified" } else { "unverified" }
+        let verification = if t.consumer_target_verified {
+          "verified"
+        } else {
+          "unverified"
+        }
         println("  Consumer target: " + verification)
         if !t.recovered_files.is_empty() || !t.replaced_drifted_files.is_empty() {
           if !t.recovered_files.is_empty() {
@@ -406,12 +477,12 @@ async fn cmd_diagnose(args : Array[String], pack_gate~ : Bool = false) -> Int {
 }
 
 ///|
-async fn cmd_replay(args : Array[String]) -> Int {
+async fn cmd_replay(args : Array[String]) -> Int32 {
   let mut report_path = ""
   let mut zip_override : String? = None
   let mut tree_override : String? = None
   let mut consumer_override : String? = None
-  let mut repeat_override : Int? = None
+  let mut repeat_override : Int32? = None
   let mut upstream_url = "https://download.mooncakes.io"
   let mut upstream_cache : String? = @runner.detect_default_registry_cache()
   let mut work_dir : String? = None
@@ -499,7 +570,10 @@ async fn main {
   for i = 1; i < raw_args.length(); i = i + 1 {
     args.push(raw_args[i])
   }
-  if args.is_empty() || args[0] == "--help" || args[0] == "-h" || args[0] == "help" {
+  if args.is_empty() ||
+    args[0] == "--help" ||
+    args[0] == "-h" ||
+    args[0] == "help" {
     print_help()
     return
   }
@@ -521,7 +595,11 @@ async fn main {
   } else if sub == "diff" {
     cmd_diff(rest)
   } else {
-    println("Error: unknown subcommand '" + sub + "' (expected diagnose, check-pack, replay, or diff)")
+    println(
+      "Error: unknown subcommand '" +
+      sub +
+      "' (expected diagnose, check-pack, replay, or diff)",
+    )
     2
   }
   if code != 0 {

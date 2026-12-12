@@ -1,11 +1,14 @@
 ///|
-let windows_build_path_message : String =
-  "Windows MoonBit could not write a build artifact at a path of 260 or more characters. Use a shorter --work-dir or TEMP path."
+let windows_build_path_message : String = "Windows MoonBit could not write a build artifact at a path of 260 or more characters. Use a shorter --work-dir or TEMP path."
 
 ///|
 /// Some Windows MoonBit versions report paths beyond MAX_PATH as missing files.
 fn windows_build_path_failure(stderr : String, build_root : String) -> Bool {
-  let prefix = strip_win_extended_prefix(build_root).replace_all(old="\\", new="/") + "/"
+  let prefix = strip_win_extended_prefix(build_root).replace_all(
+      old="\\",
+      new="/",
+    ) +
+    "/"
   let marker = "Sys_error(\""
   let suffix = ": No such file or directory\")"
   for raw in stderr.split("\n") {
@@ -36,13 +39,13 @@ pub(all) struct RunConfig {
   consumer_path : String
   targets : Array[String]
   consumer_cmd_template : String
-  budget : Int
-  repeat : Int
+  budget : Int32
+  repeat : Int32
   upstream_url : String
   upstream_cache_dir : String?
   work_dir : String?
   out_dir : String
-  timeout_ms : Int
+  timeout_ms : Int32
   strict_unsafe_paths : Bool
   keep_work : Bool
   allow_drift_replace : Bool
@@ -50,13 +53,13 @@ pub(all) struct RunConfig {
 
 ///|
 pub(all) struct TrialOutcome {
-  exit_code : Int
+  exit_code : Int32
   passed : Bool
   stdout : String
   stderr : String
   signature : String
   legacy_signatures : Array[String]
-  target_zip_fetches : Int
+  target_zip_fetches : Int32
   served_sha256 : String
   infra_error : String
 }
@@ -68,11 +71,17 @@ pub fn detect_default_registry_cache() -> String? {
     None => ()
   }
   match @env.get_env_var("HOME") {
-    Some(h) => if !h.is_empty() { return Some(join_path(join_path(h, ".moon"), "registry")) }
+    Some(h) =>
+      if !h.is_empty() {
+        return Some(join_path(join_path(h, ".moon"), "registry"))
+      }
     None => ()
   }
   match @env.get_env_var("USERPROFILE") {
-    Some(up) => if !up.is_empty() { return Some(join_path(join_path(up, ".moon"), "registry")) }
+    Some(up) =>
+      if !up.is_empty() {
+        return Some(join_path(join_path(up, ".moon"), "registry"))
+      }
     None => ()
   }
   None
@@ -172,7 +181,7 @@ fn parse_deps_from_index_jsonl(jsonl : String) -> Array[String] {
     if line.is_empty() {
       continue
     }
-    match (try Some(@json.parse(line)) catch { _ => None }) {
+    match (Some(@json.parse(line)) catch { _ => None }) {
       Some(Object(obj)) =>
         match obj.get("deps") {
           Some(Object(deps)) =>
@@ -206,10 +215,12 @@ async fn prepare_registry_index(
 ) -> RegistryIndexSnapshot {
   let entries : Array[(String, String, String)] = []
   guard upstream_cache_dir is Some(root) else {
-    return { dependencies: entries, previous_target_index: None }
+    return { dependencies: entries, previous_target_index: None, }
   }
   let src = join_path(join_path(root, "index"), "user")
-  let previous = try Some(@fs.read_file(join_path(join_path(src, owner), pkg + ".index")).text()) catch {
+  let previous = Some(
+    @fs.read_file(join_path(join_path(src, owner), pkg + ".index")).text(),
+  ) catch {
     _ => None
   }
   let queue = read_consumer_imports(consumer_files)
@@ -223,7 +234,9 @@ async fn prepare_registry_index(
       continue
     }
     visited[name] = true
-    guard @core.split_module_name(name) is Ok((dep_owner, dep_pkg)) else { continue }
+    guard @core.split_module_name(name) is Ok((dep_owner, dep_pkg)) else {
+      continue
+    }
     let file = join_path(join_path(src, dep_owner), dep_pkg + ".index")
     let content = @fs.read_file(file).text() catch { _ => continue }
     entries.push((dep_owner, dep_pkg, content))
@@ -233,7 +246,7 @@ async fn prepare_registry_index(
       }
     }
   }
-  { dependencies: entries, previous_target_index: previous }
+  { dependencies: entries, previous_target_index: previous, }
 }
 
 ///|
@@ -244,7 +257,12 @@ async fn seed_transitive_indices(
   for entry in snapshot.dependencies {
     let owner = join_path(trial_index_user_dir, entry.0)
     @fs.mkdir(owner, recursive=true, allow_exist=true)
-    @fs.write_file(join_path(owner, entry.1 + ".index"), entry.2, create_mode=CreateOrTruncate, sync=NoSync)
+    @fs.write_file(
+      join_path(owner, entry.1 + ".index"),
+      entry.2,
+      create_mode=CreateOrTruncate,
+      sync=NoSync,
+    )
   }
 }
 
@@ -262,7 +280,7 @@ fn read_consumer_imports(consumer_files : Map[String, Bytes]) -> Array[String] {
 }
 
 ///|
-fn build_config_json(port : Int) -> String {
+fn build_config_json(port : Int32) -> String {
   let base = "http://127.0.0.1:" + port.to_string()
   let obj : Map[String, Json] = Map([
     ("api", Json::string(base)),
@@ -273,7 +291,9 @@ fn build_config_json(port : Int) -> String {
 }
 
 ///|
-fn isolated_workspace_env(overrides : Map[String, String]) -> (Map[String, String], Bool) {
+fn isolated_workspace_env(
+  overrides : Map[String, String],
+) -> (Map[String, String], Bool) {
   overrides["MOON_WORK"] = "off"
   if @env.get_env_var("MOON_NO_WORKSPACE") is None {
     return (overrides, true)
@@ -281,7 +301,11 @@ fn isolated_workspace_env(overrides : Map[String, String]) -> (Map[String, Strin
   // Inheriting both flags prints a deprecation warning into the full error fingerprint.
   let env : Map[String, String] = Map([])
   for key, value in @env.get_env_vars() {
-    let canonical = if @async.platform is Windows { key.to_upper() } else { key }
+    let canonical = if @async.platform is Windows {
+      key.to_upper()
+    } else {
+      key
+    }
     if canonical != "MOON_NO_WORKSPACE" && canonical != "MOON_WORK" {
       env[key] = value
     }
@@ -308,19 +332,25 @@ async fn compiled_dependency(
   }
   let build = join_path(consumer, "_build/" + target)
   for profile in ["debug", "release"] {
-    let root = join_path(build, profile + "/" + mode + "/.mooncakes/" + module_name)
+    let root = join_path(
+      build,
+      profile + "/" + mode + "/.mooncakes/" + module_name,
+    )
     let mut found = false
-    try {
-      @fs.walk(root, (dir, files) => {
+    @fs.walk(
+      root,
+      (dir, files) => {
         for file in files {
           if file.has_suffix(".mi") &&
-            @fs.kind(join_path(dir, file), follow_symlink=false) is @fs.FileKind::Regular {
+            @fs.kind(join_path(dir, file), follow_symlink=false)
+            is @fs.FileKind::Regular {
             found = true
             break
           }
         }
-      }, max_concurrency=1)
-    } catch {
+      },
+      max_concurrency=1,
+    ) catch {
       _ => continue
     }
     if found {
@@ -333,8 +363,8 @@ async fn compiled_dependency(
 ///|
 async fn run_isolated_trial(
   work_root : String,
-  trial_id : Int,
-  port : Int,
+  trial_id : Int32,
+  port : Int32,
   registry : LoopbackRegistry,
   manifest : @core.ModManifest,
   trial_zip_bytes : Bytes,
@@ -342,10 +372,10 @@ async fn run_isolated_trial(
   consumer : ScannedTree,
   consumer_cmd : String,
   index_snapshot : RegistryIndexSnapshot,
-  timeout_ms : Int,
+  timeout_ms : Int32,
   keep_work : Bool,
   target~ : String,
-  legacy_replay? : Bool = false,
+  legacy_replay~ : Bool = false,
 ) -> TrialOutcome {
   let (owner, pkg) = match @core.split_module_name(manifest.name) {
     Ok(pair) => pair
@@ -378,11 +408,9 @@ async fn run_isolated_trial(
         infra_error: "failed to create trial dir: " + e.to_string(),
       }
   }
-  defer {
-    if !keep_work {
-      @async.protect_from_cancel(() => safe_rmdir(trial_dir))
-    }
-  }
+  defer (if !keep_work {
+    @async.protect_from_cancel(() => safe_rmdir(trial_dir))
+  })
   let trial_moon_home = join_path(trial_dir, "moon_home")
   let trial_index_user = join_path(
     join_path(join_path(trial_moon_home, "registry"), "index"),
@@ -411,7 +439,12 @@ async fn run_isolated_trial(
   let target_idx_path = join_path(target_owner_dir, pkg + ".index")
   try {
     seed_transitive_indices(trial_index_user, index_snapshot)
-    @fs.write_file(target_idx_path, target_idx_content, create_mode=CreateOrTruncate, sync=NoSync)
+    @fs.write_file(
+      target_idx_path,
+      target_idx_content,
+      create_mode=CreateOrTruncate,
+      sync=NoSync,
+    )
   } catch {
     e =>
       return {
@@ -478,17 +511,19 @@ async fn run_isolated_trial(
   }
   registry.set_trial_zip(trial_zip_bytes, trial_zip_sha256)
   let base_url = "http://127.0.0.1:" + port.to_string()
-  let (extra_env, inherit_env) = isolated_workspace_env(Map([
-    ("MOON_HOME", trial_moon_home),
-    ("MOONCAKES_REGISTRY", base_url),
-    ("MOON_REGISTRY_API", "0"),
-    ("NO_PROXY", "127.0.0.1,localhost"),
-    ("no_proxy", "127.0.0.1,localhost"),
-    ("NO_COLOR", "1"),
-    ("TMPDIR", trial_tmp),
-    ("TMP", trial_tmp),
-    ("TEMP", trial_tmp),
-  ]))
+  let (extra_env, inherit_env) = isolated_workspace_env(
+    Map([
+      ("MOON_HOME", trial_moon_home),
+      ("MOONCAKES_REGISTRY", base_url),
+      ("MOON_REGISTRY_API", "0"),
+      ("NO_PROXY", "127.0.0.1,localhost"),
+      ("no_proxy", "127.0.0.1,localhost"),
+      ("NO_COLOR", "1"),
+      ("TMPDIR", trial_tmp),
+      ("TMP", trial_tmp),
+      ("TEMP", trial_tmp),
+    ]),
+  )
   let (prog, argv) : (String, Array[String]) = if has_unquoted_shell_ops(
       consumer_cmd,
     ) {
@@ -517,35 +552,33 @@ async fn run_isolated_trial(
     }
     (tokens[0], rest)
   }
-  let run_res = try
-    Ok(
-      @async.with_timeout(timeout_ms, async fn() {
-        @process.collect_output(
-          prog,
-          argv,
-          extra_env=extra_env,
-          inherit_env~,
-          cwd=trial_consumer,
-          no_console_window=true,
-        )
-      }),
-    )
-  catch {
+  let run_res = Ok(
+    @async.with_timeout(timeout_ms, async fn() {
+      @process.collect_output(
+        prog,
+        argv,
+        extra_env~,
+        inherit_env~,
+        cwd=trial_consumer,
+        no_console_window=true,
+      )
+    }),
+  ) catch {
     e => Err(e.to_string())
   }
   let fetches = registry.target_zip_fetches
   let served_sha = registry.last_served_sha256
   // Resolve real paths before cleanup so temp path normalization strips both logical and canonical paths
   let strip_paths : Array[String] = [trial_consumer, trial_moon_home, trial_dir]
-  match (try Some(@fs.realpath(trial_consumer)) catch { _ => None }) {
+  match (Some(@fs.realpath(trial_consumer)) catch { _ => None }) {
     Some(rp) => strip_paths.push(rp)
     None => ()
   }
-  match (try Some(@fs.realpath(trial_moon_home)) catch { _ => None }) {
+  match (Some(@fs.realpath(trial_moon_home)) catch { _ => None }) {
     Some(rp) => strip_paths.push(rp)
     None => ()
   }
-  match (try Some(@fs.realpath(trial_dir)) catch { _ => None }) {
+  match (Some(@fs.realpath(trial_dir)) catch { _ => None }) {
     Some(rp) => strip_paths.push(rp)
     None => ()
   }
@@ -567,7 +600,8 @@ async fn run_isolated_trial(
       let stderr = err_data.text() catch { _ => "" }
       let sig = @core.extract_error_signature(code, stdout, stderr, strip_paths)
       let mut infra_err = ""
-      if code != 0 && @async.platform is Windows &&
+      if code != 0 &&
+        @async.platform is Windows &&
         windows_build_path_failure(stderr, join_path(trial_consumer, "_build")) {
         infra_err = windows_build_path_message
       } else if !registry.upstream_error.is_empty() {
@@ -597,10 +631,15 @@ async fn run_isolated_trial(
           infra_err = reason
         }
       }
-      if code == 0 && infra_err.is_empty() && is_standard_moon_cmd(consumer_cmd) &&
+      if code == 0 &&
+        infra_err.is_empty() &&
+        is_standard_moon_cmd(consumer_cmd) &&
         !compiled_dependency(trial_consumer, target, argv[0], manifest.name) {
-        infra_err = "downloaded " + manifest.name + " but found no compiled dependency interface for " +
-          target + " in the isolated build; import the package in the selected consumer"
+        infra_err = "downloaded " +
+          manifest.name +
+          " but found no compiled dependency interface for " +
+          target +
+          " in the isolated build; import the package in the selected consumer"
       }
       {
         exit_code: code,
