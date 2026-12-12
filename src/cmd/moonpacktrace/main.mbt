@@ -123,9 +123,6 @@ async fn cmd_diff(args : Array[String]) -> Int32 {
   let mut i = 0
   while i < args.length() {
     let a = args[i]
-    if duplicate_option(seen, a) {
-      return 2
-    }
     if a == "--zip" && i + 1 < args.length() {
       zip_path = args[i + 1]
       i = i + 2
@@ -137,6 +134,9 @@ async fn cmd_diff(args : Array[String]) -> Int32 {
       i = i + 1
     } else {
       println("Error: unknown or incomplete argument: " + a)
+      return 2
+    }
+    if duplicate_option(seen, a) {
       return 2
     }
   }
@@ -279,9 +279,6 @@ async fn cmd_diagnose(args : Array[String], pack_gate~ : Bool = false) -> Int32 
   let mut i = 0
   while i < args.length() {
     let a = args[i]
-    if duplicate_option(seen, a) {
-      return 2
-    }
     if a == "--zip" && !pack_gate && i + 1 < args.length() {
       zip_path = args[i + 1]
       i = i + 2
@@ -387,6 +384,9 @@ async fn cmd_diagnose(args : Array[String], pack_gate~ : Bool = false) -> Int32 
       i = i + 1
     } else {
       println("Error: unknown or incomplete argument: " + a)
+      return 2
+    }
+    if duplicate_option(seen, a) {
       return 2
     }
   }
@@ -516,9 +516,6 @@ async fn cmd_replay(args : Array[String]) -> Int32 {
   let mut i = 0
   while i < args.length() {
     let a = args[i]
-    if duplicate_option(seen, a) {
-      return 2
-    }
     if a == "--report" && i + 1 < args.length() {
       report_path = args[i + 1]
       i = i + 2
@@ -566,6 +563,9 @@ async fn cmd_replay(args : Array[String]) -> Int32 {
       i = i + 1
     } else {
       println("Error: unknown or incomplete argument: " + a)
+      return 2
+    }
+    if duplicate_option(seen, a) {
       return 2
     }
   }
