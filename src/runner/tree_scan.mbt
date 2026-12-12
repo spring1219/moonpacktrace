@@ -89,6 +89,12 @@ async fn scan_dir_rec(
         continue
       }
     }
+    if for_package && norm != rel {
+      unsafe_paths.push(
+        "tree:" + rel + " (cannot preserve path in packaging snapshot)",
+      )
+      continue
+    }
     if files.contains(norm) || directories.contains(norm) {
       unsafe_paths.push("tree:" + rel + " (normalized path collision)")
       continue

@@ -15,7 +15,7 @@ fn print_help() -> Unit {
   println("")
   println("Usage:")
   println(
-    "  moonpacktrace diagnose --zip <zip> --tree <dir> --consumer <dir> --target <wasm-gc|native|js> [--target ...]",
+    "  moonpacktrace diagnose --zip <zip> --tree <dir> --consumer <dir> --target <wasm-gc|native|js|wasm> [--target ...]",
   )
   println(
     "                         [--mode <missing-only|missing-or-drifted>] [--strategy <ddmin|guided|adaptive>]",
@@ -34,7 +34,7 @@ fn print_help() -> Unit {
     "  moonpacktrace check-pack --tree <dir> --consumer <dir> --target <wasm-gc|native|js> [--target ...] --out <dir>",
   )
   println(
-    "                         accepts the same optional flags as diagnose",
+    "                         accepts the same optional flags as diagnose. Only --target may repeat. Comma lists must have no empty items.",
   )
   println(
     "  moonpacktrace replay   --report <report.json> [--repeat <K>] [--trust-report-cmd]",
@@ -51,7 +51,7 @@ fn print_help() -> Unit {
   println("")
   println("Exit codes:")
   println(
-    "  0  PACK_VERIFIED (check-pack) / RECOVERED (diagnose) / replay or diff OK",
+    "  0  PACK_VERIFIED (check-pack) / RECOVERED (diagnose) / replay of recovered targets or diff OK",
   )
   println("  10 ORIGINAL_ALREADY_PASSES")
   println("  11 FULL_BACKFILL_FAILED")
@@ -105,6 +105,16 @@ fn validate_target(t : String) -> Result[String, String] {
 }
 
 ///|
+fn duplicate_option(seen : Map[String, Bool], flag : String) -> Bool {
+  if flag != "--target" && seen.contains(flag) {
+    println("Error: duplicate option " + flag)
+    return true
+  }
+  seen[flag] = true
+  false
+}
+
+///|
 async fn cmd_diff(args : Array[String]) -> Int32 {
   let mut zip_path = ""
   let mut tree_path = ""
@@ -113,6 +123,9 @@ async fn cmd_diff(args : Array[String]) -> Int32 {
   let mut i = 0
   while i < args.length() {
     let a = args[i]
+    if duplicate_option(seen, a) {
+      return 2
+    }
     if a == "--zip" && i + 1 < args.length() {
       zip_path = args[i + 1]
       i = i + 2
@@ -126,11 +139,6 @@ async fn cmd_diff(args : Array[String]) -> Int32 {
       println("Error: unknown or incomplete argument: " + a)
       return 2
     }
-    if a != "--target" && seen.contains(a) {
-      println("Error: duplicate option " + a)
-      return 2
-    }
-    seen[a] = true
   }
   if zip_path.is_empty() || tree_path.is_empty() {
     println("Error: `diff` requires --zip <zip> and --tree <dir>")
@@ -271,6 +279,9 @@ async fn cmd_diagnose(args : Array[String], pack_gate~ : Bool = false) -> Int32 
   let mut i = 0
   while i < args.length() {
     let a = args[i]
+    if duplicate_option(seen, a) {
+      return 2
+    }
     if a == "--zip" && !pack_gate && i + 1 < args.length() {
       zip_path = args[i + 1]
       i = i + 2
@@ -288,7 +299,7 @@ async fn cmd_diagnose(args : Array[String], pack_gate~ : Bool = false) -> Int32 
           return 2
         }
         if pack_gate && t == "wasm" {
-          println("Error: check-pack supports wasm-gc, native, or js")
+          println("Error: check-pack --target supports wasm-gc, native, or js")
           return 2
         }
         match validate_target(t) {
@@ -378,11 +389,6 @@ async fn cmd_diagnose(args : Array[String], pack_gate~ : Bool = false) -> Int32 
       println("Error: unknown or incomplete argument: " + a)
       return 2
     }
-    if a != "--target" && seen.contains(a) {
-      println("Error: duplicate option " + a)
-      return 2
-    }
-    seen[a] = true
   }
   if (!pack_gate && zip_path.is_empty()) ||
     tree_path.is_empty() ||
@@ -510,6 +516,9 @@ async fn cmd_replay(args : Array[String]) -> Int32 {
   let mut i = 0
   while i < args.length() {
     let a = args[i]
+    if duplicate_option(seen, a) {
+      return 2
+    }
     if a == "--report" && i + 1 < args.length() {
       report_path = args[i + 1]
       i = i + 2
@@ -559,11 +568,6 @@ async fn cmd_replay(args : Array[String]) -> Int32 {
       println("Error: unknown or incomplete argument: " + a)
       return 2
     }
-    if a != "--target" && seen.contains(a) {
-      println("Error: duplicate option " + a)
-      return 2
-    }
-    seen[a] = true
   }
   if report_path.is_empty() {
     println("Error: `replay` requires --report <report.json>")

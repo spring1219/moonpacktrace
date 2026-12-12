@@ -242,9 +242,13 @@ async fn check_packed_snapshot(
     out_dir,
   }
   // Keep diagnostic candidates identical to diff/diagnose and replay.
-  let candidates = {
-    ..tree,
-    files: tree.files.filter((path, _) => !@core.is_noise_path(path)),
+  let candidates = if tree.noise_paths.is_empty() {
+    tree
+  } else {
+    {
+      ..tree,
+      files: tree.files.filter((path, _) => !@core.is_noise_path(path)),
+    }
   }
   match
     diagnose_archive(

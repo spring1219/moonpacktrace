@@ -60,6 +60,9 @@ jobs:
       - name: Build the Native release CLI
         run: moon build src/cmd/moonpacktrace --target native --release --deny-warn
 
+      - name: Compare direct packaging with the gate and check CLI input protection
+        run: python tests/release_audit.py
+
       - name: Smoke-test the release CLI across three targets
         env:
           MPT_REPLAY_EXPORT: ${{ runner.temp }}/mpt-replay

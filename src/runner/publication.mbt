@@ -20,7 +20,12 @@ async fn check_diagnosis_outputs(out_dir : String, zip_path : String) -> Unit {
   let input = @fs.realpath(zip_path)
   for name in ["report.json", "report.md"] {
     let dst = join_path(out_dir, name)
-    if @fs.exists(dst) && @fs.realpath(dst) == input {
+    if !@fs.exists(dst) {
+      continue
+    }
+    let resolved = @fs.realpath(dst)
+    if resolved == input ||
+      (@async.platform is Windows && resolved.to_lower() == input.to_lower()) {
       fail(
         "--zip conflicts with output " +
         name +
