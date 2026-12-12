@@ -27,13 +27,14 @@
 | --- | --- | --- |
 | `adaptive_focus` | 失败输出中的路径或符号命中部分候选 | 一次试完直接命中的候选。若失败，仍在完整候选上搜索。 |
 | `adaptive_bisect` | 搜索仍有未确定的文件 | 保留已找到的边界文件，对其余有序文件的前缀做二分。只用实际通过的结果缩减集合。 |
+| `adaptive_neighbor` | 连续发现相邻的边界文件 | 每次只撤销相邻一件。若下游仍通过，就接受缩减并恢复二分。失败记录可供最终逐件检查复用。 |
 | `adaptive_trim` | 二分结束，还有多件改动 | 逐件撤销。若更小集合通过，从头复核剩余改动。已试过的同一集合无需重复冷装。 |
 
 例如当前集合为 `[a,b,c,d]`，仅 `b` 与 `d` 共同存在时才能恢复。若 `[a,b]` 和 `[a,b,c]` 均失败，先保留 `d`。再分别检查 `[d]`、`[a,d]` 和 `[a,b,d]`，找到第二个边界 `b`。试验 `[b,d]` 通过后，仍需确认 `[b]` 和 `[d]` 各自失败。已知的 `[d]` 结果可复用。
 
 这些边界只在当时的组合内有效。四文件单测枚举了原包失败、全补通过时其余 14 个子集的所有 16,384 种确定性结果，覆盖加入文件后反而失败的情况。每次返回的集合都来自最后一次通过，且逐件撤销均有失败记录。这只保证对该用例不能再单独去掉一件，不保证全局最小。很多文件同时必需、线索错误或结果抖动时，不保证更快。
 
-## Linux 实测
+## Linux 实测（2026-12-11）
 
 Linux，Moon 0.1.20261207，`ceddae8` 的 Release 二进制，离线 Wasm GC 下游，每次诊断使用 `--repeat 1`。6 个场景各跑 3 种策略，每种 3 次，逐轮轮换先后顺序。单元格显示**成功次数 / 搜索次数中位数 / 冷装次数中位数 / 总耗时中位数（秒）**。总耗时包含启动、打包、编译、消费和报告输出。成功后额外进行独立复跑和撤回，预算耗尽时不执行这两步。
 
@@ -54,5 +55,39 @@ Linux，Moon 0.1.20261207，`ceddae8` 的 Release 二进制，离线 Wasm GC 下
 
 ```bash
 moon build src/cmd/moonpacktrace --target native --release --deny-warn
-python3 examples/strategy-benchmark/benchmark.py _build/native/release/build/cmd/moonpacktrace/moonpacktrace.exe --runs 3
+python3 examples/strategy-benchmark/benchmark.py _build/native/release/build/cmd/moonpacktrace/moonpacktrace.exe --runs 3 --case no-hints --case misleading --case low-budget --case budget-exhaustion --case declarations --case sparse
 ```
+
+## 密集缺件与真实归档复验（2026-12-12）
+
+当一批文件必须一起恢复时，逐个试验比反复二分更节省预算。新加的 `dense` 样本包含 16 个各自贡献 1 的初始化文件，消费端检查总和为 16。报错不提示路径。以下结果在 Linux、Moon 0.1.20261207、Wasm GC、离线上游、`--repeat 1` 下各运行一次。
+
+| 策略 | 预算 | 实际搜索 | 冷装 | 结果 |
+| --- | ---: | ---: | ---: | --- |
+| 上版 adaptive（`52186d1`） | 40 | 40 | 42 | 预算耗尽 |
+| 上版 adaptive（`52186d1`） | 100 | 64 | 68 | 恢复 |
+| ddmin | 40 | 40 | 42 | 预算耗尽 |
+| guided | 40 | 40 | 42 | 预算耗尽 |
+| 新版 adaptive | 40 | 23 | 27 | 恢复 |
+
+新旧成功结果的补包 SHA-256 均为 `e413716850696569b88e955e98bdcb825be587015cbca2736378c7bdabcb32f5`。脚本逐项检查 16 条撤销证据，确保每次失败只撤去被检查的那一件。此优化针对相邻边界，若必要文件间隔分布，可能出现额外的单件试验。
+
+```bash
+python3 examples/strategy-benchmark/benchmark.py _build/native/release/build/cmd/moonpacktrace/moonpacktrace.exe --case dense --runs 1
+```
+
+### 两个外部库
+
+- `moonbitlang/typst@0.1.2` 为真实历史缺件。按[已有样本](../HACKATHON_PROPOSAL.md)还原健康树，确认 0.1.3 与 0.1.2 共有成员只有 `moon.mod` 内容不同。用 0.1.2 的清单替换后，下游断言 17 种字体且首个字体为 337,132 字节。原包、对照包和 4 个传递依赖均已按注册表索引校验 SHA-256。每目标 1 次搜索、5 次冷装。Wasm GC 恢复 `fonts_wasm_gen.mbt`，Native 恢复 `fonts_gen.c`。新旧版本试验阶段、通过状态和每轮 ZIP 摘要一致。新版独立重放两版报告均通过。
+- `bobzhang/zip@0.1.4` 为受控试验。下游检查 `@zip.Archive::empty().is_empty()`。官方原包在两目标均直接通过，仅在副本去掉 `archive_util.mbt` 后，两个目标都恢复该文件，每目标 0 次搜索、4 次冷装。两目标重放通过，逐件撤销证据均指向整包撤回。
+
+### 大型生成源码的内存
+
+Typst 的 Wasm 字体源码为 13,558,283 字节。声明匹配直接在 UTF-8 字节视图间扫描 ASCII 单词，命中即停止。以 `52186d1` 为基线，在同一目录用 `--target wasm-gc,native --strategy adaptive --repeat 1 --upstream offline` 串行诊断。每 20 ms 读取 Linux 主进程的 `VmHWM`，不包含编译器和下游子进程。
+
+| 执行顺序 | 旧版峰值 KiB | 新版峰值 KiB | 旧版总耗时 | 新版总耗时 |
+| --- | ---: | ---: | ---: | ---: |
+| 新、旧 | 515356 | 395580 | 21.70 s | 25.52 s |
+| 旧、新 | 515468 | 395712 | 24.12 s | 24.11 s |
+
+两次主进程峰值均下降约 23.2%。第二轮主进程 CPU 时间约为 5.51 s 和 5.64 s。两轮不足以确认总耗时改善，第一轮新版慢 3.82 s。两轮都核对了所有试验阶段和 ZIP 摘要。
