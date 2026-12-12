@@ -1,35 +1,4 @@
 ///|
-/// Resolve existing ancestors before writing to a user-supplied directory.
-async fn resolve_output_dir(path : @path.Path) -> @path.Path {
-  @path.Path(@fs.realpath(path.to_string())) catch {
-    e => {
-      if @fs.exists(path.to_string()) {
-        raise e
-      }
-      let parent = path.dirname()
-      if parent == path {
-        raise e
-      }
-      resolve_output_dir(parent).join(@path.Path(path.basename().to_owned()))
-    }
-  }
-}
-
-///|
-async fn fresh_work_root(parent : String, prefix : String) -> String {
-  @fs.mkdir(parent, recursive=true, allow_exist=true)
-  let prefix = prefix + @env.now().to_string() + "-"
-  for index = 0; index < 32; index = index + 1 {
-    let candidate = join_path(parent, prefix + index.to_string())
-    @fs.mkdir(candidate, permission=0o700) catch {
-      e => if @fs.exists(candidate) { continue } else { raise e }
-    }
-    return candidate
-  }
-  fail("could not allocate a fresh workspace")
-}
-
-///|
 ///|
 async fn find_git_ancestors(tree_root_real : String) -> (String?, Array[String]) {
   let mut dir = @path.Path(tree_root_real)
@@ -179,41 +148,6 @@ async fn package_snapshot(
   } catch {
     e => Err("could not package isolated source snapshot: " + e.to_string())
   }
-}
-
-///|
-async fn resolve_run_dirs(
-  cfg : RunConfig,
-  tree : ScannedTree,
-  command : String,
-) -> Result[(String, String, String), (Int, String)] {
-  let (out_dir, work_parent, consumer) = try {
-    let out = resolve_output_dir(@path.Path(cfg.out_dir).resolve()).to_string()
-    let work = match cfg.work_dir {
-      Some(dir) => resolve_output_dir(@path.Path(dir).resolve()).to_string()
-      None => out
-    }
-    (out, work, @fs.realpath(cfg.consumer_path))
-  } catch {
-    e =>
-      return Err(
-        (2, "could not resolve " + command + " directories: " + e.to_string()),
-      )
-  }
-  let out_dir = strip_win_extended_prefix(out_dir)
-  let work_parent = strip_win_extended_prefix(work_parent)
-  for source in [tree.root_real, consumer] {
-    let source = strip_win_extended_prefix(source)
-    if @core.is_safe_tree_target(source, out_dir) ||
-      @core.is_safe_tree_target(source, work_parent) {
-      return Err(
-        (
-          2, command + " requires --out and --work-dir outside --tree and --consumer",
-        ),
-      )
-    }
-  }
-  Ok((out_dir, work_parent, consumer))
 }
 
 ///|
