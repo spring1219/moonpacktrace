@@ -13,7 +13,7 @@ MoonPackTrace（仓库：[spring1219/moonpacktrace](https://github.com/spring121
 - **纯 MoonBit Native 主导**：CLI、ZIP 解析/差集/ZIP STORE 确定性重打（基于 `bobzhang/zip`）、纯 MoonBit SHA-256、安全路径过滤、只读打包规则线索（`packaging_clues`）、候选集缩减搜索、进程内回环 HTTP 注册表（基于 `moonbitlang/async`）、隔离消费编排、JSON/Markdown 报告与独立 `replay` 复验全部由 MoonBit 实现（零 Python / Shell 主控胶水）。
 - **真实依赖语义**：每轮试验创建独立绝对路径 `MOON_HOME`、独立 `TEMP`/`TMP`/`TMPDIR` 与干净消费副本，强锁 `MOON_REGISTRY_API=0` 与 `NO_PROXY=127.0.0.1,localhost`，经 `127.0.0.1:0` 回环注册表真实下载目标 ZIP 并由 `moon` 工具链校验 SHA-256；支持传递依赖（同一诊断内只读索引快照与上游 ZIP 缓存，本地缓存优先、上游下载兜底）；显式计量目标包拉取次数，区分「基础设施/未实际消费目标包」与「用例失败」。
 - **发布门禁**：`check-pack` 调用真实 `moon package`，用独立下游消费刚生成的 ZIP。全目标稳定通过返回 `0`。原包缺陷经恢复和撤回复验后仍阻止发布，返回 `20` 并保留可重放报告。
-- **逐目标独立证据**：显式支持 `--target wasm-gc`、`--target native` 与 `--target js`（可重复或逗号分隔指定），同一目标只能声明一次。每个目标独立执行「原包稳定失败 → 全量回填通过 → 缩减搜索 → 独立复跑通过 → 撤回至原包重现去除临时路径后的同特征故障」。
+- **逐目标独立证据**：显式支持 `--target wasm-gc`、`--target native` 与 `--target js`（可重复或逗号分隔指定），同一目标只能声明一次。列表中空白项、连续逗号、首尾逗号均会被拒绝。仅 `--target` 可重复传入。每个目标独立执行「原包稳定失败 → 全量回填通过 → 缩减搜索 → 独立复跑通过 → 撤回至原包重现去除临时路径后的同特征故障」。
 - **只读打包规则线索（`packaging_clues`）**：对候选/恢复文件输出只读规则线索（旧清单 `include`、`exclude`、`source`，忽略规则、`moon.pkg` 的 `targets`、`pre-build`、`native-stub` 及目标后缀）。检测 `moon.work` 时显示警告，隔离试验禁用工作区依赖替换，配置规则提供 1-based `line`，后缀线索的 `line` 为 `null`。`remediation_hints` 列出可核查的打包配置与操作建议。
 - **可选引导搜索**：`--strategy guided` 使用打包线索、目标和原始错误中出现的路径或符号来重排候选。默认 `ddmin` 沿用字典序。各策略均受同一预算及复跑、撤回校验约束。实测中误导线索会增加冷安装，预算较小时也可能让 `guided` 无法收敛。见[策略对照](docs/december-validation.md)。
 - **自适应搜索（新）**：从当前源码构建后，在 `diagnose` 或 `check-pack` 加上 `--strategy adaptive`。适用于大量候选中只有少数文件影响下游的情况。可在报告中逐件核对撤去某个改动后的失败记录。已发布的 `v0.5.0` 不含此选项。
@@ -25,7 +25,13 @@ MoonPackTrace（仓库：[spring1219/moonpacktrace](https://github.com/spring121
 
 ## 构建与测试
 
+先按 [MoonBit 安装说明](https://docs.moonbitlang.com/en/latest/tutorial/setup.html) 安装工具链。以下命令从仓库根目录运行，验证环境使用 Moon 0.1.20261207。Linux 需要 C 编译器，Windows 需要 MSVC 和 Windows SDK，运行 JS 和演示需要 Node.js 22 或更新版本。首次构建先更新依赖索引，避免空缓存下找不到 `bobzhang/zip` 或 `moonbitlang/async`。
+
 ```bash
+# Bash。PowerShell 中先执行 $env:MOON_REGISTRY_API = '1'，再执行 moon update
+export MOON_REGISTRY_API=1
+moon update
+
 # 纯逻辑包双后端单测（无需系统 C 编译器也可在 wasm-gc 上运行）
 moon test src/core --target wasm-gc --deny-warn
 
@@ -39,7 +45,9 @@ moon build src/cmd/moonpacktrace --target native --release --deny-warn
 
 产物位于 `_build/native/release/build/cmd/moonpacktrace/moonpacktrace.exe`（Windows 与 Linux 均可用该路径或通过 `moon run --target native src/cmd/moonpacktrace -- ...` 调用）。
 
-Windows 的 Native 验证使用 MSVC 和 Windows SDK，Linux 使用系统 C 编译器。JS 的 `moon run` / `moon test` 需要 `node` 在 `PATH` 上，纯编译检查可用 `--consumer-cmd "moon check --target {target}"`。
+下文的 `moonpacktrace` 指该可执行文件。Linux 可执行 `install -Dm755 _build/native/release/build/cmd/moonpacktrace/moonpacktrace.exe "$HOME/.local/bin/moonpacktrace"`，再将 `$HOME/.local/bin` 加入 PATH 并用 `moonpacktrace --version` 核对。纯编译检查可用 `--consumer-cmd "moon check --target {target}"`。
+
+**消费测试的依赖索引**　若库或下游另有注册表依赖，隔离试验需要文件索引。请在首次运行前执行 `MOON_REGISTRY_API=0 moon update`（PowerShell 中先设置 `$env:MOON_REGISTRY_API = '0'`）。检查 `$MOON_HOME/registry/index/user`，或用 `--upstream-cache` 指向包含该索引的注册表根目录。API 模式下载的 ZIP 不能代替索引。离线运行还需要 `cache/<作者>/<模块>/<版本>.zip`。打包阶段遵循宿主配置。
 
 构建后运行 `node examples/cross-target-demo/demo.mjs`，可验证同一个 ZIP 在三个目标上的消费差异、诊断与发布门禁。示例不需要联网安装依赖。见[跨目标演示](examples/cross-target-demo/README.md)。
 
@@ -86,7 +94,7 @@ moonpacktrace diagnose \
 - `--timeout-ms <ms>`：单次试验超时毫秒数（默认 `120000`）。
 - `--github-annotations`：输出 GitHub Actions 的错误和警告注解，可用于 `diagnose` 与 `check-pack`。默认关闭。命令的退出码和报告仍按既有约定生成。
 
-`diagnose` 与 `check-pack` 的 `--out` 和 `--work-dir` 都应放在源树和消费端之外。诊断要求源树清单的模块名、版本与 ZIP 一致。若输出目录含有 `packed.zip`，请为诊断指定另一个目录，工具会拒绝覆盖该批次的报告。两条命令都会暂存结果，并在替换文件时独占 `.mpt-publish` 目录。发布失败时会尝试恢复旧文件。并行任务建议各用独立输出目录，命令结束后再读取结果。若进程被强制终止，先检查该目录中是否留有待恢复的备份。
+`diagnose` 与 `check-pack` 的 `--out` 和 `--work-dir` 都应放在源树和消费端之外。诊断要求源树清单的模块名、版本与 ZIP 一致。若输入 ZIP 与目标 `report.json` 或 `report.md` 指向同一文件，诊断拒绝写入。若输出目录含有 `packed.zip`，请为诊断指定另一个目录，工具会拒绝覆盖该批次的报告。两条命令都会暂存结果，并在替换文件时独占 `.mpt-publish` 目录。发布失败时会尝试恢复旧文件。并行任务建议各用独立输出目录，命令结束后再读取结果。若进程被强制终止，先检查该目录中是否留有待恢复的备份。
 
 #### 试用自适应搜索
 
@@ -113,6 +121,7 @@ moonpacktrace check-pack --tree path/to/source-tree --consumer path/to/consumer 
 
 `check-pack` 在独立副本执行 `moon package`，使用真实发布包做冷安装。`--out` 和 `--work-dir` 放在源树及消费端目录之外。与 `diagnose` 一样可指定消费命令、模式、预算、复跑次数及上游缓存。打包遵循本机 MoonBit 配置，`--upstream` 和 `--upstream-cache` 用于隔离消费阶段。
 
+- `check-pack` 遇到目录符号链接时会给出路径并退出 15，以免复制时将链接展开为真实子包。可将该目录改为实际源文件，或用 `diagnose` 检查已经生成的发布 ZIP。副本允许 Moon 处理 `node_modules`、`Thumbs.db` 和嵌套 `_build`，这些文件仍排除在诊断候选外。请用忽略规则排除不应分发的文件，发布时核对最终 ZIP 摘要。
 - `<out>/packed.zip` 是 `moon package` 的原始产物，`report.json` 的 `original_zip_sha256` 记录对应摘要。
 - JSON 的 `pack_status` 和 `pack_exit_code` 表示发布门禁结论。`PACK_VERIFIED`（`0`）要求所有目标经直接 Moon 命令验证、稳定通过、实际拉包并确认依赖参与编译。重复声明同一目标、消费命令中的 `--target` 缺失或重复、消费命令与声明目标不一致，以及无法验证目标的自定义脚本，均在打包前返回 `2`。`PACK_DEFECT_DIAGNOSED`（`20`）表示至少一个目标诊断出原包缺陷且所有失败目标都通过恢复与撤回验证。仍有目标失败时返回对应的现有错误码。
 - `20` 对应的报告可直接交给 `replay`。补包仅用于验证，门禁保留原始 `packed.zip` 以便检查。
@@ -132,6 +141,7 @@ moonpacktrace replay --report path/to/report-dir/report.json --repeat 2
 ```
 
 - `replay` 仅复验 `RECOVERED` 目标。含恢复目标时，JSON 顶层的 `replay_argv` 可作为独立参数数组使用，目标下的命令按本机 POSIX shell 或 Windows PowerShell 引用路径。重放会核对模块名、版本、模式及复跑次数。
+- 对格式 1.2 的报告，重放前检查目标退出码、可选的打包汇总、恢复路径唯一性、原包失败与复跑次数、撤回结果及试验日志。旧格式缺失日志时会提示。混合报告会标明 `partial replay`，即使重放成功也需查看原门禁退出码和每个跳过的目标。
 - 强校验输入 ZIP 的 `original_zip_sha256` 及重建补包的 `recovered_zip_sha256`，拒绝空恢复集及模式不一致报告（退出码 `2`）。
 - 默认按报告记载读取输入，相对路径从调用目录解析。搬迁文件后可按需传 `--zip`、`--tree`、`--consumer` 覆盖对应路径。原 ZIP 和重建补包仍须匹配报告摘要，消费端仍须重现原故障并通过恢复与撤回验证。临时路径分隔符在 Windows 和 Linux 上统一。旧版 Windows 报告仍按完整输出摘要比对。
 - 报告记录 `consumer_tree_sha256` 及相对路径、逐文件 SHA-256 与目录清单。快照排除 `_build`、`.mooncakes`、`.git` 等缓存和噪声。新 POSIX 报告也记录可执行文件清单。重放会核对报告实际记录的文件字节、目录和执行位；旧报告若未记录执行位，重放会注明。
