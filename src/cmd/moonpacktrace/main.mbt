@@ -7,9 +7,11 @@ fn print_help() -> Unit {
   )
   println("")
   println(
-    "SECURITY NOTICE: `diagnose` and `replay` execute consumer commands in isolated temp dirs.",
+    "SECURITY NOTICE: `check-pack`, `diagnose` and `replay` execute consumer commands in isolated temp dirs.",
   )
-  println("Only run trusted consumer code and trusted reports.")
+  println(
+    "check-pack also runs moon package and its build commands. Only use trusted sources, consumers and reports.",
+  )
   println("")
   println("Usage:")
   println(
@@ -43,12 +45,13 @@ fn print_help() -> Unit {
   println(
     "                         [--upstream <url|offline>] [--upstream-cache <dir>] [--work-dir <dir>]",
   )
+  println("                         [--timeout-ms <ms>]")
   println("  moonpacktrace diff     --zip <zip> --tree <dir> [--json]")
   println("  moonpacktrace --version | --help")
   println("")
   println("Exit codes:")
   println(
-    "  0  RECOVERED (all targets verified via repeat + rollback) / replay or diff OK",
+    "  0  PACK_VERIFIED (check-pack) / RECOVERED (diagnose) / replay or diff OK",
   )
   println("  10 ORIGINAL_ALREADY_PASSES")
   println("  11 FULL_BACKFILL_FAILED")
@@ -106,6 +109,7 @@ async fn cmd_diff(args : Array[String]) -> Int32 {
   let mut zip_path = ""
   let mut tree_path = ""
   let mut as_json = false
+  let seen : Map[String, Bool] = Map([])
   let mut i = 0
   while i < args.length() {
     let a = args[i]
@@ -122,6 +126,11 @@ async fn cmd_diff(args : Array[String]) -> Int32 {
       println("Error: unknown or incomplete argument: " + a)
       return 2
     }
+    if a != "--target" && seen.contains(a) {
+      println("Error: duplicate option " + a)
+      return 2
+    }
+    seen[a] = true
   }
   if zip_path.is_empty() || tree_path.is_empty() {
     println("Error: `diff` requires --zip <zip> and --tree <dir>")
@@ -258,6 +267,7 @@ async fn cmd_diagnose(args : Array[String], pack_gate~ : Bool = false) -> Int32 
   let mut allow_drift_replace = false
   let mut strategy : @runner.SearchStrategy = Ddmin
   let mut github_annotations = false
+  let seen : Map[String, Bool] = Map([])
   let mut i = 0
   while i < args.length() {
     let a = args[i]
@@ -273,17 +283,19 @@ async fn cmd_diagnose(args : Array[String], pack_gate~ : Bool = false) -> Int32 
     } else if a == "--target" && i + 1 < args.length() {
       for part in args[i + 1].split(",") {
         let t = part.trim().to_owned()
-        if !t.is_empty() {
-          if pack_gate && t == "wasm" {
-            println("Error: check-pack supports wasm-gc, native, or js")
+        if t.is_empty() {
+          println("Error: empty --target value or list item")
+          return 2
+        }
+        if pack_gate && t == "wasm" {
+          println("Error: check-pack supports wasm-gc, native, or js")
+          return 2
+        }
+        match validate_target(t) {
+          Ok(vt) => targets.push(vt)
+          Err(e) => {
+            println("Error: " + e)
             return 2
-          }
-          match validate_target(t) {
-            Ok(vt) => targets.push(vt)
-            Err(e) => {
-              println("Error: " + e)
-              return 2
-            }
           }
         }
       }
@@ -366,6 +378,11 @@ async fn cmd_diagnose(args : Array[String], pack_gate~ : Bool = false) -> Int32 
       println("Error: unknown or incomplete argument: " + a)
       return 2
     }
+    if a != "--target" && seen.contains(a) {
+      println("Error: duplicate option " + a)
+      return 2
+    }
+    seen[a] = true
   }
   if (!pack_gate && zip_path.is_empty()) ||
     tree_path.is_empty() ||
@@ -489,6 +506,7 @@ async fn cmd_replay(args : Array[String]) -> Int32 {
   let mut timeout_ms = 120000
   let mut trust_report_cmd = false
   let mut allow_consumer_change = false
+  let seen : Map[String, Bool] = Map([])
   let mut i = 0
   while i < args.length() {
     let a = args[i]
@@ -541,6 +559,11 @@ async fn cmd_replay(args : Array[String]) -> Int32 {
       println("Error: unknown or incomplete argument: " + a)
       return 2
     }
+    if a != "--target" && seen.contains(a) {
+      println("Error: duplicate option " + a)
+      return 2
+    }
+    seen[a] = true
   }
   if report_path.is_empty() {
     println("Error: `replay` requires --report <report.json>")

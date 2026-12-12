@@ -54,6 +54,23 @@ function addIgnoredDecoys(library, ignoreRules = '') {
   writeFileSync(join(library, '.moonignore'), `${ignoreRules}a_decoy_*.txt\n`)
 }
 
+const help = run(['--help'])
+assert.match(help, /check-pack also runs moon package/)
+assert.match(help, /PACK_VERIFIED/)
+assert.match(help, /replay +--report[^]*--timeout-ms/)
+const invalidOut = join(root, 'invalid arguments')
+const base = ['--tree', tree, '--consumer', consumer, '--out', invalidOut]
+for (const command of [['check-pack'], ['diagnose', '--zip', brokenZip]]) {
+  for (const targets of ['js,', ',js', 'js,,native', 'js,  ', '', '  ']) {
+    const flags = targets.trim() ? [] : ['--target', 'js']
+    assert.match(run([...command, ...base, ...flags, '--target', targets], 2), /empty --target/)
+  }
+  assert.match(run([...command, ...base, '--target', 'js', '--consumer-cmd', 'moon run . --target native', '--consumer-cmd', 'moon test --target js'], 2), /duplicate option --consumer-cmd/)
+}
+assert.match(run(['replay', '--report', 'a', '--report', 'b'], 2), /duplicate option --report/)
+assert.match(run(['diff', '--zip', 'a', '--zip', 'b'], 2), /duplicate option --zip/)
+assert(!existsSync(invalidOut))
+
 const diff = JSON.parse(run(['diff', '--zip', brokenZip, '--tree', tree, '--json']))
 assert(diff.missing_candidates.includes('range_wasm.mbt'))
 assert(diff.missing_candidates.includes('range_native.mbt'))
