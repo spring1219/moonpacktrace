@@ -8,6 +8,8 @@ MoonPackTrace（仓库：[spring1219/moonpacktrace](https://github.com/spring121
 
 ## 核心能力（当前源码）
 
+当前开发版标识为 `0.6.0-dev`。公开标签仍为 `v0.5.0`，使用下述新门禁规则时请从当前源码构建。
+
 - **纯 MoonBit Native 主导**：CLI、ZIP 解析/差集/ZIP STORE 确定性重打（基于 `bobzhang/zip`）、纯 MoonBit SHA-256、安全路径过滤、只读打包规则线索（`packaging_clues`）、候选集缩减搜索、进程内回环 HTTP 注册表（基于 `moonbitlang/async`）、隔离消费编排、JSON/Markdown 报告与独立 `replay` 复验全部由 MoonBit 实现（零 Python / Shell 主控胶水）。
 - **真实依赖语义**：每轮试验创建独立绝对路径 `MOON_HOME`、独立 `TEMP`/`TMP`/`TMPDIR` 与干净消费副本，强锁 `MOON_REGISTRY_API=0` 与 `NO_PROXY=127.0.0.1,localhost`，经 `127.0.0.1:0` 回环注册表真实下载目标 ZIP 并由 `moon` 工具链校验 SHA-256；支持传递依赖（同一诊断内只读索引快照与上游 ZIP 缓存，本地缓存优先、上游下载兜底）；显式计量目标包拉取次数，区分「基础设施/未实际消费目标包」与「用例失败」。
 - **发布门禁**：`check-pack` 调用真实 `moon package`，用独立下游消费刚生成的 ZIP。全目标稳定通过返回 `0`。原包缺陷经恢复和撤回复验后仍阻止发布，返回 `20` 并保留可重放报告。

@@ -58,4 +58,60 @@ jobs:
         run: moon build src/cmd/moonpacktrace --target native --release --deny-warn
 
       - name: Smoke-test the release CLI across three targets
+        env:
+          MPT_REPLAY_EXPORT: ${{ runner.temp }}/mpt-replay
         run: node examples/cross-target-demo/demo.mjs
+
+      - name: Export Windows replay inputs
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $evidence = Join-Path $env:RUNNER_TEMP "mpt-replay"
+          git rev-parse HEAD | Set-Content "$evidence/commit.txt"
+          moon version --all | Set-Content "$evidence/moon.txt"
+          node --version | Set-Content "$evidence/node.txt"
+          $env:VCToolsVersion | Set-Content "$evidence/msvc.txt"
+
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows'
+        with:
+          name: windows-replay-${{ github.sha }}
+          path: ${{ runner.temp }}/mpt-replay
+          include-hidden-files: true
+          if-no-files-found: error
+
+      - name: Verify the example as shipped in the module ZIP
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          moon package
+          python3 -m zipfile -e _build/publish/*.zip "$RUNNER_TEMP/mpt-dist"
+          node "$RUNNER_TEMP/mpt-dist/examples/cross-target-demo/demo.mjs" \
+            "$PWD/_build/native/release/build/cmd/moonpacktrace/moonpacktrace.exe"
+
+  replay-windows-on-linux:
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-replay-${{ github.sha }}
+          path: ${{ runner.temp }}/mpt-replay
+      - name: Install MoonBit
+        run: |
+          curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash
+          echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
+      - name: Replay the original Windows report with the same revision
+        run: |
+          evidence="$RUNNER_TEMP/mpt-replay"
+          test "$(cat "$evidence/commit.txt" | tr -d '\r')" = "$(git rev-parse HEAD)"
+          cat "$evidence"/{moon,node,msvc}.txt
+          moon version --all
+          moon update
+          moon build src/cmd/moonpacktrace --target native --release --deny-warn
+          cli="$PWD/_build/native/release/build/cmd/moonpacktrace/moonpacktrace.exe"
+          cd "$evidence"
+          sha256sum packed.zip report.json
+          "$cli" replay --report report.json --zip packed.zip --tree library \
+            --consumer consumer --upstream offline

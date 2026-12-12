@@ -9,7 +9,23 @@ import { fileURLToPath } from 'node:url'
 const example = fileURLToPath(new URL('.', import.meta.url))
 const executable = resolve(process.argv[2] ?? '_build/native/release/build/cmd/moonpacktrace/moonpacktrace.exe')
 const root = mkdtempSync(join(tmpdir(), 'moonpacktrace demo '))
-const tree = join(example, 'library')
+// The enclosing distribution honors the fixture's own .moonignore. Rebuild
+// the intentionally omitted inputs in a disposable copy for both layouts.
+const tree = join(root, 'source library')
+cpSync(join(example, 'library'), tree, { recursive: true })
+const fixtureFiles = [
+  ['.moonignore', 'range_wasm.mbt\nrange_native.mbt\n'],
+  ['range_wasm.mbt', 'fn wasm_range() -> Int { 40 }\n'],
+  ['range_native.mbt', 'fn native_range() -> Int { 40 }\n'],
+]
+for (const [name, source] of fixtureFiles) {
+  const path = join(tree, name)
+  if (existsSync(path)) {
+    assert.equal(readFileSync(path, 'utf8').replaceAll('\r\n', '\n'), source)
+  } else {
+    writeFileSync(path, source)
+  }
+}
 const brokenZip = join(example, 'omitted-ranges.zip')
 const consumer = join(example, 'consumer')
 const consumerOptions = [
@@ -59,7 +75,9 @@ assert.deepEqual(diagnostic.targets.slice(0, 2).map(t => t.recovered_files), [
   ['range_wasm.mbt'], ['range_native.mbt'],
 ])
 assert(diagnostic.targets.slice(0, 2).every(t => t.rollback_verified))
-assert.match(run(['replay', '--report', join(diagnosed, 'report.json'), '--upstream', 'offline']), /REPLAY PASS/)
+assert.deepEqual(diagnostic.replay_argv.slice(0, 3), ['moonpacktrace', 'replay', '--report'])
+assert.equal(resolve(diagnostic.replay_argv[3]), join(diagnosed, 'report.json'))
+assert.match(run([...diagnostic.replay_argv.slice(1), '--upstream', 'offline']), /REPLAY PASS/)
 console.log('diagnose/replay: each failing backend recovered its own file; JS passed on the original ZIP')
 
 const before = readdirSync(tree).sort()
@@ -120,6 +138,9 @@ const replay = run([
 ], 0, moved)
 assert.match(replay, /REPLAY PASS/)
 assert.match(replay, /consumer_binding: matched/)
+if (process.env.MPT_REPLAY_EXPORT) {
+  cpSync(moved, process.env.MPT_REPLAY_EXPORT, { recursive: true, force: false, errorOnExist: true })
+}
 console.log('check-pack: blocked the defective ZIP (20) and replayed it from relocated inputs')
 
 const healthy = join(root, 'healthy library')
@@ -133,6 +154,8 @@ assert.doesNotMatch(healthyOutput, /^::(?:warning|error)/m)
 const verifiedReport = loadJson(join(verified, 'report.json'))
 assert.equal(verifiedReport.pack_status, 'PACK_VERIFIED')
 assert.equal(verifiedReport.pack_exit_code, 0)
+assert.equal(verifiedReport.replay_argv, undefined)
+assert(verifiedReport.targets.every(t => t.repro_commands.length === 0))
 assert.equal(verifiedReport.packaging_clues.filter(clue => clue.path.startsWith('a_decoy_')).length, 6)
 assert.deepEqual(verifiedReport.remediation_hints, [])
 assert.doesNotMatch(readFileSync(join(verified, 'report.md'), 'utf8'), /Suggested Packaging Checks/)
