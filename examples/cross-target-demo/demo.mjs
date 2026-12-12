@@ -145,6 +145,21 @@ assert.equal(blockedReport.original_zip_sha256, createHash('sha256').update(read
 assert(blockedReport.targets.every(t => t.trial_log.every(trial => trial.target_zip_fetches > 0)))
 assert.deepEqual(readdirSync(tree).sort(), before)
 
+const inconsistent = join(root, 'edited.json')
+for (const [edit, reason] of [
+  [r => { r.pack_status = 'PACK_VERIFIED'; r.pack_exit_code = 0 }, /pack_status/],
+  [r => { r.targets[0].exit_code = 11 }, /exit_code/],
+  [r => { r.targets[0].rollback_verified = false }, /rollback_verified/],
+  [r => { r.targets[0].recovered_files.push(r.targets[0].recovered_files[0]) }, /duplicate recovery path/],
+  [r => { r.targets[0].trial_log = [] }, /trial_log/],
+  [r => { r.targets[0].trial_log.at(-1).passed = true }, /trial_log/],
+]) {
+  const edited = structuredClone(blockedReport)
+  edit(edited)
+  writeFileSync(inconsistent, JSON.stringify(edited))
+  assert.match(run(['replay', '--report', inconsistent, '--upstream', 'offline'], 2), reason)
+}
+
 const moved = join(root, 'relocated inputs')
 cpSync(blocked, moved, { recursive: true })
 cpSync(defective, join(moved, 'library'), { recursive: true })
@@ -155,6 +170,7 @@ const replay = run([
 ], 0, moved)
 assert.match(replay, /REPLAY PASS/)
 assert.match(replay, /consumer_binding: matched/)
+assert.match(replay, /partial replay/)
 if (process.env.MPT_REPLAY_EXPORT) {
   cpSync(moved, process.env.MPT_REPLAY_EXPORT, { recursive: true, force: false, errorOnExist: true })
 }

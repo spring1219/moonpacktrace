@@ -614,6 +614,10 @@ pub fn parse_report_json(text : String) -> Result[DiagnosisReport, String] {
       Some(s) => s
       None => return Err("unknown target status: " + status_str)
     }
+    if schema_version == "1.2" &&
+      req_int(tobj, "exit_code") != Ok(status.exit_code()) {
+      return Err("target exit_code contradicts status: " + target)
+    }
     let detail = match req_str(tobj, "detail") {
       Ok(v) => v
       Err(e) => return Err(e)
@@ -696,7 +700,7 @@ pub fn parse_report_json(text : String) -> Result[DiagnosisReport, String] {
       trial_log,
     })
   }
-  Ok({
+  let report : DiagnosisReport = {
     schema_version,
     tool_version,
     diagnosis_mode,
@@ -719,7 +723,16 @@ pub fn parse_report_json(text : String) -> Result[DiagnosisReport, String] {
     packaging_clues,
     remediation_hints,
     targets,
-  })
+  }
+  if schema_version == "1.2" &&
+    (obj.contains("pack_status") || obj.contains("pack_exit_code")) {
+    let (code, status) = report.pack_gate_result()
+    if req_int(obj, "pack_exit_code") != Ok(code) ||
+      req_str(obj, "pack_status") != Ok(status) {
+      return Err("pack_status or pack_exit_code contradicts target results")
+    }
+  }
+  Ok(report)
 }
 
 ///|

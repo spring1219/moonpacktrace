@@ -58,6 +58,87 @@ fn replay_trial_summary(trial : TrialOutcome, paths : Array[String]) -> String {
 }
 
 ///|
+// Historical evidence must agree with the recovery being replayed. Reports
+// predating schema 1.2 can lack logs, so keep their live verification path.
+fn check_recovery_history(
+  report : @core.DiagnosisReport,
+  t : @core.TargetReport,
+) -> String? {
+  if !t.rollback_verified {
+    return Some("RECOVERED requires rollback_verified")
+  }
+  let changes : Map[String, Bool] = Map([])
+  for paths in [t.recovered_files, t.replaced_drifted_files] {
+    for path in paths {
+      if changes.contains(path) {
+        return Some("duplicate recovery path: " + path)
+      }
+      changes[path] = true
+    }
+  }
+  if report.schema_version != "1.2" {
+    return None
+  }
+  let log = t.trial_log
+  if log.length() != t.cold_installs ||
+    log.is_empty() ||
+    log[log.length() - 1].phase != "rollback" {
+    return Some("incomplete recovery trial_log")
+  }
+  let mut baselines = 0
+  let mut passes = 0
+  for i, trial in log {
+    if trial.target_zip_fetches <= 0 || !trial.infra_error.is_empty() {
+      return Some("missing consumption evidence in trial_log")
+    }
+    match trial.phase {
+      "original_baseline" | "rollback" => {
+        if trial.zip_sha256 != report.original_zip_sha256 {
+          return Some("original SHA-256 mismatch in trial_log")
+        }
+        if trial.passed ||
+          !trial.added_files.is_empty() ||
+          !@core.rollback_matches(
+            t.original_exit_code,
+            t.original_error_signature,
+            trial.exit_code,
+            trial.signature_preview,
+          ) {
+          return Some("failure evidence contradicts trial_log")
+        }
+        if trial.phase == "original_baseline" {
+          if i != baselines {
+            return Some("out-of-order original_baseline")
+          }
+          baselines += 1
+        } else if i != log.length() - 1 {
+          return Some("unexpected rollback in trial_log")
+        }
+      }
+      "reverify" => {
+        let files : Map[String, Bool] = Map([])
+        for path in trial.added_files {
+          files[path] = true
+        }
+        if !trial.passed ||
+          trial.exit_code != 0 ||
+          trial.zip_sha256 != t.recovered_zip_sha256 ||
+          files != changes ||
+          files.length() != trial.added_files.length() {
+          return Some("recovery evidence contradicts trial_log")
+        }
+        passes += 1
+      }
+      _ => ()
+    }
+  }
+  if baselines != report.repeat || passes != report.repeat {
+    return Some("repeat contradicts trial_log")
+  }
+  None
+}
+
+///|
 pub async fn run_replay(
   report_path : String,
   repeat_override : Int32?,
@@ -86,6 +167,9 @@ pub async fn run_replay(
   for t in report.targets {
     if t.status != @core.TargetStatus::Recovered {
       continue
+    }
+    if check_recovery_history(report, t) is Some(reason) {
+      return (2, "replay rejected: " + t.target + ": " + reason)
     }
     match validate_consumer_command(t.consumer_cmd, t.target) {
       Err(e) => return (2, "replay rejected: " + e)
@@ -229,6 +313,16 @@ pub async fn run_replay(
   )
   let mut all_ok = true
   let details : Array[String] = []
+  if report.targets.any(t => t.status != @core.TargetStatus::Recovered) {
+    details.push(
+      "partial replay: only RECOVERED targets are checked; this result does not authorize publication",
+    )
+  }
+  if report.targets.any(t => {
+      t.status == @core.TargetStatus::Recovered && t.trial_log.is_empty()
+    }) {
+    details.push("legacy report: recovery trial history unavailable")
+  }
   let redact_paths = [consumer.root_real, tree.root_real, work_root]
   for path in [zip_path, report_path] {
     if @path.Path(path).is_absolute() {
