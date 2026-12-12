@@ -43,6 +43,8 @@ Windows 的 Native 验证使用 MSVC 和 Windows SDK，Linux 使用系统 C 编�
 
 构建后运行 `node examples/cross-target-demo/demo.mjs`，可验证同一个 ZIP 在三个目标上的消费差异、诊断与发布门禁。示例不需要联网安装依赖。见[跨目标演示](examples/cross-target-demo/README.md)。
 
+固定版本的公开发行包验证可使用[生态对照脚本](examples/ecosystem-audit/README.md)。它分别记录原包消费、单文件删件、恢复与搬迁重放，并保留一个编译兼容性负例。
+
 ## CLI 用法
 
 ### 1. 只读差集、规则线索与安全预检（`diff`）

@@ -1,0 +1,74 @@
+{
+  "decimal": {
+    "body": "if (try! @lib.Decimal::parse(\"42\")) != @lib.Decimal::from_int(42) { abort(\"decimal\") }",
+    "module": "moonbit-community/decimal",
+    "omit": "src/parse.mbt",
+    "package": "moonbit-community/decimal",
+    "sha256": "67184100d9166c702278ed937ff55593096f7e2267ea482e46b0602c643cc45f",
+    "version": "0.1.0"
+  },
+  "flate": {
+    "body": "if @lib.crc32(b\"123456789\") != 0xcbf43926U { abort(\"CRC-32\") }",
+    "module": "moonbit-community/flate",
+    "omit": "checksum/crc32.mbt",
+    "package": "moonbit-community/flate/checksum",
+    "sha256": "99f46728b33a87357051a1d1525a1dbac409beb22c2a02f27d273263de7f0a9d",
+    "version": "0.11.0"
+  },
+  "fuzzy_match": {
+    "body": "if !@lib.is_match(pattern=\"mpt\", text=\"moonpacktrace\") || @lib.is_match(pattern=\"zx\", text=\"moon\") { abort(\"fuzzy match\") }",
+    "module": "moonbit-community/fuzzy_match",
+    "omit": "src/fuzzy_match.mbt",
+    "package": "moonbit-community/fuzzy_match",
+    "sha256": "d621a904c0539d06d1766edb54dc12aec20ea977ea7ae4290ea86ae6e877eac3",
+    "version": "0.2.6"
+  },
+  "ini": {
+    "body": "let ini = try! @lib.parse(\"answer=42\")\n  if ini.get(\"answer\") != Some(\"42\") { abort(\"ini\") }",
+    "expected_error": "[4139]",
+    "module": "moonbit-community/ini",
+    "package": "moonbit-community/ini",
+    "sha256": "eec86b35c777d03e88eccbfcbb4ab0f50c2f4e7b544b223d34d4856743033706",
+    "version": "0.2.3"
+  },
+  "quickcheck": {
+    "body": "try! @lib.quick_check_fn(fn(x : Int) { x + 0 == x }, seed=42UL, max_success=5)",
+    "module": "moonbitlang/quickcheck",
+    "omit": "src/driver.mbt",
+    "package": "moonbitlang/quickcheck",
+    "sha256": "52c1c99ebd5ff9645f579758532b68a624043f3a575bfc6e6491e1d57af392a1",
+    "version": "0.15.2"
+  },
+  "regexp": {
+    "body": "let re = try! @lib.compile(\"^a+b$\")\n  if !re.execute(\"aaab\").matched() || re.execute(\"abc\").matched() { abort(\"regexp\") }",
+    "module": "moonbitlang/regexp",
+    "omit": "top.mbt",
+    "package": "moonbitlang/regexp",
+    "sha256": "533f0af3129ccbdb43900cd1f59d9bbb54284e0f08c410c8cf864051161958cc",
+    "version": "0.3.7"
+  },
+  "toml": {
+    "body": "let doc = try! @lib.parse(\"answer = 42\")\n  if !doc.validate() || doc == (try! @lib.parse(\"answer = 41\")) { abort(\"toml\") }",
+    "module": "moonbit-community/toml",
+    "omit": "parser.mbt",
+    "package": "moonbit-community/toml",
+    "sha256": "951595732c1fa62bcb9e1197e26ebd11dee597240dcefe8ed179c5356f8e0a96",
+    "version": "0.5.2"
+  },
+  "x": {
+    "body": "if @lib.encode(b\"Moon\") != \"TW9vbg==\" { abort(\"base64\") }",
+    "module": "moonbitlang/x",
+    "omit": "codec/base64/base64.mbt",
+    "package": "moonbitlang/x/codec/base64",
+    "sha256": "c587149c3724b97f059dbeabd711adf6c829d7a90ad7306d3f41946c0d6550ac",
+    "version": "0.5.10"
+  },
+  "zip": {
+    "body": "if !@lib.Archive::empty().is_empty() { abort(\"zip\") }",
+    "module": "bobzhang/zip",
+    "omit": "archive_util.mbt",
+    "package": "bobzhang/zip",
+    "sha256": "4f11182d1a223c8a1598298666803b255f47a826a148e45131bcf6767b228814",
+    "version": "0.1.5"
+  }
+}
