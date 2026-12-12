@@ -609,17 +609,25 @@ async fn run_isolated_trial(
       } else if fetches <= 0 &&
         code != 0 &&
         stderr.contains("Failed to resolve the module dependency graph") {
-        let location = registry.upstream_cache_dir.unwrap_or("<registry>")
+        let root = registry.upstream_cache_dir.unwrap_or("<registry>")
+        let mut location = join_path(root, "index/user")
         let mut reason = "Failed to resolve the module dependency graph"
         for line in stderr.split("\n") {
           if line.contains("Failed to resolve registry dependency") {
             reason = line.trim().to_owned()
+            // Moon names the dependency that actually failed resolution.
+            // Other versions in the index may reference unused modules.
+            let parts = reason.split("`").collect()
+            if parts.length() >= 3 &&
+              @core.split_module_name(parts[1].to_owned()) is Ok((owner, pkg)) {
+              location = join_path(join_path(location, owner), pkg + ".index")
+            }
             break
           }
         }
         infra_err = reason +
-          ". Check the file index under " +
-          join_path(location, "index/user") +
+          ". Check the file index at " +
+          location +
           " (run MOON_REGISTRY_API=0 moon update or point --upstream-cache at a registry with an index). ZIP downloads alone cannot resolve dependencies."
       } else if fetches <= 0 {
         infra_err = "target package " +

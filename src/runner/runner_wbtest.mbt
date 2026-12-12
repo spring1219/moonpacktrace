@@ -703,7 +703,7 @@ async test "acceptance 9: transitive dependency served via local upstream-cache"
   @fs.rename(index, saved)
   let missing_index = run_diagnose(cfg).unwrap().targets[0]
   assert_eq(missing_index.status, @core.TargetStatus::InfraError)
-  assert_true(missing_index.detail.contains("demo/dep"))
+  assert_true(missing_index.detail.contains("index/user/demo/dep.index"))
   assert_true(missing_index.detail.contains("MOON_REGISTRY_API=0"))
   assert_false(missing_index.detail.contains("was NOT fetched"))
   @fs.rename(saved, index)
@@ -1677,6 +1677,21 @@ async test "acceptance 19: replay binds consumer bytes, rejects target edits, an
   )
   assert_eq(legacy, 0)
   assert_true(legacy_msg.contains("consumer_binding: unbound"))
+  let no_history = { ..old, targets: [{ ..recovered, trial_log: [], }], }
+  write_text(legacy_path, no_history.to_json_string())
+  let (legacy_code, warning) = run_replay(
+    legacy_path,
+    Some(1),
+    "offline",
+    None,
+    None,
+    120000,
+    consumer_override=moved,
+  )
+  assert_eq(legacy_code, 0)
+  assert_true(
+    warning.contains("legacy report: recovery trial history unavailable"),
+  )
   let bogus_schema_path = join_path(out, "bogus-schema.json")
   write_text(
     bogus_schema_path,

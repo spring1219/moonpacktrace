@@ -76,8 +76,24 @@ fn check_recovery_history(
       changes[path] = true
     }
   }
+  if changes.is_empty() {
+    return Some("RECOVERED has no recovery paths")
+  }
+  if !t.replaced_drifted_files.is_empty() &&
+    report.diagnosis_mode != "missing-or-drifted" {
+    return Some(
+      "report contains replaced_drifted_files under diagnosis_mode=" +
+      report.diagnosis_mode,
+    )
+  }
   if report.schema_version != "1.2" {
     return None
+  }
+  if !t.recovered_files.all(path => report.missing_candidates.contains(path)) ||
+    !t.replaced_drifted_files.all(path => {
+      report.content_drifted_paths.contains(path)
+    }) {
+    return Some("recovery paths contradict the reported candidates")
   }
   let log = t.trial_log
   if log.length() != t.cold_installs ||
@@ -86,10 +102,15 @@ fn check_recovery_history(
     return Some("incomplete recovery trial_log")
   }
   let mut baselines = 0
+  let mut backfills = 0
+  let mut probes = 0
   let mut passes = 0
   for i, trial in log {
     if trial.target_zip_fetches <= 0 || !trial.infra_error.is_empty() {
       return Some("missing consumption evidence in trial_log")
+    }
+    if trial.passed != (trial.exit_code == 0) {
+      return Some("exit code contradicts trial_log result")
     }
     match trial.phase {
       "original_baseline" | "rollback" => {
@@ -115,6 +136,22 @@ fn check_recovery_history(
           return Some("unexpected rollback in trial_log")
         }
       }
+      "full_backfill" => {
+        if i != baselines + backfills || !trial.passed {
+          return Some("invalid full_backfill in trial_log")
+        }
+        backfills += 1
+      }
+      "ddmin_probe"
+      | "adaptive_focus"
+      | "adaptive_bisect"
+      | "adaptive_neighbor"
+      | "adaptive_trim" => {
+        if backfills != report.repeat || passes != 0 {
+          return Some("out-of-order search probe in trial_log")
+        }
+        probes += 1
+      }
       "reverify" => {
         let files : Map[String, Bool] = Map([])
         for path in trial.added_files {
@@ -129,11 +166,55 @@ fn check_recovery_history(
         }
         passes += 1
       }
-      _ => ()
+      _ => return Some("unknown phase in trial_log: " + trial.phase)
     }
   }
-  if baselines != report.repeat || passes != report.repeat {
+  if baselines != report.repeat ||
+    backfills != report.repeat ||
+    passes != report.repeat {
     return Some("repeat contradicts trial_log")
+  }
+  if probes != t.trials_used || probes > report.budget {
+    return Some("search budget or trial count contradicts trial_log")
+  }
+  None
+}
+
+///|
+// A skipped target can still affect the gate verdict. Check its recorded
+// evidence without launching a consumer that the user did not ask to replay.
+fn check_skipped_history(
+  report : @core.DiagnosisReport,
+  t : @core.TargetReport,
+) -> String? {
+  if report.schema_version != "1.2" {
+    return None
+  }
+  if t.rollback_verified ||
+    !t.recovered_files.is_empty() ||
+    !t.replaced_drifted_files.is_empty() ||
+    !t.recovered_zip_sha256.is_empty() {
+    return Some("recovery fields contradict " + t.status.as_str())
+  }
+  if t.trial_log.length() != t.cold_installs {
+    return Some("cold_installs contradicts trial_log")
+  }
+  if t.status == @core.TargetStatus::OriginalAlreadyPasses &&
+    (
+      t.original_exit_code != 0 ||
+      t.trials_used != 0 ||
+      t.cold_installs != report.repeat ||
+      !t.trial_log.all(trial => {
+        trial.phase == "original_baseline" &&
+        trial.zip_sha256 == report.original_zip_sha256 &&
+        trial.added_files.is_empty() &&
+        trial.passed &&
+        trial.exit_code == 0 &&
+        trial.target_zip_fetches > 0 &&
+        trial.infra_error.is_empty()
+      })
+    ) {
+    return Some("ORIGINAL_ALREADY_PASSES contradicts trial_log")
   }
   None
 }
@@ -166,6 +247,9 @@ pub async fn run_replay(
   }
   for t in report.targets {
     if t.status != @core.TargetStatus::Recovered {
+      if check_skipped_history(report, t) is Some(reason) {
+        return (2, "replay rejected: " + t.target + ": " + reason)
+      }
       continue
     }
     if check_recovery_history(report, t) is Some(reason) {
@@ -368,25 +452,6 @@ pub async fn run_replay(
           details.push(
             t.target + ": consumer target is unverified for this custom command",
           )
-        }
-        if t.recovered_files.is_empty() && t.replaced_drifted_files.is_empty() {
-          all_ok = false
-          details.push(
-            t.target +
-            ": FAIL (recorded status RECOVERED has empty recovered_files and replaced_drifted_files)",
-          )
-          continue
-        }
-        if !t.replaced_drifted_files.is_empty() &&
-          report.diagnosis_mode != "missing-or-drifted" {
-          all_ok = false
-          details.push(
-            t.target +
-            ": FAIL (report contains replaced_drifted_files under diagnosis_mode=" +
-            report.diagnosis_mode +
-            ")",
-          )
-          continue
         }
         let missing_pairs = match
           collect_file_pairs(tree.files, t.recovered_files) {

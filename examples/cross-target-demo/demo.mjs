@@ -148,7 +148,13 @@ assert.deepEqual(readdirSync(tree).sort(), before)
 const inconsistent = join(root, 'edited.json')
 for (const [edit, reason] of [
   [r => { r.pack_status = 'PACK_VERIFIED'; r.pack_exit_code = 0 }, /pack_status/],
+  [r => { delete r.pack_exit_code }, /pack_exit_code/],
   [r => { r.targets[0].exit_code = 11 }, /exit_code/],
+  [r => { r.targets[0].trials_used++ }, /trial_log/],
+  [r => { r.targets[0].trial_log.find(t => t.phase === 'full_backfill').phase = 'other' }, /trial_log/],
+  [r => { r.targets[0].trial_log.at(-2).zip_sha256 = r.original_zip_sha256 }, /trial_log/],
+  [r => { r.targets[2].trial_log[0].passed = false }, /ORIGINAL_ALREADY_PASSES/],
+  [r => { r.targets[2].rollback_verified = true }, /recovery fields/],
   [r => { r.targets[0].rollback_verified = false }, /rollback_verified/],
   [r => { r.targets[0].recovered_files.push(r.targets[0].recovered_files[0]) }, /duplicate recovery path/],
   [r => { r.targets[0].trial_log = [] }, /trial_log/],
