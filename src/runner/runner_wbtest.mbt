@@ -1466,6 +1466,22 @@ async test "acceptance 19: replay binds consumer bytes, rejects target edits, an
   assert_eq(report.targets[0].repro_commands, [
     "moonpacktrace replay --report '" + join_path(out, "report.json") + "'",
   ])
+  let collision = join_path(root, "collision")
+  @fs.mkdir(collision)
+  for file in ["report.json", "report.md"] {
+    let input = join_path(collision, file)
+    write_bytes(input, bytes)
+    let bad = { ..cfg, zip_path: input, out_dir: join_path(collision, "."), }
+    assert_true(
+      run_diagnose_with_code(bad) is Err((2, e)) && e.contains("conflicts"),
+    )
+    assert_true(
+      write_report_outputs(collision, { ..report, zip_path: input, }) is Err(e) &&
+      e.contains("conflicts"),
+    )
+    assert_true(@fs.read_file(input).binary() == bytes)
+    assert_false(@fs.exists(join_path(collision, ".mpt-publish")))
+  }
   let mixed = join_path(root, "mixed")
   @fs.mkdir(mixed)
   write_text(join_path(mixed, "packed.zip"), "old archive")

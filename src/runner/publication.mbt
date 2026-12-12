@@ -11,11 +11,31 @@ fn replay_command(path : String) -> String {
 let mixed_output_error : String = "diagnose output already contains packed.zip; choose a separate --out directory"
 
 ///|
+// Check the actual files, including inputs reached through a directory alias.
+// Repeat under the publication lock before backing up any old reports.
+async fn check_diagnosis_outputs(out_dir : String, zip_path : String) -> Unit {
+  if @fs.exists(join_path(out_dir, "packed.zip")) {
+    fail(mixed_output_error)
+  }
+  let input = @fs.realpath(zip_path)
+  for name in ["report.json", "report.md"] {
+    let dst = join_path(out_dir, name)
+    if @fs.exists(dst) && @fs.realpath(dst) == input {
+      fail(
+        "--zip conflicts with output " +
+        name +
+        "; choose a separate --out directory",
+      )
+    }
+  }
+}
+
+///|
 async fn publish_files(
   stage : String,
   out_dir : String,
   files : Array[String],
-  diagnosis_only~ : Bool = false,
+  input_zip? : String,
 ) -> Result[Unit, String] {
   let lock = join_path(out_dir, ".mpt-publish")
   @fs.mkdir(lock, permission=0o700) catch {
@@ -31,8 +51,8 @@ async fn publish_files(
   let installed : Array[String] = []
   try {
     // Test under the publication lock, before moving any existing reports.
-    if diagnosis_only && @fs.exists(join_path(out_dir, "packed.zip")) {
-      fail(mixed_output_error)
+    if input_zip is Some(path) {
+      check_diagnosis_outputs(out_dir, path)
     }
     for file in files {
       let dst = join_path(out_dir, file)
@@ -154,6 +174,7 @@ async fn write_report_outputs(
   files.push("report.json")
   // Finish the short replacement/rollback sequence even if the caller cancels.
   @async.protect_from_cancel(() => {
-    publish_files(stage, out_dir, files, diagnosis_only=packed is None)
+    let input_zip = if packed is None { Some(report.zip_path) } else { None }
+    publish_files(stage, out_dir, files, input_zip?)
   })
 }

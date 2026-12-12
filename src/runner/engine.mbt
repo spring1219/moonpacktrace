@@ -670,11 +670,10 @@ pub async fn run_diagnose_with_code(
   if resolve_run_dirs(cfg, tree, "diagnose") is Err(e) {
     return Err(e)
   }
-  // Avoid costly cold installs if this is already a pack output. Publication
-  // repeats the check under its lock in case a concurrent pack just finished.
-  if !cfg.out_dir.is_empty() &&
-    (@fs.exists(join_path(cfg.out_dir, "packed.zip")) catch { _ => false }) {
-    return Err((2, mixed_output_error))
+  if !cfg.out_dir.is_empty() {
+    check_diagnosis_outputs(cfg.out_dir, cfg.zip_path) catch {
+      e => return Err((2, e.to_string()))
+    }
   }
   match diagnose_archive(cfg, orig_zip_bytes, zip_snap, tree, strategy~) {
     Err(e) => Err((2, e))
