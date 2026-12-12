@@ -12,7 +12,7 @@ import time
 from zipfile import ZipFile, ZipInfo
 
 
-def build_fixture(root, *, misleading=False, declarations=False, sparse=False):
+def build_fixture(root, *, misleading=False, declarations=False, sparse=False, dense=False):
     tree = root / "library"
     consumer = root / "consumer"
     tree.mkdir(parents=True)
@@ -37,8 +37,11 @@ pub fn reading() -> Int { received.val }
             (tree / name).write_bytes(text.encode())
             output.writestr(ZipInfo(name), text)
     pieces = (7, 58) if sparse else (1, 3)
-    for n in range(64 if sparse else 22):
-        contribution = {pieces[0]: 1, pieces[1]: 2}.get(n, 0)
+    if dense:
+        pieces = tuple(range(16))
+    count = 16 if dense else (64 if sparse else 22)
+    for n in range(count):
+        contribution = 1 if dense else {pieces[0]: 1, pieces[1]: 2}.get(n, 0)
         if declarations:
             name = {1: "first_value", 3: "second_value"}.get(n, f"decoy_{n}")
             source = f"fn {name}() -> Int {{ {contribution} }}\n"
@@ -47,7 +50,9 @@ pub fn reading() -> Int { received.val }
         (tree / f"piece_{n:02d}.mbt").write_bytes(source.encode())
     (consumer / "moon.mod").write_bytes(b'name = "audit/strategy_client"\nimport { "audit/guidance@0.1.0" }\n')
     (consumer / "moon.pkg").write_bytes(b'import { "audit/guidance" }\npkgtype(kind: "executable")\n')
-    (consumer / "main.mbt").write_bytes(b'fn main { if @guidance.reading() != 3 { abort("unexpected aggregate") } }\n')
+    expected = 16 if dense else 3
+    program = 'fn main { if @guidance.reading() != %d { abort("unexpected aggregate") } }\n'
+    (consumer / "main.mbt").write_bytes((program % expected).encode())
     return archive, tree, consumer, [f"piece_{n:02d}.mbt" for n in pieces]
 
 
@@ -107,6 +112,7 @@ def main():
         "budget-exhaustion": ({"misleading": True}, 6),
         "declarations": ({"declarations": True}, 40),
         "sparse": ({"sparse": True}, 40),
+        "dense": ({"dense": True}, 40),
     }
     parser.add_argument("--case", choices=cases, action="append")
     args = parser.parse_args()

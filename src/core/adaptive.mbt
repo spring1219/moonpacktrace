@@ -1,8 +1,10 @@
 ///|
 priv enum AdaptivePhase {
   Focus(Int)
-  // Length of the last failing prefix and number of retained suffix files.
-  Bisect(Int, Int)
+  // Failing prefix length, retained suffix length, and whether the remaining
+  // prefix still touches the previous boundary (no successful cut since).
+  Bisect(Int, Int, Bool)
+  Neighbor(Int)
   Trim(Int)
 }
 
@@ -31,7 +33,7 @@ pub fn DdminState::adaptive(
   state.adaptive = if focus > 0 && focus < order.length() {
     Some(Focus(focus))
   } else {
-    Some(Bisect(0, 0))
+    Some(Bisect(0, 0, false))
   }
   state
 }
@@ -47,13 +49,15 @@ fn DdminState::advance_adaptive(
     self.current = probe
   }
   self.adaptive = Some(match phase {
-    Focus(n) => Bisect(if passed { 0 } else { n }, 0)
-    Bisect(lower, kept) =>
+    Focus(n) => Bisect(if passed { 0 } else { n }, 0, false)
+    Bisect(lower, kept, adjacent) =>
       if passed {
-        Bisect(lower, kept)
+        Bisect(lower, kept, false)
       } else {
-        Bisect(probe.length() - kept, kept)
+        Bisect(probe.length() - kept, kept, adjacent)
       }
+    Neighbor(kept) =>
+      if passed { Bisect(-1, kept, false) } else { Neighbor(kept + 1) }
     Trim(i) => Trim(if passed { 0 } else { i + 1 })
   })
 }
@@ -68,7 +72,7 @@ fn DdminState::next_adaptive(self : DdminState) -> DdminStep {
     }
     let probe = match phase {
       Focus(n) => current[:n].to_owned()
-      Bisect(lower, kept) => {
+      Bisect(lower, kept, adjacent) => {
         let upper = size - kept
         if upper == 0 {
           // Earlier boundary files can become redundant after other deletions.
@@ -78,12 +82,27 @@ fn DdminState::next_adaptive(self : DdminState) -> DdminStep {
         if upper == lower + 1 {
           // The last prefix file flipped the result in this context. Retain it
           // for now and test the new suffix alone (-1 means not yet tested).
-          self.adaptive = Some(Bisect(-1, kept + 1))
+          self.adaptive = if adjacent {
+            Some(Neighbor(kept + 1))
+          } else {
+            Some(Bisect(-1, kept + 1, true))
+          }
           continue
         }
         let mid = if lower < 0 { 0 } else { lower + (upper - lower) / 2 }
         let subset = current[:mid].to_owned()
         subset.append(current[upper:])
+        subset
+      }
+      Neighbor(kept) => {
+        // Adjacent boundaries suggest a dense region. Each failed omission
+        // also supplies one of the final single-change checks.
+        if kept == size {
+          self.adaptive = Some(Trim(0))
+          continue
+        }
+        let subset = current[:size - kept - 1].to_owned()
+        subset.append(current[size - kept:])
         subset
       }
       Trim(i) => {
@@ -115,7 +134,8 @@ fn DdminState::next_adaptive(self : DdminState) -> DdminStep {
 pub fn DdminState::probe_phase(self : DdminState) -> String {
   match self.adaptive {
     Some(Focus(_)) => "adaptive_focus"
-    Some(Bisect(_, _)) => "adaptive_bisect"
+    Some(Bisect(_, _, _)) => "adaptive_bisect"
+    Some(Neighbor(_)) => "adaptive_neighbor"
     Some(Trim(_)) => "adaptive_trim"
     None => "ddmin_probe"
   }

@@ -1,43 +1,47 @@
 ///|
-fn identifier_words(text : String) -> Array[String] {
-  let words : Array[String] = []
-  let word = StringBuilder()
-  for ch in text.to_array() {
-    if ch == '_' ||
-      (ch >= 'a' && ch <= 'z') ||
-      (ch >= 'A' && ch <= 'Z') ||
-      (ch >= '0' && ch <= '9') {
-      word.write_char(ch)
-    } else if !word.is_empty() {
-      words.push(word.to_string())
-      word.reset()
-    }
-  }
-  if !word.is_empty() {
-    words.push(word.to_string())
-  }
-  words
+fn is_word_byte(b : Byte) -> Bool {
+  b == b'_' ||
+  (b >= b'a' && b <= b'z') ||
+  (b >= b'A' && b <= b'Z') ||
+  (b >= b'0' && b <= b'9')
 }
 
 ///|
-fn mentions_declaration(bytes : Bytes, terms : Map[String, Bool]) -> Bool {
-  let words = identifier_words(@utf8.decode_lossy(bytes[:]))
-  for i = 0; i + 1 < words.length(); i = i + 1 {
-    if !terms.contains(words[i + 1]) {
-      continue
+/// Identifiers here are ASCII-only. Non-ASCII UTF-8 bytes delimit words just
+/// like non-ASCII scalars, without decoding a whole generated source file.
+fn identifier_words(bytes : Bytes) -> Iter[BytesView] {
+  let mut pos = 0
+  Iter(() => {
+    while pos < bytes.length() && !is_word_byte(bytes[pos]) {
+      pos += 1
     }
-    match words[i] {
-      "fn"
-      | "let"
-      | "const"
-      | "struct"
-      | "enum"
-      | "type"
-      | "suberror"
-      | "trait"
-      | "typealias" => return true
-      _ => ()
+    if pos == bytes.length() {
+      return None
     }
+    let start = pos
+    while pos < bytes.length() && is_word_byte(bytes[pos]) {
+      pos += 1
+    }
+    Some(bytes[start:pos])
+  })
+}
+
+///|
+fn mentions_declaration(bytes : Bytes, terms : Map[BytesView, Bool]) -> Bool {
+  let mut declaration = false
+  for word in identifier_words(bytes) {
+    if declaration && terms.contains(word) {
+      return true
+    }
+    declaration = word.equal_to_bytes(b"fn") ||
+      word.equal_to_bytes(b"let") ||
+      word.equal_to_bytes(b"const") ||
+      word.equal_to_bytes(b"struct") ||
+      word.equal_to_bytes(b"enum") ||
+      word.equal_to_bytes(b"type") ||
+      word.equal_to_bytes(b"suberror") ||
+      word.equal_to_bytes(b"trait") ||
+      word.equal_to_bytes(b"typealias")
   }
   false
 }
@@ -69,12 +73,12 @@ fn diagnostic_scores(
   failure : String,
 ) -> Map[String, Int32] {
   let normalized = replace_all_str(failure, "\\", "/")
-  let terms : Map[String, Bool] = Map([])
+  let terms : Map[BytesView, Bool] = Map([])
   for line in normalized.split("\n") {
     if line.contains("unbound") ||
       line.contains("missing") ||
       line.contains("not found") {
-      for word in identifier_words(line.to_owned()) {
+      for word in identifier_words(@utf8.encode(line)) {
         terms[word] = true
       }
     }
