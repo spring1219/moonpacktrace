@@ -331,8 +331,9 @@ fn req_str(obj : Map[String, Json], key : String) -> Result[String, String] {
 ///|
 fn req_int(obj : Map[String, Json], key : String) -> Result[Int, String] {
   match obj.get(key) {
-    Some(Number(n, ..)) => Ok(n.to_int())
-    _ => Err("missing or non-number field: " + key)
+    Some(Number(n, ..)) if n >= -2147483648.0 &&
+      n <= 2147483647.0 && n == n.to_int().to_double() => Ok(n.to_int())
+    _ => Err("missing or invalid 32-bit integer: " + key)
   }
 }
 
@@ -435,14 +436,14 @@ pub fn parse_report_json(text : String) -> Result[DiagnosisReport, String] {
     Err(e) => return Err(e)
   }
   let diagnosis_mode = match obj.get("diagnosis_mode") {
-    Some(String(s)) => s
+    Some(String(s)) if s == "missing-only" || s == "missing-or-drifted" => s
     None => "missing-only"
-    _ => return Err("non-string field: diagnosis_mode")
+    _ => return Err("invalid diagnosis_mode")
   }
   let search_strategy = match obj.get("search_strategy") {
-    Some(String(s)) => s
+    Some(String(s)) if s == "ddmin" || s == "guided" || s == "adaptive" => s
     None => "ddmin"
-    _ => return Err("non-string field: search_strategy")
+    _ => return Err("invalid search_strategy")
   }
   let workspace_warnings = if obj.contains("workspace_warnings") {
     match req_str_array(obj, "workspace_warnings") {
@@ -498,6 +499,9 @@ pub fn parse_report_json(text : String) -> Result[DiagnosisReport, String] {
   let repeat = match req_int(obj, "repeat") {
     Ok(v) => v
     Err(e) => return Err(e)
+  }
+  if repeat < 1 || budget < 1 {
+    return Err("repeat and budget must be positive integers")
   }
   let missing_candidates = match req_str_array(obj, "missing_candidates") {
     Ok(v) => v
@@ -571,6 +575,9 @@ pub fn parse_report_json(text : String) -> Result[DiagnosisReport, String] {
       Ok(v) => v
       Err(e) => return Err(e)
     }
+    if targets.any(t => t.target == target) {
+      return Err("duplicate report target: " + target)
+    }
     let consumer_cmd = match req_str(tobj, "consumer_cmd") {
       Ok(v) => v
       Err(e) => return Err(e)
@@ -633,6 +640,9 @@ pub fn parse_report_json(text : String) -> Result[DiagnosisReport, String] {
     let cold_installs = match req_int(tobj, "cold_installs") {
       Ok(v) => v
       Err(e) => return Err(e)
+    }
+    if trials_used < 0 || cold_installs < 0 {
+      return Err("negative trial count")
     }
     let repro_commands = match req_str_array(tobj, "repro_commands") {
       Ok(v) => v

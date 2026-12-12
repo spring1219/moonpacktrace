@@ -182,6 +182,41 @@ async fn package_snapshot(
 }
 
 ///|
+async fn resolve_run_dirs(
+  cfg : RunConfig,
+  tree : ScannedTree,
+  command : String,
+) -> Result[(String, String, String), (Int, String)] {
+  let (out_dir, work_parent, consumer) = try {
+    let out = resolve_output_dir(@path.Path(cfg.out_dir).resolve()).to_string()
+    let work = match cfg.work_dir {
+      Some(dir) => resolve_output_dir(@path.Path(dir).resolve()).to_string()
+      None => out
+    }
+    (out, work, @fs.realpath(cfg.consumer_path))
+  } catch {
+    e =>
+      return Err(
+        (2, "could not resolve " + command + " directories: " + e.to_string()),
+      )
+  }
+  let out_dir = strip_win_extended_prefix(out_dir)
+  let work_parent = strip_win_extended_prefix(work_parent)
+  for source in [tree.root_real, consumer] {
+    let source = strip_win_extended_prefix(source)
+    if @core.is_safe_tree_target(source, out_dir) ||
+      @core.is_safe_tree_target(source, work_parent) {
+      return Err(
+        (
+          2, command + " requires --out and --work-dir outside --tree and --consumer",
+        ),
+      )
+    }
+  }
+  Ok((out_dir, work_parent, consumer))
+}
+
+///|
 pub async fn run_check_pack(
   cfg : RunConfig,
   guided? : Bool = false,
@@ -200,31 +235,9 @@ pub async fn run_check_pack(
   if !tree.files.contains("moon.mod") && !tree.files.contains("moon.mod.json") {
     return Err((2, "check-pack requires --tree to be a MoonBit module root"))
   }
-  let (out_dir, work_parent, consumer) = try {
-    let out = resolve_output_dir(@path.Path(cfg.out_dir).resolve()).to_string()
-    let work = match cfg.work_dir {
-      Some(dir) => resolve_output_dir(@path.Path(dir).resolve()).to_string()
-      None => out
-    }
-    (out, work, @fs.realpath(cfg.consumer_path))
-  } catch {
-    e =>
-      return Err(
-        (2, "could not resolve check-pack directories: " + e.to_string()),
-      )
-  }
-  let out_dir = strip_win_extended_prefix(out_dir)
-  let work_parent = strip_win_extended_prefix(work_parent)
-  for source in [tree.root_real, consumer] {
-    let source = strip_win_extended_prefix(source)
-    if @core.is_safe_tree_target(source, out_dir) ||
-      @core.is_safe_tree_target(source, work_parent) {
-      return Err(
-        (
-          2, "check-pack requires --out and --work-dir outside --tree and --consumer",
-        ),
-      )
-    }
+  let (out_dir, work_parent, consumer) = match resolve_run_dirs(cfg, tree, "check-pack") {
+    Ok(dirs) => dirs
+    Err(e) => return Err(e)
   }
   let work_root = if cfg.work_dir is Some(_) {
     fresh_work_root(work_parent, "mpt-p-") catch {

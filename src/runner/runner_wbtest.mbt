@@ -1006,6 +1006,7 @@ async test "acceptance 13: check-pack validates a real ZIP and leaves source unc
   for t in verified.targets {
     assert_eq(t.status, @core.TargetStatus::OriginalAlreadyPasses)
     assert_eq(t.trial_log.length(), 2)
+    assert_true(t.repro_commands.is_empty())
     for trial in t.trial_log {
       assert_true(trial.target_zip_fetches > 0)
     }
@@ -1260,9 +1261,28 @@ async test "acceptance 19: replay binds consumer bytes, rejects target edits, an
     work_dir: None, out_dir: out, timeout_ms: 120000,
     strict_unsafe_paths: true, keep_work: false, allow_drift_replace: false,
   }
+  for parent in [consumer, tree] {
+    let nested = join_path(parent, "nested")
+    for bad in [{ ..cfg, out_dir: nested }, { ..cfg, work_dir: Some(nested) }] {
+      assert_true(run_diagnose(bad) is Err(e) && e.contains("outside"))
+      assert_false(@fs.exists(nested))
+    }
+  }
+  write_text(join_path(tree, "moon.mod"), replace_str_once(manifest, "0.1.0", "0.2.0"))
+  assert_true(run_diagnose(cfg) is Err(e) && e.contains("differs from ZIP"))
+  write_text(join_path(tree, "moon.mod"), manifest)
   let report = run_diagnose(cfg).unwrap()
   assert_eq(report.overall_exit_code(), 0)
   assert_true(report.targets[0].consumer_target_verified)
+  assert_eq(report.targets[0].repro_commands, ["moonpacktrace replay --report '" + join_path(out, "report.json") + "'"])
+  let mixed = join_path(root, "mixed")
+  @fs.mkdir(mixed)
+  write_text(join_path(mixed, "packed.zip"), "old archive")
+  write_text(join_path(mixed, "report.json"), "old report")
+  assert_true(write_report_outputs(mixed, report) is Err(e) && e.contains("packed.zip"))
+  assert_eq(@fs.read_file(join_path(mixed, "report.json")).text(), "old report")
+  assert_eq(@fs.read_file(join_path(mixed, "packed.zip")).text(), "old archive")
+  assert_false(@fs.exists(join_path(mixed, ".mpt-publish")))
   let evidence = report.consumer_tree.unwrap()
   assert_true(evidence.files.contains("main.mbt"))
   let path = join_path(out, "report.json")
@@ -1275,6 +1295,17 @@ async test "acceptance 19: replay binds consumer bytes, rejects target edits, an
   assert_true(same_message.has_prefix("REPLAY PASS"))
   let recovered = report.targets[0]
   let forged_path = join_path(out, "forged.json")
+  for bad in [{ ..report, module_version: "0.2.0" }, { ..report, module_name: "demo/other" }] {
+    write_text(forged_path, bad.to_json_string())
+    let (code, msg) = run_replay(forged_path, None, "offline", None, None, 120000, consumer_override=moved)
+    assert_eq(code, 2)
+    assert_true(msg.contains("module name/version"))
+  }
+  let update = { ..recovered, consumer_cmd: "moon test -u --target wasm-gc" }
+  write_text(forged_path, { ..report, targets: [update] }.to_json_string())
+  let (update_code, update_msg) = run_replay(forged_path, None, "offline", None, None, 120000, consumer_override=moved)
+  assert_eq(update_code, 2)
+  assert_true(update_msg.contains("--update"))
   for edited in [{ ..recovered, consumer_cmd: "moon run . --target js" }, { ..recovered, target: "js" }] {
     write_text(forged_path, { ..report, targets: [edited] }.to_json_string())
     let (forged, forged_msg) = run_replay(forged_path, None, "offline", None, None, 120000, consumer_override=moved)

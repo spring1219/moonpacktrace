@@ -348,6 +348,18 @@ test "report json roundtrip preserves fields" {
   assert_eq(parsed.overall_exit_code(), 0)
   assert_true(parsed.render_markdown().contains(".gitignore:3"))
   assert_true(parsed.render_markdown().contains("Suggested Packaging Checks"))
+  for invalid in [
+    ("repeat", Json::number(1.7)),
+    ("repeat", Json::number(0.0)),
+    ("budget", Json::number(2147483648.0)),
+    ("diagnosis_mode", Json::string("unknown")),
+    ("search_strategy", Json::string("unknown")),
+  ] {
+    let bad = rep.to_json_value()
+    guard bad is Object(obj) else { fail("expected report object") }
+    obj[invalid.0] = invalid.1
+    assert_true(parse_report_json(bad.stringify()) is Err(_))
+  }
   let legacy = rep.to_json_value()
   guard legacy is Object(fields) else { fail("expected report object") }
   fields.remove("remediation_hints")

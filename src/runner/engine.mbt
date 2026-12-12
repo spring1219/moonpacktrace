@@ -98,6 +98,15 @@ fn make_trial_record(
 }
 
 ///|
+fn replay_command(path : String) -> String {
+  let escaped = match @async.platform {
+    Windows => path.replace_all(old="'", new="''") // PowerShell
+    _ => path.replace_all(old="'", new="'\\''") // POSIX shell
+  }
+  "moonpacktrace replay --report '" + escaped + "'"
+}
+
+///|
 async fn diagnose_single_target(
   cfg : RunConfig,
   target : String,
@@ -121,10 +130,6 @@ async fn diagnose_single_target(
   let log : Array[@core.TrialRecord] = []
   let mut cold_installs = 0
   let repeat = if cfg.repeat < 1 { 1 } else { cfg.repeat }
-  let repro_cmds : Array[String] = [
-    "moonpacktrace replay --report " + join_path(cfg.out_dir, "report.json"),
-    "consumer command: " + consumer_cmd,
-  ]
   fn make_report(
     status : @core.TargetStatus,
     detail : String,
@@ -163,7 +168,11 @@ async fn diagnose_single_target(
       rollback_verified: rb_ok,
       trials_used,
       cold_installs,
-      repro_commands: repro_cmds,
+      repro_commands: if status == @core.TargetStatus::Recovered && !cfg.out_dir.is_empty() {
+        [replay_command(join_path(cfg.out_dir, "report.json"))]
+      } else {
+        []
+      },
       trial_log: log,
     }
   }
@@ -706,6 +715,9 @@ pub async fn run_diagnose_with_code(
     Ok(t) => t
     Err(e) => return Err((2, e))
   }
+  if resolve_run_dirs(cfg, tree, "diagnose") is Err(e) {
+    return Err(e)
+  }
   match diagnose_archive(cfg, orig_zip_bytes, zip_snap, tree, strategy~) {
     Err(e) => Err((2, e))
     Ok(report) => match write_report_outputs(cfg.out_dir, report) {
@@ -831,6 +843,9 @@ async fn diagnose_archive(
     }
     return Ok(base_report)
   }
+  if @core.verify_source_identity(tree.files, manifest) is Err(e) {
+    return Err(e)
+  }
   let consumer = match read_consumer_tree(cfg.consumer_path) {
     Ok(snapshot) => snapshot
     Err(e) => return Err(e)
@@ -923,6 +938,7 @@ async fn publish_files(
   stage : String,
   out_dir : String,
   files : Array[String],
+  diagnosis_only? : Bool = false,
 ) -> Result[Unit, String] {
   let lock = join_path(out_dir, ".mpt-publish")
   @fs.mkdir(lock, permission=0o700) catch {
@@ -931,6 +947,10 @@ async fn publish_files(
   let backups : Array[String] = []
   let installed : Array[String] = []
   try {
+    // Test under the publication lock, before moving any existing reports.
+    if diagnosis_only && @fs.exists(join_path(out_dir, "packed.zip")) {
+      fail("diagnose output already contains packed.zip; choose a separate --out directory")
+    }
     for file in files {
       let dst = join_path(out_dir, file)
       if @fs.exists(dst) {
@@ -987,6 +1007,13 @@ async fn write_report_outputs(
   defer @async.protect_from_cancel(() => safe_rmdir(stage))
   let files : Array[String] = []
   let json = report.to_json_value()
+  if json is Object(fields) &&
+    report.targets.any(t => t.status == @core.TargetStatus::Recovered) {
+    fields["replay_argv"] = Json::array([
+      Json::string("moonpacktrace"), Json::string("replay"),
+      Json::string("--report"), Json::string(join_path(out_dir, "report.json")),
+    ])
+  }
   let markdown = report.render_markdown()
   let markdown = if packed is Some(bytes) {
     @fs.write_file(join_path(stage, "packed.zip"), bytes, create_mode=CreateNew) catch {
@@ -1021,7 +1048,9 @@ async fn write_report_outputs(
   files.push("report.md")
   files.push("report.json")
   // Finish the short replacement/rollback sequence even if the caller cancels.
-  @async.protect_from_cancel(() => publish_files(stage, out_dir, files))
+  @async.protect_from_cancel(() =>
+    publish_files(stage, out_dir, files, diagnosis_only=packed is None)
+  )
 }
 
 ///|
@@ -1128,6 +1157,9 @@ pub async fn run_replay(
     Ok(m) => m
     Err(e) => return (2, "replay failed: " + e)
   }
+  if report.module_name != manifest.name || report.module_version != manifest.version {
+    return (2, "replay rejected: report module name/version differs from original ZIP")
+  }
   let (owner, pkg) = match @core.split_module_name(manifest.name) {
     Ok(p) => p
     Err(e) => return (2, "replay failed: " + e)
@@ -1138,6 +1170,9 @@ pub async fn run_replay(
   }
   if !tree.unsafe_paths.is_empty() {
     return (15, "replay rejected: source tree contains unsafe paths")
+  }
+  if @core.verify_source_identity(tree.files, manifest) is Err(e) {
+    return (2, "replay rejected: " + e)
   }
   let consumer = match read_consumer_tree(consumer_path) {
     Ok(snapshot) => snapshot

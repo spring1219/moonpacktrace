@@ -82,7 +82,7 @@ moonpacktrace diagnose \
 - `--timeout-ms <ms>`：单次试验超时毫秒数（默认 `120000`）。
 - `--github-annotations`：输出 GitHub Actions 的错误和警告注解，可用于 `diagnose` 与 `check-pack`。默认关闭。命令的退出码和报告仍按既有约定生成。
 
-使用同一 `--out` 目录时，`diagnose` 和 `check-pack` 会暂存结果，并在替换文件时独占 `.mpt-publish` 目录。发布失败时会尝试恢复旧文件。并行任务建议各用独立输出目录，命令结束后再读取结果。若进程被强制终止，先检查该目录中是否留有待恢复的备份。
+`diagnose` 与 `check-pack` 的 `--out` 和 `--work-dir` 都应放在源树和消费端之外。诊断要求源树清单的模块名、版本与 ZIP 一致。若输出目录含有 `packed.zip`，请为诊断指定另一个目录，工具会拒绝覆盖该批次的报告。两条命令都会暂存结果，并在替换文件时独占 `.mpt-publish` 目录。发布失败时会尝试恢复旧文件。并行任务建议各用独立输出目录，命令结束后再读取结果。若进程被强制终止，先检查该目录中是否留有待恢复的备份。
 
 #### 试用自适应搜索
 
@@ -127,6 +127,7 @@ moonpacktrace check-pack --tree path/to/source-tree --consumer path/to/consumer 
 moonpacktrace replay --report path/to/report-dir/report.json --repeat 2
 ```
 
+- `replay` 仅复验 `RECOVERED` 目标。含恢复目标时，JSON 顶层的 `replay_argv` 可作为独立参数数组使用，目标下的命令按本机 POSIX shell 或 Windows PowerShell 引用路径。重放会核对模块名、版本、模式及复跑次数。
 - 强校验输入 ZIP 的 `original_zip_sha256` 及重建补包的 `recovered_zip_sha256`，拒绝空恢复集及模式不一致报告（退出码 `2`）。
 - 默认按报告记载读取输入，相对路径从调用目录解析。搬迁文件后可按需传 `--zip`、`--tree`、`--consumer` 覆盖对应路径。原 ZIP 和重建补包仍须匹配报告摘要，消费端仍须重现原故障并通过恢复与撤回验证。临时路径分隔符在 Windows 和 Linux 上统一。旧版 Windows 报告仍按完整输出摘要比对。
 - 报告记录 `consumer_tree_sha256` 及相对路径、逐文件 SHA-256 与目录清单。快照排除 `_build`、`.mooncakes`、`.git` 等缓存和噪声。新 POSIX 报告也记录可执行文件清单。重放会核对报告实际记录的文件字节、目录和执行位；旧报告若未记录执行位，重放会注明。

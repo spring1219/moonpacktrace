@@ -81,19 +81,37 @@ pub fn inspect_zip_bytes(
 pub fn extract_manifest_from_zip(
   zip : ZipSnapshot,
 ) -> Result[ModManifest, String] {
-  match zip.entries.get("moon.mod") {
-    Some(bytes) => {
-      let text = @utf8.decode_lossy(bytes[:])
-      parse_moon_mod(text)
-    }
+  module_manifest(zip.entries, "zip archive")
+}
+
+///|
+fn module_manifest(
+  files : Map[String, Bytes],
+  origin : String,
+) -> Result[ModManifest, String] {
+  let bytes = match files.get("moon.mod") {
+    Some(bytes) => bytes
     None =>
-      match zip.entries.get("moon.mod.json") {
-        Some(bytes) => {
-          let text = @utf8.decode_lossy(bytes[:])
-          parse_moon_mod(text)
-        }
-        None => Err("zip archive missing moon.mod and moon.mod.json")
+      match files.get("moon.mod.json") {
+        Some(bytes) => bytes
+        None => return Err(origin + " missing moon.mod and moon.mod.json")
       }
+  }
+  parse_moon_mod(@utf8.decode_lossy(bytes[:]))
+}
+
+///|
+pub fn verify_source_identity(
+  files : Map[String, Bytes],
+  original : ModManifest,
+) -> Result[Unit, String] {
+  match module_manifest(files, "source tree") {
+    Err(e) => Err("cannot verify source module: " + e)
+    Ok(tree) if tree.name != original.name || tree.version != original.version =>
+      Err("source tree " + tree.name + "@" + tree.version +
+        " differs from ZIP " + original.name + "@" + original.version +
+        ". Supply the matching source tree")
+    Ok(_) => Ok(())
   }
 }
 
