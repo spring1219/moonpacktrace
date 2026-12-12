@@ -73,7 +73,6 @@ pub fn is_noise_segment(seg : String) -> Bool {
   seg == ".hg" ||
   seg == ".svn" ||
   seg == "node_modules" ||
-  seg == "target" ||
   seg == ".DS_Store" ||
   seg == "Thumbs.db" ||
   seg == ".stfolder" ||

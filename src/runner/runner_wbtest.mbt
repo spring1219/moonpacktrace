@@ -627,7 +627,6 @@ async test "acceptance 9: transitive dependency served via local upstream-cache"
     ("moon.pkg", str_to_bytes("")),
     ("dep.mbt", str_to_bytes("pub fn base_bonus() -> Int { 100 }\n")),
   ]).unwrap()
-  write_bytes(join_path(zip_cache_dir, "0.1.0.zip"), dep_zip)
   let dep_manifest = @core.parse_moon_mod(dep_mod).unwrap()
   write_text(
     join_path(idx_dir, "dep.index"),
@@ -688,6 +687,11 @@ async test "acceptance 9: transitive dependency served via local upstream-cache"
     keep_work: false,
     allow_drift_replace: false,
   }
+  let miss = run_diagnose(cfg).unwrap()
+  assert_eq(miss.targets[0].status, @core.TargetStatus::InfraError)
+  assert_eq(miss.targets[0].cold_installs, 1)
+  assert_true(miss.targets[0].detail.contains("demo/dep/0.1.0.zip"))
+  write_bytes(join_path(zip_cache_dir, "0.1.0.zip"), dep_zip)
   let report = run_diagnose(cfg).unwrap()
   assert_eq(report.overall_exit_code(), 0)
   assert_eq(report.targets[0].status, @core.TargetStatus::Recovered)
@@ -1187,6 +1191,22 @@ test "consumer target verification follows Moon options before program arguments
   assert_true(validate_consumer_command("moon check --target wasm-gc --target=wasm-gc", "wasm-gc") is Err(_))
   assert_true(validate_consumer_command("moon check --target js", "wasm-gc") is Err(_))
   assert_eq(validate_consumer_command("node wrapper.mjs", "native"), Ok(false))
+  for cmd in [
+    "moon test --update --target js",
+    "moon test --target js -u",
+    "moon test -vu --target js",
+    "moon test --target js --patch-file changes.json",
+    "moon test --target js --target-dir=old-build",
+  ] {
+    assert_true(validate_consumer_command(cmd, "js") is Err(_))
+  }
+  for cmd in [
+    "moon run . --target js -- --update",
+    "moon test --target js --filter=update",
+    "moon test --target js -funit",
+  ] {
+    assert_eq(validate_consumer_command(cmd, "js"), Ok(true))
+  }
 }
 
 ///|
@@ -1326,6 +1346,10 @@ async test "acceptance 21: check-pack preserves ancestor gitignore rules in subm
     "fn main { if @sublib.answer() != 42 { abort(\"bad\") }; println(\"42\") }\n",
   )
 
+  @fs.mkdir(join_path(submod, "target"))
+  write_text(join_path(submod, "target/moon.pkg"), "")
+  write_text(join_path(submod, "target/answer.mbt"), "pub fn value() -> Int { 42 }\n")
+  write_text(join_path(submod, "target/asset.txt"), "published resource")
   // First run direct `moon package` in submodule and capture actual ZIP members
   let direct_build = join_path(root, "direct-build")
   let (extra_env, inherit_env) = isolated_workspace_env(Map([]))
@@ -1418,6 +1442,15 @@ async test "acceptance 21: check-pack preserves ancestor gitignore rules in subm
   @core.sort_strings_lex(direct_paths)
   @core.sort_strings_lex(gate_paths)
   assert_eq(gate_paths, direct_paths)
+  assert_true(direct_snap.entries.contains("target/asset.txt"))
+  assert_eq(gate_snap.entries, direct_snap.entries)
+  write_text(
+    join_path(consumer, "moon.pkg"),
+    "import { \"demo/sublib/target\" @sub }\npkgtype(kind: \"executable\")\n",
+  )
+  write_text(join_path(consumer, "main.mbt"), "fn main { if @sub.value() != 42 { abort(\"bad\") } }\n")
+  let sub = run_check_pack({ ..cfg, consumer_cmd_template: "moon run . --release --target {target}" }).unwrap()
+  assert_eq(sub.pack_gate_result(), (0, "PACK_VERIFIED"))
   safe_rmdir(root)
 }
 
@@ -1649,6 +1682,14 @@ async test "acceptance 23: gate rejects run/test --build-only, zero-test filter,
   )
   let test_ok = run_check_pack(make_cfg("moon test --target {target}", "out-test-ok")).unwrap()
   assert_eq(test_ok.pack_gate_result(), (0, "PACK_VERIFIED"))
+  // A module dependency is still downloaded without a single package import.
+  write_text(join_path(consumer, "moon.pkg"), "")
+  write_text(join_path(consumer, "main.mbt"), "")
+  write_text(join_path(consumer, "consumer_test.mbt"), "test \"unrelated\" { assert_eq(1 + 1, 2) }\n")
+  let idle = run_check_pack(make_cfg("moon test --target {target}", "out-idle")).unwrap()
+  assert_eq(idle.pack_gate_result(), (2, "INFRA_ERROR"))
+  assert_true(idle.targets[0].trial_log[0].target_zip_fetches > 0)
+  assert_true(idle.targets[0].detail.contains("no compiled dependency"))
   safe_rmdir(root)
 }
 

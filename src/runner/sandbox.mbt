@@ -293,6 +293,44 @@ fn isolated_workspace_env(overrides : Map[String, String]) -> (Map[String, Strin
 }
 
 ///|
+// Moon resolves every declared module, even if no package imports it.
+// Look for an actual compiler interface under this fresh build's dependency
+// directory. all_pkgs.json alone also lists packages that were never built.
+async fn compiled_dependency(
+  consumer : String,
+  target : String,
+  command : String,
+  module_name : String,
+) -> Bool {
+  let mode = match command {
+    "run" => "build"
+    _ => command
+  }
+  let build = join_path(consumer, "_build/" + target)
+  for profile in ["debug", "release"] {
+    let root = join_path(build, profile + "/" + mode + "/.mooncakes/" + module_name)
+    let mut found = false
+    try {
+      @fs.walk(root, (dir, files) => {
+        for file in files {
+          if file.has_suffix(".mi") &&
+            @fs.kind(join_path(dir, file), follow_symlink=false) is @fs.FileKind::Regular {
+            found = true
+            break
+          }
+        }
+      }, max_concurrency=1)
+    } catch {
+      _ => continue
+    }
+    if found {
+      return true
+    }
+  }
+  false
+}
+
+///|
 async fn run_isolated_trial(
   work_root : String,
   trial_id : Int,
@@ -532,6 +570,8 @@ async fn run_isolated_trial(
       if code != 0 && @async.platform is Windows &&
         windows_build_path_failure(stderr, join_path(trial_consumer, "_build")) {
         infra_err = windows_build_path_message
+      } else if !registry.upstream_error.is_empty() {
+        infra_err = registry.upstream_error
       } else if fetches <= 0 {
         infra_err = "target package " +
           manifest.name +
@@ -556,6 +596,11 @@ async fn run_isolated_trial(
         if verify_moon_test_execution(stdout, stderr) is Some(reason) {
           infra_err = reason
         }
+      }
+      if code == 0 && infra_err.is_empty() && is_standard_moon_cmd(consumer_cmd) &&
+        !compiled_dependency(trial_consumer, target, argv[0], manifest.name) {
+        infra_err = "downloaded " + manifest.name + " but found no compiled dependency interface for " +
+          target + " in the isolated build; import the package in the selected consumer"
       }
       {
         exit_code: code,

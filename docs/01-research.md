@@ -21,3 +21,7 @@
 - [The Debugging Book 的 DeltaDebugger](https://github.com/uds-se/debuggingbook/blob/master/docs/code/DeltaDebugger.py)（代码 MIT）展示了按补集逐步缩减的做法，适合作为最终单件删除检查的参考。
 - [Git bisect](https://git-scm.com/docs/git-bisect)（Git 为 GPL-2.0）以已知好坏端点二分定位变更。文件组合可能出现非单调结果，不能把边界外推为必需性结论。
 - 选用策略 C，沿用现有 MoonBit 诊断解析、探测缓存和冷装引擎，只参考以上思路，不复制外部代码或引入运行时依赖。
+
+## 2026-12-12 消费证据与发布目录复核
+
+在 Moon 0.1.20261207 的隔离目录中比较同一模块的真实导入与仅声明依赖。两者都会下载 ZIP，`all_pkgs.json` 也会列出未参与编译的包。只在实际编译后能找到本轮后端、配置、命令目录下对应依赖的 `.mi`。复用 Moon 编译器产物和现有 async/fs 文件遍历，兼容子包。对照 `moon test --help` 确认 `-u` 和 `--update` 修改快照。直接 `moon package` 会收录合法的 `target/` 包和资源。

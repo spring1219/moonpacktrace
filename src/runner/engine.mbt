@@ -137,6 +137,17 @@ async fn diagnose_single_target(
     rb_ok : Bool,
     trials_used : Int,
   ) -> @core.TargetReport {
+    let detail = if consumer_target_verified &&
+      (status == @core.TargetStatus::OriginalAlreadyPasses || status == @core.TargetStatus::Recovered) {
+      let evidence = match parse_command_argv(consumer_cmd) {
+        [_, "test", ..] => "compiled dependency and passing consumer tests"
+        [_, "run", ..] => "compiled dependency and successful consumer run"
+        _ => "compiled dependency only"
+      }
+      detail + ". Passing trials verified " + evidence
+    } else {
+      detail
+    }
     {
       target,
       consumer_cmd,

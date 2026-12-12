@@ -71,6 +71,8 @@ moonpacktrace diagnose \
 - `--mode <missing-only|missing-or-drifted>`：诊断模式（默认 `missing-only`；传入 `missing-or-drifted` 显式允许替换 ZIP 内同路径字节漂移文件）。
 - `--consumer-cmd <cmd>`：消费端验证命令模板，`{target}` 会替换为当前目标（默认 `"moon test --target {target}"`）。直接调用 `moon run/test/check/build` 时须指定唯一的 `--target`，并与该轮声明目标一致。`--` 后的程序参数不参与判断。自定义脚本可用于诊断，报告标记 `target_verification: "unverified"`。
 - 使用 `moon test` 时，消费端至少要运行并通过一项测试，并保留 Moon 的测试统计输出。过滤后没有测试或静默模式隐藏统计会返回 `2`。若只验证编译，请使用 `moon check --target {target}` 或 `moon build --target {target}`。预览命令及 `run/test --build-only` 会提前返回 `2`。
+- 当前开发版要求直接 Moon 命令使用本轮独立构建目录，拒绝 `--target-dir`、测试快照更新（`--update`、`-u`）和 `moon test --patch-file`。成功时还要在本轮后端的 `_build` 下找到目标依赖或其子包的 `.mi`。只下载模块、只跑无关测试会返回 `2`。若 Moon 更改产物布局导致无法确认，工具也会返回 `2`。
+- 编译证据只能说明目标模块参与构建。请在用例中直接调用并断言关键 API，定期用已知坏包检查断言会失败。报告的 `detail` 区分编译检查、程序运行和测试通过。离线缓存缺少依赖 ZIP 时报告具体路径并停止搜索。
 - `--strategy <ddmin|guided|adaptive>`：默认 `ddmin` 按字典序缩减，`guided` 先按线索重排，`adaptive` 先试直接线索再二分缩减。
 - `--budget <N>`：单目标搜索探测次数上限（默认 `40`）。
 - `--repeat <K>`：基线与恢复集独立重复验证次数（默认 `2`）。
@@ -108,7 +110,7 @@ moonpacktrace check-pack --tree path/to/source-tree --consumer path/to/consumer 
 `check-pack` 在独立副本执行 `moon package`，使用真实发布包做冷安装。`--out` 和 `--work-dir` 放在源树及消费端目录之外。与 `diagnose` 一样可指定消费命令、模式、预算、复跑次数及上游缓存。打包遵循本机 MoonBit 配置，`--upstream` 和 `--upstream-cache` 用于隔离消费阶段。
 
 - `<out>/packed.zip` 是 `moon package` 的原始产物，`report.json` 的 `original_zip_sha256` 记录对应摘要。
-- JSON 的 `pack_status` 和 `pack_exit_code` 表示发布门禁结论。`PACK_VERIFIED`（`0`）要求所有目标经直接 Moon 命令验证、稳定通过并实际拉包。重复声明同一目标、消费命令中的 `--target` 缺失或重复、消费命令与声明目标不一致，以及无法验证目标的自定义脚本，均在打包前返回 `2`。`PACK_DEFECT_DIAGNOSED`（`20`）表示至少一个目标诊断出原包缺陷且所有失败目标都通过恢复与撤回验证。仍有目标失败时返回对应的现有错误码。
+- JSON 的 `pack_status` 和 `pack_exit_code` 表示发布门禁结论。`PACK_VERIFIED`（`0`）要求所有目标经直接 Moon 命令验证、稳定通过、实际拉包并确认依赖参与编译。重复声明同一目标、消费命令中的 `--target` 缺失或重复、消费命令与声明目标不一致，以及无法验证目标的自定义脚本，均在打包前返回 `2`。`PACK_DEFECT_DIAGNOSED`（`20`）表示至少一个目标诊断出原包缺陷且所有失败目标都通过恢复与撤回验证。仍有目标失败时返回对应的现有错误码。
 - `20` 对应的报告可直接交给 `replay`。补包仅用于验证，门禁保留原始 `packed.zip` 以便检查。
 
 在虚拟机或限制子进程写盘的环境中，将 `--work-dir` 指向源树和消费端之外的可写目录。

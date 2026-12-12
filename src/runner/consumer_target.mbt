@@ -195,6 +195,26 @@ fn verify_moon_test_execution(stdout : String, stderr : String) -> String? {
 }
 
 ///|
+// Short test switches can be grouped (-vu). A value-taking switch ends
+// the group, e.g. the 'u' in -funit belongs to the filter.
+fn updates_snapshot(token : String) -> Bool {
+  if token.has_prefix("--") {
+    return token == "--update" || token.has_prefix("--update=")
+  }
+  if !token.has_prefix("-") {
+    return false
+  }
+  for c in token {
+    match c {
+      'u' => return true
+      'j' | 'p' | 'i' | 'l' | 'f' | 'Z' => return false
+      _ => ()
+    }
+  }
+  false
+}
+
+///|
 fn validate_consumer_command(
   cmd : String,
   target : String,
@@ -218,6 +238,13 @@ fn validate_consumer_command(
     cursor = cursor + 1
     if token == "--" {
       break
+    }
+    if tokens[1] == "test" &&
+      (updates_snapshot(token) || token == "--patch-file" || token.has_prefix("--patch-file=")) {
+      return Err("moon test must use the original assertions without --update, -u or --patch-file")
+    }
+    if token == "--target-dir" || token.has_prefix("--target-dir=") {
+      return Err("consumer command must use the isolated build directory, omit --target-dir")
     }
     if is_non_executing_moon_option(tokens[1], token) {
       return Err(

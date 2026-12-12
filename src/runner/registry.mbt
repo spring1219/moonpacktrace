@@ -9,6 +9,7 @@ pub struct LoopbackRegistry {
   upstream_cache_dir : String?
   memory_upstream_cache : Map[String, Bytes]
   mut upstream_fetches : Int
+  mut upstream_error : String
 }
 
 ///|
@@ -31,6 +32,7 @@ pub fn LoopbackRegistry::new(
     upstream_cache_dir,
     memory_upstream_cache: Map([]),
     upstream_fetches: 0,
+    upstream_error: "",
   }
 }
 
@@ -44,6 +46,7 @@ pub fn LoopbackRegistry::set_trial_zip(
   self.active_zip_sha256 = zip_sha256
   self.target_zip_fetches = 0
   self.last_served_sha256 = ""
+  self.upstream_error = ""
 }
 
 ///|
@@ -194,7 +197,17 @@ pub async fn handle_registry_request(
     Some(rel_zip) =>
       match fetch_upstream_zip(state, clean_path, rel_zip) {
         Some(bytes) => send_zip_response(conn, bytes)
-        None => send_not_found(conn)
+        None => {
+          if state.upstream_error.is_empty() {
+            let reason = if state.upstream_base.is_empty() || state.upstream_base == "offline" {
+              "offline registry cache miss for "
+            } else {
+              "failed to fetch upstream dependency "
+            }
+            state.upstream_error = reason + rel_zip
+          }
+          send_not_found(conn)
+        }
       }
     None => send_not_found(conn)
   }
