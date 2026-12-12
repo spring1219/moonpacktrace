@@ -1040,6 +1040,10 @@ async test "acceptance 13: check-pack validates a real ZIP and leaves source unc
     keep_work: false,
     allow_drift_replace: false,
   }
+  @fs.mkdir(join_path(tree, "node_modules"))
+  write_text(join_path(tree, "node_modules/data.txt"), "visible")
+  write_text(join_path(tree, "node_modules/ignored.txt"), "excluded")
+  write_text(join_path(tree, ".moonignore"), "node_modules/ignored.txt\n")
   let before = scan_source_tree(tree).unwrap()
   let verified = match run_check_pack(cfg) {
     Ok(report) => report
@@ -1056,6 +1060,10 @@ async test "acceptance 13: check-pack validates a real ZIP and leaves source unc
   }
   let packed = @fs.read_file(join_path(cfg.out_dir, "packed.zip")).binary()
   assert_eq(@core.sha256_hex(packed), verified.original_zip_sha256)
+  let entries = @core.inspect_zip_bytes(packed).unwrap().entries
+  assert_true(entries.contains("node_modules/data.txt"))
+  assert_false(entries.contains("node_modules/ignored.txt"))
+  assert_false(verified.missing_candidates.contains("node_modules/ignored.txt"))
   let after = scan_source_tree(tree).unwrap()
   assert_eq(after.files, before.files)
   assert_eq(after.noise_paths, before.noise_paths)
@@ -1070,6 +1078,25 @@ async test "acceptance 13: check-pack validates a real ZIP and leaves source unc
     failed is Err((2, message)) && message.contains("moon package failed"),
   )
   assert_false(@fs.exists(join_path(failed_out, "packed.zip")))
+  let linked = try {
+    @fs.symlink(
+      target=join_path(tree, "node_modules"),
+      join_path(tree, "alias"),
+    )
+    true
+  } catch {
+    e => if @async.platform is Windows { false } else { raise e }
+  }
+  if linked {
+    assert_true(
+      run_check_pack(cfg) is Err((15, e)) &&
+      e.contains("alias") &&
+      e.contains("directory symlink"),
+    )
+    assert_true(
+      scan_source_tree(tree).unwrap().files.contains("alias/data.txt"),
+    )
+  }
   safe_rmdir(root)
 }
 

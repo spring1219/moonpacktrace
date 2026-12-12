@@ -165,7 +165,7 @@ pub async fn run_check_pack(
   if validate_consumer_targets(cfg, require_verified=true) is Err(e) {
     return Err((2, e))
   }
-  let tree = match scan_source_tree(cfg.tree_path) {
+  let tree = match scan_tree(cfg.tree_path, for_package=true) {
     Ok(tree) => tree
     Err(e) => return Err((2, e))
   }
@@ -241,8 +241,20 @@ async fn check_packed_snapshot(
     consumer_path: strip_win_extended_prefix(consumer),
     out_dir,
   }
+  // Keep diagnostic candidates identical to diff/diagnose and replay.
+  let candidates = {
+    ..tree,
+    files: tree.files.filter((path, _) => !@core.is_noise_path(path)),
+  }
   match
-    diagnose_archive(cfg, bytes, zip, tree, strategy~, pack_work_root=work_root) {
+    diagnose_archive(
+      cfg,
+      bytes,
+      zip,
+      candidates,
+      strategy~,
+      pack_work_root=work_root,
+    ) {
     Err(e) => Err((2, e))
     Ok(report) =>
       match write_report_outputs(out_dir, report, packed=bytes) {

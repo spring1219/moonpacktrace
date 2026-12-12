@@ -58,6 +58,7 @@ async fn scan_dir_rec(
   noise_paths : Array[String],
   unsafe_paths : Array[String],
   visited_dirs : Map[String, Bool],
+  for_package~ : Bool,
 ) -> Unit {
   let entries = @fs.readdir(abs_dir, include_hidden=true, sort=true) catch {
     e => {
@@ -75,7 +76,11 @@ async fn scan_dir_rec(
     let full = join_path(abs_dir, name)
     if @core.is_noise_segment(name) {
       noise_paths.push(rel)
-      continue
+      // Moon can package visible entries such as node_modules, Thumbs.db
+      // and nested _build. Let Moon apply its own ignore files to those.
+      if !for_package || name.has_prefix(".") || rel == "_build" {
+        continue
+      }
     }
     let norm = match @core.normalize_rel_path(rel) {
       Ok(p) => p
@@ -118,14 +123,28 @@ async fn scan_dir_rec(
         }
         match target_kind {
           @fs.FileKind::Directory =>
-            if visited_dirs.contains(resolved) {
+            if for_package {
+              unsafe_paths.push(
+                "tree:" +
+                norm +
+                " (directory symlink cannot be reproduced by check-pack)",
+              )
+            } else if visited_dirs.contains(resolved) {
               unsafe_paths.push("tree:" + norm + " (directory symlink cycle)")
             } else {
               visited_dirs[resolved] = true
               directories[norm] = true
               scan_dir_rec(
-                root_real, full, norm, files, directories, executable_files, noise_paths,
-                unsafe_paths, visited_dirs,
+                root_real,
+                full,
+                norm,
+                files,
+                directories,
+                executable_files,
+                noise_paths,
+                unsafe_paths,
+                visited_dirs,
+                for_package~,
               )
               visited_dirs.remove(resolved)
             }
@@ -162,8 +181,16 @@ async fn scan_dir_rec(
           visited_dirs[resolved] = true
           directories[norm] = true
           scan_dir_rec(
-            root_real, full, norm, files, directories, executable_files, noise_paths,
-            unsafe_paths, visited_dirs,
+            root_real,
+            full,
+            norm,
+            files,
+            directories,
+            executable_files,
+            noise_paths,
+            unsafe_paths,
+            visited_dirs,
+            for_package~,
           )
           visited_dirs.remove(resolved)
         }
@@ -200,6 +227,14 @@ async fn scan_dir_rec(
 
 ///|
 pub async fn scan_source_tree(tree_dir : String) -> Result[ScannedTree, String] {
+  scan_tree(tree_dir, for_package=false)
+}
+
+///|
+async fn scan_tree(
+  tree_dir : String,
+  for_package~ : Bool,
+) -> Result[ScannedTree, String] {
   let root_real = @fs.realpath(tree_dir) catch {
     e =>
       return Err(
@@ -220,8 +255,16 @@ pub async fn scan_source_tree(tree_dir : String) -> Result[ScannedTree, String] 
   let visited_dirs : Map[String, Bool] = Map([])
   visited_dirs[root_real] = true
   scan_dir_rec(
-    root_real, root_real, "", files, directories, executable_files, noise_paths,
-    unsafe_paths, visited_dirs,
+    root_real,
+    root_real,
+    "",
+    files,
+    directories,
+    executable_files,
+    noise_paths,
+    unsafe_paths,
+    visited_dirs,
+    for_package~,
   )
   @core.sort_strings_lex(noise_paths)
   @core.sort_strings_lex(unsafe_paths)
