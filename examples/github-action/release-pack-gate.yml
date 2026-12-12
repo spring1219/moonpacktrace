@@ -16,7 +16,9 @@ jobs:
   check-pack:
     runs-on: ubuntu-latest
     env:
-      MOONPACKTRACE_REF: v0.5.0
+      # Pin the audited source, including the compiled-dependency check.
+      MOONPACKTRACE_REF: bd92716e18f0fcbc2b9f0a1401eaef5e9534ef07
+      MOON_REGISTRY_API: '1'
       CONSUMER_FIXTURE: examples/release-consumer
       CONSUMER_TARGETS: wasm-gc,native,js
     steps:
@@ -35,19 +37,46 @@ jobs:
       - name: Build MoonPackTrace
         run: |
           tool="$RUNNER_TEMP/moonpacktrace-tool"
-          git clone --depth 1 --branch "$MOONPACKTRACE_REF" https://github.com/spring1219/moonpacktrace.git "$tool"
+          git init -q "$tool"
           cd "$tool"
+          git fetch --quiet --depth 1 https://github.com/spring1219/moonpacktrace.git "$MOONPACKTRACE_REF"
+          git checkout --quiet --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$MOONPACKTRACE_REF"
           moon update
+          # Isolated consumers use the file index for transitive dependencies.
+          MOON_REGISTRY_API=0 moon update
           moon build src/cmd/moonpacktrace --target native --release --deny-warn
 
       - name: Verify the packaged library in a downstream module
         run: |
           consumer="$RUNNER_TEMP/moonpacktrace-consumer"
           cp -R -- "$CONSUMER_FIXTURE" "$consumer"
+          out="$RUNNER_TEMP/moonpacktrace-report"
+          mkdir "$out"
+          status=0
           "$RUNNER_TEMP/moonpacktrace-tool/_build/native/release/build/cmd/moonpacktrace/moonpacktrace.exe" \
             check-pack --tree . --consumer "$consumer" --target "$CONSUMER_TARGETS" \
             --consumer-cmd 'moon test --target {target}' --github-annotations \
-            --out "$RUNNER_TEMP/moonpacktrace-report"
+            --out "$out" || status=$?
+          if [[ -f "$out/report.json" || "$status" == 0 ]]; then
+            python3 - "$out" "$status" <<'PYTHON'
+          import hashlib, json, os, sys
+          from pathlib import Path
+
+          out = Path(sys.argv[1])
+          report = json.loads((out / "report.json").read_bytes())
+          requested = [s.strip() for s in os.environ["CONSUMER_TARGETS"].split(",")]
+          actual = [t["target"] for t in report["targets"]]
+          if not all(requested) or len(requested) != len(set(requested)) or sorted(requested) != sorted(actual):
+              sys.exit(f"Gate targets differ: requested {requested}, got {actual}")
+          status = int(sys.argv[2])
+          if report["pack_exit_code"] != status or (status == 0 and report["pack_status"] != "PACK_VERIFIED"):
+              sys.exit("Gate verdict differs from process status")
+          if hashlib.sha256((out / "packed.zip").read_bytes()).hexdigest() != report["original_zip_sha256"]:
+              sys.exit("Packaged ZIP does not match the gate report")
+          PYTHON
+          fi
+          exit "$status"
 
       - name: Upload the package gate report
         if: always()

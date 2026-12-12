@@ -97,14 +97,49 @@ jobs:
           include-hidden-files: true
           if-no-files-found: error
 
-      - name: Verify the example as shipped in the module ZIP
-        if: runner.os == 'Linux'
+  release-contract:
+    runs-on: ubuntu-latest
+    env:
+      MOON_REGISTRY_API: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install MoonBit and the YAML parser for workflow tests
+        shell: bash
+        run: |
+          curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash
+          echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
+          python -m pip install PyYAML==6.0.3
+
+      - name: Run the release template against healthy, defective and unimported libraries
+        run: python tests/template_audit.py
+
+      - name: Rebuild and test the distributed source ZIP
         shell: bash
         run: |
           moon package
+          sha256sum _build/publish/*.zip
           python3 -m zipfile -e _build/publish/*.zip "$RUNNER_TEMP/mpt-dist"
-          node "$RUNNER_TEMP/mpt-dist/examples/cross-target-demo/demo.mjs" \
-            "$PWD/_build/native/release/build/cmd/moonpacktrace/moonpacktrace.exe"
+          cd "$RUNNER_TEMP/mpt-dist"
+          moon test --target native --deny-warn
+          moon build src/cmd/moonpacktrace --target native --release --deny-warn
+          node examples/cross-target-demo/demo.mjs
+          python3 tests/registry_audit.py _build/native/release/build/cmd/moonpacktrace/moonpacktrace.exe
+
+      - name: Preserve the tested development ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: source-zip-${{ github.sha }}
+          path: _build/publish/*.zip
+          if-no-files-found: error
 
   replay-windows-on-linux:
     runs-on: ubuntu-latest

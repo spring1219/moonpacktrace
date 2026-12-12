@@ -8,7 +8,7 @@ MoonPackTrace（仓库：[spring1219/moonpacktrace](https://github.com/spring121
 
 ## 核心能力（当前源码）
 
-当前开发版标识为 `0.6.0-dev`。参见[Windows、Linux 与真实发行包验收记录](docs/validation-bbe57d4.md)。公开标签仍为 `v0.5.0`，使用下述新门禁规则时请从当前源码构建。
+当前开发版标识为 `0.6.0-dev`。参见[Windows、Linux 与真实发行包验收记录](docs/validation-bbe57d4.md)。公开标签仍为 `v0.5.0`，该版会放行只声明依赖、未导入目标库的测试。使用下述新门禁规则时请从当前源码构建，或使用下方固定到开发提交的工作流。
 
 - **纯 MoonBit Native 主导**：CLI、ZIP 解析/差集/ZIP STORE 确定性重打（基于 `bobzhang/zip`）、纯 MoonBit SHA-256、安全路径过滤、只读打包规则线索（`packaging_clues`）、候选集缩减搜索、进程内回环 HTTP 注册表（基于 `moonbitlang/async`）、隔离消费编排、JSON/Markdown 报告与独立 `replay` 复验全部由 MoonBit 实现（零 Python / Shell 主控胶水）。
 - **真实依赖语义**：每轮试验创建独立绝对路径 `MOON_HOME`、独立 `TEMP`/`TMP`/`TMPDIR` 与干净消费副本，强锁 `MOON_REGISTRY_API=0` 与 `NO_PROXY=127.0.0.1,localhost`，经 `127.0.0.1:0` 回环注册表真实下载目标 ZIP 并由 `moon` 工具链校验 SHA-256；支持传递依赖（同一诊断内只读索引快照与上游 ZIP 缓存，本地缓存优先、上游下载兜底）；显式计量目标包拉取次数，区分「基础设施/未实际消费目标包」与「用例失败」。
@@ -47,7 +47,7 @@ moon build src/cmd/moonpacktrace --target native --release --deny-warn
 
 下文的 `moonpacktrace` 指该可执行文件。Linux 可执行 `install -Dm755 _build/native/release/build/cmd/moonpacktrace/moonpacktrace.exe "$HOME/.local/bin/moonpacktrace"`，再将 `$HOME/.local/bin` 加入 PATH 并用 `moonpacktrace --version` 核对。纯编译检查可用 `--consumer-cmd "moon check --target {target}"`。
 
-**消费测试的依赖索引**　若库或下游另有注册表依赖，隔离试验需要文件索引。请在首次运行前执行 `MOON_REGISTRY_API=0 moon update`（PowerShell 中先设置 `$env:MOON_REGISTRY_API = '0'`）。检查 `$MOON_HOME/registry/index/user`，或用 `--upstream-cache` 指向包含该索引的注册表根目录。API 模式下载的 ZIP 不能代替索引。离线运行还需要 `cache/<作者>/<模块>/<版本>.zip`。打包阶段遵循宿主配置。
+**消费测试的依赖索引**　若库或下游另有注册表依赖，隔离试验需要文件索引。请在首次运行前执行 `MOON_REGISTRY_API=0 moon update`（PowerShell 中先设置 `$env:MOON_REGISTRY_API = '0'`）。未设置 `MOON_HOME` 时使用用户目录中的 `.moon`。以 `bobzhang/zip@0.1.4` 为例，检查 `$MOON_HOME/registry/index/user/bobzhang/zip.index`，或用 `--upstream-cache` 指向包含该索引的注册表根目录。API 模式下载的 ZIP 不能代替索引。离线运行还需要 `cache/<作者>/<模块>/<版本>.zip`。打包阶段遵循宿主配置。
 
 构建后运行 `node examples/cross-target-demo/demo.mjs`，可验证同一个 ZIP 在三个目标上的消费差异、诊断与发布门禁。示例不需要联网安装依赖。见[跨目标演示](examples/cross-target-demo/README.md)。
 
@@ -132,7 +132,11 @@ moonpacktrace check-pack --tree path/to/source-tree --consumer path/to/consumer 
 
 ### GitHub Actions 接入
 
-将[发布门禁工作流](examples/github-action/release-pack-gate.yml)复制到库仓库的 `.github/workflows/`。把 `CONSUMER_FIXTURE` 指向独立下游 MoonBit 模块，并在其中依赖本次打包的同名同版本库。按库支持的后端改 `CONSUMER_TARGETS`，按用例改消费命令。工作流从 `v0.5.0` tag 构建工具，将消费用例和报告放在仓库外。门禁非零会使检查失败，已生成的报告仍会上传。
+将[发布门禁工作流](examples/github-action/release-pack-gate.yml)复制到库仓库的 `.github/workflows/`。把 `CONSUMER_FIXTURE` 指向独立下游 MoonBit 模块，并在其中依赖本次打包的同名同版本库。按库支持的后端改 `CONSUMER_TARGETS`，按用例改消费命令。工作流从[开发提交 bd92716](https://github.com/spring1219/moonpacktrace/commit/bd92716e18f0fcbc2b9f0a1401eaef5e9534ef07)构建工具并校验完整提交号。已复制的旧模板请同步更新构建和验证两个步骤。消费模块要在 `moon.pkg` 中实际导入库并断言关键 API。用忽略规则将下游样例排除在库的发布包之外。
+
+工作流在仓库外创建新的消费和报告目录，逐项核对请求目标、报告目标、门禁退出码和 `packed.zip` 摘要。非零退出会使检查失败，已生成的报告仍会上传。发布时使用本次通过检查的同一份 ZIP。若另行打包，应再核对实际交付的文件。请仅对可信代码运行工作流。
+
+本仓库在 Linux CI 通过 `python3 tests/template_audit.py` 读取模板并实际执行构建与门禁步骤（需要 Git、Bash、MoonBit、Node.js、Python 3 和 PyYAML）。健康、缺件和只声明依赖的用例分别预期退出 `0`、`20`、`2`。运行时 CLI 本身不需要 PyYAML。
 
 ### 4. 独立复验已保存报告（`replay`）
 
@@ -141,7 +145,7 @@ moonpacktrace replay --report path/to/report-dir/report.json --repeat 2
 ```
 
 - `replay` 仅复验 `RECOVERED` 目标。含恢复目标时，JSON 顶层的 `replay_argv` 可作为独立参数数组使用，目标下的命令按本机 POSIX shell 或 Windows PowerShell 引用路径。重放会核对模块名、版本、模式及复跑次数。
-- 对格式 1.2 的报告，重放前检查目标退出码、可选的打包汇总、恢复路径唯一性、原包失败与复跑次数、撤回结果及试验日志。旧格式缺失日志时会提示。混合报告会标明 `partial replay`，即使重放成功也需查看原门禁退出码和每个跳过的目标。
+- 对格式 1.2 的报告，重放前检查目标退出码、可选的打包汇总、恢复路径唯一性、原包失败、全量回填、搜索次数、复跑和撤回证据，并核对跳过的健康目标的基线。旧格式缺失日志时会提示。混合报告会标明 `partial replay`，即使重放成功也需查看原门禁退出码和每个跳过的目标。
 - 强校验输入 ZIP 的 `original_zip_sha256` 及重建补包的 `recovered_zip_sha256`，拒绝空恢复集及模式不一致报告（退出码 `2`）。
 - 默认按报告记载读取输入，相对路径从调用目录解析。搬迁文件后可按需传 `--zip`、`--tree`、`--consumer` 覆盖对应路径。原 ZIP 和重建补包仍须匹配报告摘要，消费端仍须重现原故障并通过恢复与撤回验证。临时路径分隔符在 Windows 和 Linux 上统一。旧版 Windows 报告仍按完整输出摘要比对。
 - 报告记录 `consumer_tree_sha256` 及相对路径、逐文件 SHA-256 与目录清单。快照排除 `_build`、`.mooncakes`、`.git` 等缓存和噪声。新 POSIX 报告也记录可执行文件清单。重放会核对报告实际记录的文件字节、目录和执行位；旧报告若未记录执行位，重放会注明。
