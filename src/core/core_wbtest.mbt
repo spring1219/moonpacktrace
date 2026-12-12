@@ -57,10 +57,20 @@ test "manifest parser and index jsonl patcher" {
 ///|
 test "archive diff separates missing from content drifted and refuses overwrite" {
   let base_archive = @zip.Archive::empty()
-  let f1 = @file.File::deflate_of_bytes(b"name = \"demo/a\"\nversion = \"0.1.0\"\n", 0, 34)
-  let m1 = @member.Member::make(@fpath.Fpath("moon.mod"), @member.MemberKind::File(f1), mtime=@member.dos_epoch)
+  let f1 = @file.File::deflate_of_bytes(
+    b"name = \"demo/a\"\nversion = \"0.1.0\"\n", 0, 34,
+  )
+  let m1 = @member.Member::make(
+    @fpath.Fpath("moon.mod"),
+    @member.MemberKind::File(f1),
+    mtime=@member.dos_epoch,
+  )
   let f2 = @file.File::deflate_of_bytes(b"old_bytes", 0, 9)
-  let m2 = @member.Member::make(@fpath.Fpath("src/gen.mbt"), @member.MemberKind::File(f2), mtime=@member.dos_epoch)
+  let m2 = @member.Member::make(
+    @fpath.Fpath("src/gen.mbt"),
+    @member.MemberKind::File(f2),
+    mtime=@member.dos_epoch,
+  )
   base_archive.add(m1)
   base_archive.add(m2)
   let orig_bytes = base_archive.to_bytes()
@@ -89,11 +99,10 @@ test "archive diff separates missing from content drifted and refuses overwrite"
   assert_eq(rep_snap.entries["src/gen.mbt"], b"new_bytes")
   assert_eq(rep_snap.entries["src/missing_a.mbt"], b"pub fn a() -> Int { 1 }")
   assert_true(
-    build_patched_zip_with_replacements(
-      orig_bytes,
-      [],
-      [("src/does_not_exist.mbt", b"x")],
-    ) is Err(_),
+    build_patched_zip_with_replacements(orig_bytes, [], [
+      ("src/does_not_exist.mbt", b"x"),
+    ])
+    is Err(_),
   )
   // Deterministic repack on missing-only additions
   let (p1, s1) = build_patched_zip(orig_bytes, [
@@ -251,7 +260,8 @@ test "regression WIN-GPT-60/61: reject traversal in module name, version, import
   assert_true(
     parse_moon_mod(
       "name = \"ok/pkg\"\nversion = \"0.1.0\"\nimport { \"../evil@0.1.0\" }\n",
-    ) is Err(_),
+    )
+    is Err(_),
   )
   assert_true(validate_registry_zip_rel_path("../etc/passwd.zip") is Err(_))
   assert_true(validate_registry_zip_rel_path("a/b/../0.1.0.zip") is Err(_))
@@ -264,15 +274,37 @@ test "regression WIN-GPT-60/61: reject traversal in module name, version, import
 ///|
 test "regression WIN-GPT-60/61: reject duplicate or normalized-colliding ZIP entries" {
   let a = @zip.Archive::empty()
-  let f_mod = @file.File::deflate_of_bytes(b"name = \"demo/dup\"\nversion = \"0.1.0\"\n", 0, 36)
-  a.add(@member.Member::make(@fpath.Fpath("moon.mod"), @member.MemberKind::File(f_mod), mtime=@member.dos_epoch))
+  let f_mod = @file.File::deflate_of_bytes(
+    b"name = \"demo/dup\"\nversion = \"0.1.0\"\n", 0, 36,
+  )
+  a.add(
+    @member.Member::make(
+      @fpath.Fpath("moon.mod"),
+      @member.MemberKind::File(f_mod),
+      mtime=@member.dos_epoch,
+    ),
+  )
   let f1 = @file.File::deflate_of_bytes(b"v1", 0, 2)
   let f2 = @file.File::deflate_of_bytes(b"v2", 0, 2)
-  a.add(@member.Member::make(@fpath.Fpath("src/x.mbt"), @member.MemberKind::File(f1), mtime=@member.dos_epoch))
-  a.add(@member.Member::make(@fpath.Fpath("src/./x.mbt"), @member.MemberKind::File(f2), mtime=@member.dos_epoch))
+  a.add(
+    @member.Member::make(
+      @fpath.Fpath("src/x.mbt"),
+      @member.MemberKind::File(f1),
+      mtime=@member.dos_epoch,
+    ),
+  )
+  a.add(
+    @member.Member::make(
+      @fpath.Fpath("src/./x.mbt"),
+      @member.MemberKind::File(f2),
+      mtime=@member.dos_epoch,
+    ),
+  )
   let snap = inspect_zip_bytes(a.to_bytes()).unwrap()
   assert_false(snap.unsafe_paths.is_empty())
-  assert_true(build_patched_zip(a.to_bytes(), [("src/new.mbt", b"ok")]) is Err(_))
+  assert_true(
+    build_patched_zip(a.to_bytes(), [("src/new.mbt", b"ok")]) is Err(_),
+  )
 
   // Real ZIP containing parent traversal `../evil.mbt` must also be flagged unsafe
   let (trav_bytes, _) = build_zip_from_entries([
@@ -298,7 +330,12 @@ test "report json roundtrip preserves fields" {
     zip_path: "pkg.zip",
     tree_path: "tree",
     consumer_path: "consumer",
-    consumer_tree: Some(ConsumerTreeEvidence::from_bytes(Map([("check.mbt", b"example")]), Map([]))),
+    consumer_tree: Some(
+      ConsumerTreeEvidence::from_bytes(
+        Map([("check.mbt", b"example")]),
+        Map([]),
+      ),
+    ),
     original_zip_sha256: "abc123",
     budget: 40,
     repeat: 2,
@@ -348,13 +385,14 @@ test "report json roundtrip preserves fields" {
   assert_eq(parsed.overall_exit_code(), 0)
   assert_true(parsed.render_markdown().contains(".gitignore:3"))
   assert_true(parsed.render_markdown().contains("Suggested Packaging Checks"))
-  for invalid in [
-    ("repeat", Json::number(1.7)),
-    ("repeat", Json::number(0.0)),
-    ("budget", Json::number(2147483648.0)),
-    ("diagnosis_mode", Json::string("unknown")),
-    ("search_strategy", Json::string("unknown")),
-  ] {
+  for
+    invalid in [
+      ("repeat", Json::number(1.7)),
+      ("repeat", Json::number(0.0)),
+      ("budget", Json::number(2147483648.0)),
+      ("diagnosis_mode", Json::string("unknown")),
+      ("search_strategy", Json::string("unknown")),
+    ] {
     let bad = rep.to_json_value()
     guard bad is Object(obj) else { fail("expected report object") }
     obj[invalid.0] = invalid.1
@@ -374,27 +412,40 @@ test "report json roundtrip preserves fields" {
   let trial : TrialRecord = {
     phase: "adaptive_neighbor",
     added_files: ["b.mbt", "a.mbt"],
-    zip_sha256: "abc", exit_code: 1, passed: false,
-    target_zip_fetches: 1, infra_error: "", signature_preview: "failed",
+    zip_sha256: "abc",
+    exit_code: 1,
+    passed: false,
+    target_zip_fetches: 1,
+    infra_error: "",
+    signature_preview: "failed",
   }
   let adaptive = {
     ..rep,
     schema_version: "1.2",
     search_strategy: "adaptive",
-    targets: [{ ..rep.targets[0], trial_log: [trial] }],
+    targets: [{ ..rep.targets[0], trial_log: [trial], }],
   }
   let restored = parse_report_json(adaptive.to_json_string()).unwrap()
   assert_eq(restored.targets[0].trial_log, [trial])
   assert_eq(restored.to_json_string(), adaptive.to_json_string())
-  assert_true(restored.render_markdown().contains("Restoring original bytes for `gen.mbt` failed"))
+  assert_true(
+    restored
+    .render_markdown()
+    .contains("Restoring original bytes for `gen.mbt` failed"),
+  )
   assert_false(restored.render_markdown().contains("Not Replaced"))
   guard fields["targets"] is Array(targets) && targets[0] is Object(target) else {
     fail("expected a target")
   }
   target.remove("trial_log")
-  assert_true(parse_report_json(legacy.stringify()).unwrap().targets[0].trial_log.is_empty())
+  assert_true(
+    parse_report_json(legacy.stringify()).unwrap().targets[0].trial_log.is_empty(),
+  )
   target["trial_log"] = Json::array([Json::string("invalid")])
-  assert_true(parse_report_json(legacy.stringify()) is Err(msg) && msg.contains("trial_log"))
+  assert_true(
+    parse_report_json(legacy.stringify()) is Err(msg) &&
+    msg.contains("trial_log"),
+  )
 }
 
 ///|
@@ -409,10 +460,7 @@ test "packaging clues detect gitignore, moonignore negation, pre-build, native-s
   tree["generated/table.mbt"] = b"pub let t = 1\n"
   tree["assets/data.dat"] = b"bin"
   let clues = collect_packaging_clues(tree, [
-    "fonts/fonts_wasm_gen.mbt",
-    "fonts/fonts_gen.c",
-    "keep_gen.mbt",
-    "generated/table.mbt",
+    "fonts/fonts_wasm_gen.mbt", "fonts/fonts_gen.c", "keep_gen.mbt", "generated/table.mbt",
     "assets/data.dat",
   ])
   let has_clue = fn(path : String, kind : String) -> Bool {
@@ -453,7 +501,9 @@ test "packaging clues detect gitignore, moonignore negation, pre-build, native-s
 ///|
 test "regression LNX-GPT-76: large 400KB binary/source payload roundtrips cleanly via ZIP STORE" {
   let big_len = 400000
-  let big = Bytes::makei(big_len, fn(i) { ((i * 31 + (i >> 7)) & 0xff).to_byte() })
+  let big = Bytes::makei(big_len, fn(i) {
+    ((i * 31 + (i >> 7)) & 0xff).to_byte()
+  })
   let (base_bytes, _) = build_zip_from_entries([
     ("moon.mod", b"name = \"demo/big\"\nversion = \"0.1.0\"\n"),
     ("old.bin", b"old"),
@@ -475,21 +525,32 @@ test "regression LNX-GPT-76: large 400KB binary/source payload roundtrips cleanl
 ///|
 test "reused ZIP members preserve STORE bytes across replacement and restoration" {
   let (original, _) = build_zip_from_entries([
-    ("z.mbt", b"original"), ("a.mbt", b"keep"),
+    ("z.mbt", b"original"),
+    ("a.mbt", b"keep"),
   ]).unwrap()
   let patcher = ZipPatcher::new(inspect_zip_bytes(original).unwrap())
   let (restored, restored_sha) = build_zip_from_entries([
-    ("a.mbt", b"keep"), ("b.mbt", b"add"), ("z.mbt", b"original"),
+    ("a.mbt", b"keep"),
+    ("b.mbt", b"add"),
+    ("z.mbt", b"original"),
   ]).unwrap()
   let (replaced, replaced_sha) = build_zip_from_entries([
-    ("a.mbt", b"keep"), ("b.mbt", b"add"), ("z.mbt", b"replace"),
+    ("a.mbt", b"keep"),
+    ("b.mbt", b"add"),
+    ("z.mbt", b"replace"),
   ]).unwrap()
-  assert_eq(patcher.build([("b.mbt", b"add")], []).unwrap(), (restored, restored_sha))
+  assert_eq(
+    patcher.build([("b.mbt", b"add")], []).unwrap(),
+    (restored, restored_sha),
+  )
   assert_eq(
     patcher.build([("b.mbt", b"add")], [("z.mbt", b"replace")]).unwrap(),
     (replaced, replaced_sha),
   )
-  assert_eq(patcher.build([("b.mbt", b"add")], []).unwrap(), (restored, restored_sha))
+  assert_eq(
+    patcher.build([("b.mbt", b"add")], []).unwrap(),
+    (restored, restored_sha),
+  )
 }
 
 ///|
@@ -503,7 +564,9 @@ test "cross-platform fingerprints normalize the complete temporary path" {
   let old_windows = legacy_error_signatures(255, "", windows, windows_paths)[0]
   assert_true(legacy_error_signatures(255, "", linux, []).contains(old_windows))
   assert_false(
-    legacy_error_signatures(255, "", linux + "different final error", []).contains(old_windows),
+    legacy_error_signatures(255, "", linux + "different final error", []).contains(
+      old_windows,
+    ),
   )
 }
 
@@ -515,11 +578,29 @@ test "guided order combines observed declarations, paths and target metadata" {
     ("z_helper.mbt", b"pub fn absent_symbol() -> Int { 9 }"),
   ])
   let candidates = ["a_decoy.mbt", "mid.c", "z_helper.mbt"]
-  let ranked = rank_candidates(candidates, files, [], "wasm-gc", "The value identifier absent_symbol is unbound.")
+  let ranked = rank_candidates(
+    candidates,
+    files,
+    [],
+    "wasm-gc",
+    "The value identifier absent_symbol is unbound.",
+  )
   assert_eq(ranked, ["z_helper.mbt", "a_decoy.mbt", "mid.c"])
-  assert_eq(DdminState::new(ranked, 8, preserve_order=true).current_subset(), ranked)
+  assert_eq(
+    DdminState::new(ranked, 8, preserve_order=true).current_subset(),
+    ranked,
+  )
   assert_eq(DdminState::new(ranked, 8).current_subset(), candidates)
-  assert_eq(rank_candidates(candidates, files, [], "native", "input <TMP>/mid.c missing")[0], "mid.c")
+  assert_eq(
+    rank_candidates(
+      candidates,
+      files,
+      [],
+      "native",
+      "input <TMP>/mid.c missing",
+    )[0],
+    "mid.c",
+  )
 }
 
 ///|
@@ -553,7 +634,9 @@ test "JSON and DSL module clues distinguish paths, outputs, inputs and target de
     ),
     ("lib/moon.pkg", pkg),
   ])
-  let paths = ["lib/feature.mbt", "lib/generated.mbt", "lib/stub.c", "lib/keep.txt"]
+  let paths = [
+    "lib/feature.mbt", "lib/generated.mbt", "lib/stub.c", "lib/keep.txt",
+  ]
   let clues = collect_packaging_clues(values, paths)
   assert_true(
     clues.any(c => {
@@ -606,9 +689,16 @@ test "ZIP rejects empty and truncated input and compares newline bytes exactly" 
   assert_true(inspect_zip_bytes(empty) is Err(_))
   assert_true(inspect_zip_bytes(b"") is Err(_))
   let (bytes, _) = build_zip_from_entries([("a.mbt", b"line\r\n")]).unwrap()
-  assert_true(inspect_zip_bytes(bytes[:bytes.length() - 8].to_owned()) is Err(_))
+  assert_true(
+    inspect_zip_bytes(bytes[:bytes.length() - 8].to_owned()) is Err(_),
+  )
   assert_true(inspect_zip_bytes(b"not an archive") is Err(_))
-  let diff = compute_tree_diff(inspect_zip_bytes(bytes).unwrap(), Map([("a.mbt", b"line\n")]), [], [])
+  let diff = compute_tree_diff(
+    inspect_zip_bytes(bytes).unwrap(),
+    Map([("a.mbt", b"line\n")]),
+    [],
+    [],
+  )
   assert_eq(diff.content_drifted_paths, ["a.mbt"])
 }
 
@@ -618,14 +708,8 @@ test "double-star ignore rules respect directory boundaries" {
     (".gitignore", b"src/**/generated.mbt\n**/top.mbt\nsrc/assets/**\n"),
   ])
   let clues = collect_packaging_clues(tree, [
-    "src/generated.mbt",
-    "src/a/b/generated.mbt",
-    "src/mygenerated.mbt",
-    "top.mbt",
-    "deep/top.mbt",
-    "mytop.mbt",
-    "src/assets/font.bin",
-    "src/assets/sub/font.bin",
+    "src/generated.mbt", "src/a/b/generated.mbt", "src/mygenerated.mbt", "top.mbt",
+    "deep/top.mbt", "mytop.mbt", "src/assets/font.bin", "src/assets/sub/font.bin",
   ])
   let matched : Array[String] = []
   for c in clues {
@@ -743,7 +827,9 @@ test "report parser rejects unknown schema_version and binds executable permissi
   assert_true(plain.sha256 != exec.sha256)
   assert_false(plain.binds_executables)
   let known_empty = ConsumerTreeEvidence::from_bytes(
-    Map([("verify.sh", b"#!/bin/sh\necho ok\n")]), Map([]), executable_files=Map([]),
+    Map([("verify.sh", b"#!/bin/sh\necho ok\n")]),
+    Map([]),
+    executable_files=Map([]),
   )
   assert_true(known_empty.binds_executables)
   assert_eq(plain.sha256, known_empty.sha256)
@@ -777,55 +863,87 @@ test "report parser rejects unknown schema_version and binds executable permissi
   let parsed = parse_report_json(rep.to_json_string()).unwrap()
   assert_eq(parsed.consumer_tree.unwrap().executable_files, ["verify.sh"])
   for evidence in [plain, known_empty] {
-    let restored = parse_report_json({ ..rep, consumer_tree: Some(evidence) }.to_json_string()).unwrap()
-    assert_eq(restored.consumer_tree.unwrap().binds_executables, evidence.binds_executables)
+    let restored = parse_report_json(
+      { ..rep, consumer_tree: Some(evidence), }.to_json_string(),
+    ).unwrap()
+    assert_eq(
+      restored.consumer_tree.unwrap().binds_executables,
+      evidence.binds_executables,
+    )
   }
 
-  let bad_schema = { ..rep, schema_version: "9.9" }.to_json_string()
+  let bad_schema = { ..rep, schema_version: "9.9", }.to_json_string()
   assert_true(parse_report_json(bad_schema) is Err(_))
-  let bad_empty = { ..rep, schema_version: "" }.to_json_string()
+  let bad_empty = { ..rep, schema_version: "", }.to_json_string()
   assert_true(parse_report_json(bad_empty) is Err(_))
-  let ok_v10 = { ..rep, schema_version: "1.0" }.to_json_string()
+  let ok_v10 = { ..rep, schema_version: "1.0", }.to_json_string()
   assert_true(parse_report_json(ok_v10) is Ok(_))
 }
 
 ///|
 test "nested Git rules honor effective exceptions and stop at excluded directories" {
   let tree : Map[String, Bytes] = Map([
-    (".gitignore", b"src/**/generated.mbt\nblocked/\nsealed\nopened/\n!opened/\n*.log\n"),
-    ("src/deep/.gitignore", b"# keep generated code\n!generated.mbt\ntrace.log\n"),
+    (
+      ".gitignore", b"src/**/generated.mbt\nblocked/\nsealed\nopened/\n!opened/\n*.log\n",
+    ),
+    (
+      "src/deep/.gitignore", b"# keep generated code\n!generated.mbt\ntrace.log\n",
+    ),
     ("src/deep/.moonignore", b"generated.mbt\n"),
     ("blocked/.gitignore", b"!file.mbt\n"),
     ("sealed/.gitignore", b"!file.mbt\n"),
     ("opened/.gitignore", b"!visible.log\n"),
   ])
   let clues = collect_packaging_clues(tree, [
-    "src/deep/generated.mbt", "src/deep/trace.log", "blocked/file.mbt",
-    "sealed/file.mbt", "opened/visible.log",
+    "src/deep/generated.mbt", "src/deep/trace.log", "blocked/file.mbt", "sealed/file.mbt",
+    "opened/visible.log",
   ])
   let git = clues.filter(c => c.clue_kind == "gitignore_match")
   assert_eq(git.length(), 3)
-  assert_true(git.any(c => c.path == "blocked/file.mbt" && c.source_file == ".gitignore" && c.line == Some(2)))
-  assert_true(git.any(c => c.path == "sealed/file.mbt" && c.source_file == ".gitignore" && c.line == Some(3)))
-  assert_true(git.any(c => c.path == "src/deep/trace.log" && c.source_file == "src/deep/.gitignore" && c.line == Some(3)))
-  assert_true(clues.any(c => c.path == "src/deep/generated.mbt" && c.clue_kind == "moonignore_match"))
+  assert_true(
+    git.any(c => {
+      c.path == "blocked/file.mbt" &&
+      c.source_file == ".gitignore" &&
+      c.line == Some(2)
+    }),
+  )
+  assert_true(
+    git.any(c => {
+      c.path == "sealed/file.mbt" &&
+      c.source_file == ".gitignore" &&
+      c.line == Some(3)
+    }),
+  )
+  assert_true(
+    git.any(c => {
+      c.path == "src/deep/trace.log" &&
+      c.source_file == "src/deep/.gitignore" &&
+      c.line == Some(3)
+    }),
+  )
+  assert_true(
+    clues.any(c => {
+      c.path == "src/deep/generated.mbt" && c.clue_kind == "moonignore_match"
+    }),
+  )
 }
 
 ///|
 test "SHA-256 handles one and two padding blocks after complete input blocks" {
-  for (size, digest) in [
-    (55, "463eb28e72f82e0a96c0a4cc53690c571281131f672aa229e0d45ae59b598b59"),
-    (56, "da2ae4d6b36748f2a318f23e7ab1dfdf45acdc9d049bd80e59de82a60895f562"),
-    (63, "29af2686fd53374a36b0846694cc342177e428d1647515f078784d69cdb9e488"),
-    (64, "fdeab9acf3710362bd2658cdc9a29e8f9c757fcf9811603a8c447cd1d9151108"),
-    (65, "4bfd2c8b6f1eec7a2afeb48b934ee4b2694182027e6d0fc075074f2fabb31781"),
-    (119, "da18797ed7c3a777f0847f429724a2d8cd5138e6ed2895c3fa1a6d39d18f7ec6"),
-    (120, "f52b23db1fbb6ded89ef42a23ce0c8922c45f25c50b568a93bf1c075420bbb7c"),
-    (127, "92ca0fa6651ee2f97b884b7246a562fa71250fedefe5ebf270d31c546bfea976"),
-    (128, "471fb943aa23c511f6f72f8d1652d9c880cfa392ad80503120547703e56a2be5"),
-    (129, "5099c6a56203f9687f7d33f4bfdf576d31dc91f6b695ecea38b2770c87631135"),
-    (1024, "785b0751fc2c53dc14a4ce3d800e69ef9ce1009eb327ccf458afe09c242c26c9"),
-  ] {
+  for
+    (size, digest) in [
+      (55, "463eb28e72f82e0a96c0a4cc53690c571281131f672aa229e0d45ae59b598b59"),
+      (56, "da2ae4d6b36748f2a318f23e7ab1dfdf45acdc9d049bd80e59de82a60895f562"),
+      (63, "29af2686fd53374a36b0846694cc342177e428d1647515f078784d69cdb9e488"),
+      (64, "fdeab9acf3710362bd2658cdc9a29e8f9c757fcf9811603a8c447cd1d9151108"),
+      (65, "4bfd2c8b6f1eec7a2afeb48b934ee4b2694182027e6d0fc075074f2fabb31781"),
+      (119, "da18797ed7c3a777f0847f429724a2d8cd5138e6ed2895c3fa1a6d39d18f7ec6"),
+      (120, "f52b23db1fbb6ded89ef42a23ce0c8922c45f25c50b568a93bf1c075420bbb7c"),
+      (127, "92ca0fa6651ee2f97b884b7246a562fa71250fedefe5ebf270d31c546bfea976"),
+      (128, "471fb943aa23c511f6f72f8d1652d9c880cfa392ad80503120547703e56a2be5"),
+      (129, "5099c6a56203f9687f7d33f4bfdf576d31dc91f6b695ecea38b2770c87631135"),
+      (1024, "785b0751fc2c53dc14a4ce3d800e69ef9ce1009eb327ccf458afe09c242c26c9"),
+    ] {
     assert_eq(sha256_hex(Bytes::makei(size, i => i.to_byte())), digest)
   }
 }
@@ -839,10 +957,15 @@ test "archive sorting preserves Unicode scalar order and prefixes" {
 
 ///|
 test "archive digest mismatch takes precedence over malformed archive errors" {
-  assert_true(inspect_zip_bytes(b"invalid", expected_sha256="wrong") is Err(msg) &&
-    msg.contains("original ZIP SHA-256 mismatch"))
-  assert_true(inspect_zip_bytes(b"invalid", expected_sha256=sha256_hex(b"invalid")) is Err(msg) &&
-    msg.contains("failed to decode zip archive"))
+  assert_true(
+    inspect_zip_bytes(b"invalid", expected_sha256="wrong") is Err(msg) &&
+    msg.contains("original ZIP SHA-256 mismatch"),
+  )
+  assert_true(
+    inspect_zip_bytes(b"invalid", expected_sha256=sha256_hex(b"invalid"))
+    is Err(msg) &&
+    msg.contains("failed to decode zip archive"),
+  )
 }
 
 ///|
@@ -862,15 +985,23 @@ test "glob matching respects directory boundaries and long ambiguous patterns" {
 test "patcher merges additions before, between and after original members" {
   let (base, _) = build_zip_from_entries([("d", b"d"), ("b", b"b")]).unwrap()
   let patcher = ZipPatcher::new(inspect_zip_bytes(base).unwrap())
-  let mixed = patcher.build(
-    [("e", b"e"), ("c", b"c"), ("a", b"a")],
-    [("b", b"changed")],
-  ).unwrap()
-  assert_eq(mixed, build_zip_from_entries([
-    ("a", b"a"), ("b", b"changed"), ("c", b"c"), ("d", b"d"), ("e", b"e"),
-  ]).unwrap())
-  assert_eq(patcher.build([], []).unwrap(),
-    build_zip_from_entries([("b", b"b"), ("d", b"d")]).unwrap())
+  let mixed = patcher
+    .build([("e", b"e"), ("c", b"c"), ("a", b"a")], [("b", b"changed")])
+    .unwrap()
+  assert_eq(
+    mixed,
+    build_zip_from_entries([
+      ("a", b"a"),
+      ("b", b"changed"),
+      ("c", b"c"),
+      ("d", b"d"),
+      ("e", b"e"),
+    ]).unwrap(),
+  )
+  assert_eq(
+    patcher.build([], []).unwrap(),
+    build_zip_from_entries([("b", b"b"), ("d", b"d")]).unwrap(),
+  )
 }
 
 ///|
@@ -886,7 +1017,7 @@ test "packaging clues use only ancestor configs in source path order" {
   ])
   let clues = collect_packaging_clues(tree, ["a/stub.c", "b/stub.c"])
   assert_eq(clues.map(c => c.source_file), [
-    ".moonignore", "a/.moonignore", "a/moon.pkg", "a/moon.pkg.json",
-    "moon.pkg", "a/stub.c", ".moonignore", "b/stub.c",
+    ".moonignore", "a/.moonignore", "a/moon.pkg", "a/moon.pkg.json", "moon.pkg",
+    "a/stub.c", ".moonignore", "b/stub.c",
   ])
 }

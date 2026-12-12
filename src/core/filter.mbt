@@ -6,7 +6,7 @@ fn is_ascii_letter(c : Char) -> Bool {
 ///|
 fn to_lower_ascii(c : Char) -> Char {
   if c >= 'A' && c <= 'Z' {
-    Int::unsafe_to_char(c.to_int() + 32)
+    Int32::unsafe_to_char(c.to_int() + 32)
   } else {
     c
   }
@@ -146,7 +146,7 @@ pub fn is_safe_tree_target(root_real : String, target_real : String) -> Bool {
 }
 
 ///|
-pub fn lex_compare(a : String, b : String) -> Int {
+pub fn lex_compare(a : String, b : String) -> Int32 {
   let right = b.iter()
   for left in a {
     guard right.next() is Some(ch) else { return 1 }
@@ -154,7 +154,11 @@ pub fn lex_compare(a : String, b : String) -> Int {
       return left.compare(ch)
     }
   }
-  if right.next() is Some(_) { -1 } else { 0 }
+  if right.next() is Some(_) {
+    -1
+  } else {
+    0
+  }
 }
 
 ///|

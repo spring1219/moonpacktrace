@@ -231,7 +231,7 @@ pub fn parse_moon_mod(content : String) -> Result[ModManifest, String] {
     Err(e) => return Err(e)
     Ok(_) => ()
   }
-  Ok({ name, version, imports })
+  Ok({ name, version, imports, })
 }
 
 ///|
@@ -264,11 +264,13 @@ fn parse_moon_mod_json(content : String) -> Result[ModManifest, String] {
             match v {
               String(ver) => {
                 match split_module_name(k) {
-                  Err(e) => return Err("invalid dep name in moon.mod.json: " + e)
+                  Err(e) =>
+                    return Err("invalid dep name in moon.mod.json: " + e)
                   Ok(_) => ()
                 }
                 match validate_version_str(ver) {
-                  Err(e) => return Err("invalid dep version in moon.mod.json: " + e)
+                  Err(e) =>
+                    return Err("invalid dep version in moon.mod.json: " + e)
                   Ok(_) => ()
                 }
                 imports.push((k, ver))
@@ -278,7 +280,7 @@ fn parse_moon_mod_json(content : String) -> Result[ModManifest, String] {
           }
         _ => ()
       }
-      Ok({ name, version, imports })
+      Ok({ name, version, imports, })
     }
     _ => Err("moon.mod.json root must be object")
   }
@@ -384,7 +386,7 @@ pub fn patch_index_jsonl(
         if line.is_empty() {
           continue
         }
-        let matches_ver = match (try Some(@json.parse(line)) catch { _ => None }) {
+        let matches_ver = match (Some(@json.parse(line)) catch { _ => None }) {
           Some(Object(o)) =>
             match o.get("version") {
               Some(String(v)) => v == manifest.version

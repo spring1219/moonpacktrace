@@ -1,11 +1,11 @@
 ///|
 priv enum AdaptivePhase {
-  Focus(Int)
+  Focus(Int32)
   // Failing prefix length, retained suffix length, and whether the remaining
   // prefix still touches the previous boundary (no successful cut since).
-  Bisect(Int, Int, Bool)
-  Neighbor(Int)
-  Trim(Int)
+  Bisect(Int32, Int32, Bool)
+  Neighbor(Int32)
+  Trim(Int32)
 }
 
 ///|
@@ -15,7 +15,7 @@ pub fn DdminState::adaptive(
   candidates : Array[String],
   files : Map[String, Bytes],
   failure : String,
-  budget : Int,
+  budget : Int32,
 ) -> DdminState {
   let scores = diagnostic_scores(candidates, files, failure)
   let order : Array[String] = []
@@ -48,18 +48,24 @@ fn DdminState::advance_adaptive(
   if passed {
     self.current = probe
   }
-  self.adaptive = Some(match phase {
-    Focus(n) => Bisect(if passed { 0 } else { n }, 0, false)
-    Bisect(lower, kept, adjacent) =>
-      if passed {
-        Bisect(lower, kept, false)
-      } else {
-        Bisect(probe.length() - kept, kept, adjacent)
-      }
-    Neighbor(kept) =>
-      if passed { Bisect(-1, kept, false) } else { Neighbor(kept + 1) }
-    Trim(i) => Trim(if passed { 0 } else { i + 1 })
-  })
+  self.adaptive = Some(
+    match phase {
+      Focus(n) => Bisect(if passed { 0 } else { n }, 0, false)
+      Bisect(lower, kept, adjacent) =>
+        if passed {
+          Bisect(lower, kept, false)
+        } else {
+          Bisect(probe.length() - kept, kept, adjacent)
+        }
+      Neighbor(kept) =>
+        if passed {
+          Bisect(-1, kept, false)
+        } else {
+          Neighbor(kept + 1)
+        }
+      Trim(i) => Trim(if passed { 0 } else { i + 1 })
+    },
+  )
 }
 
 ///|

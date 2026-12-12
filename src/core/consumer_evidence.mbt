@@ -131,7 +131,9 @@ fn parse_consumer_tree_evidence(
   }
   let seen_exec : Map[String, Bool] = Map([])
   for path in executable_files {
-    if !evidence_path_valid(path) || !files.contains(path) || seen_exec.contains(path) {
+    if !evidence_path_valid(path) ||
+      !files.contains(path) ||
+      seen_exec.contains(path) {
       return Err("invalid consumer_tree executable evidence")
     }
     seen_exec[path] = true
@@ -139,7 +141,11 @@ fn parse_consumer_tree_evidence(
   if sha != consumer_tree_digest(files, directories, executable_files) {
     return Err("consumer_tree evidence SHA-256 mismatch")
   }
-  Ok({ sha256: sha, files, directories, executable_files,
+  Ok({
+    sha256: sha,
+    files,
+    directories,
+    executable_files,
     binds_executables: fields.contains("consumer_tree_executables"),
   })
 }

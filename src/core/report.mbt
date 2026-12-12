@@ -44,7 +44,7 @@ pub fn TargetStatus::from_str(s : String) -> TargetStatus? {
 }
 
 ///|
-pub fn TargetStatus::exit_code(self : TargetStatus) -> Int {
+pub fn TargetStatus::exit_code(self : TargetStatus) -> Int32 {
   match self {
     Recovered => 0
     OriginalAlreadyPasses => 10
@@ -63,9 +63,9 @@ pub(all) struct TrialRecord {
   phase : String
   added_files : Array[String]
   zip_sha256 : String
-  exit_code : Int
+  exit_code : Int32
   passed : Bool
-  target_zip_fetches : Int
+  target_zip_fetches : Int32
   infra_error : String
   signature_preview : String
 }
@@ -82,11 +82,11 @@ pub(all) struct TargetReport {
   replaced_drifted_files : Array[String]
   unconverged_passing_subset : Array[String]
   recovered_zip_sha256 : String
-  original_exit_code : Int
+  original_exit_code : Int32
   original_error_signature : String
   rollback_verified : Bool
-  trials_used : Int
-  cold_installs : Int
+  trials_used : Int32
+  cold_installs : Int32
   repro_commands : Array[String]
   trial_log : Array[TrialRecord]
 }
@@ -107,8 +107,8 @@ pub(all) struct DiagnosisReport {
   consumer_path : String
   consumer_tree : ConsumerTreeEvidence?
   original_zip_sha256 : String
-  budget : Int
-  repeat : Int
+  budget : Int32
+  repeat : Int32
   missing_candidates : Array[String]
   content_drifted_paths : Array[String]
   excluded_noise_paths : Array[String]
@@ -148,6 +148,7 @@ fn clue_line_to_json(line : Int32?) -> Json {
     None => Json::null()
   }
 }
+
 ///|
 pub fn PackagingClue::to_json_value(c : PackagingClue) -> Json {
   let obj : Map[String, Json] = Map([])
@@ -178,7 +179,13 @@ fn target_report_to_json(r : TargetReport, adaptive~ : Bool) -> Json {
   let obj : Map[String, Json] = Map([])
   obj["target"] = Json::string(r.target)
   obj["consumer_cmd"] = Json::string(r.consumer_cmd)
-  obj["target_verification"] = Json::string(if r.consumer_target_verified { "verified" } else { "unverified" })
+  obj["target_verification"] = Json::string(
+    if r.consumer_target_verified {
+      "verified"
+    } else {
+      "unverified"
+    },
+  )
   obj["status"] = Json::string(r.status.as_str())
   obj["exit_code"] = Json::number(r.status.exit_code().to_double())
   obj["detail"] = Json::string(r.detail)
@@ -226,7 +233,9 @@ pub fn DiagnosisReport::to_json_value(self : DiagnosisReport) -> Json {
     obj["consumer_tree_files"] = evidence.files_json()
     obj["consumer_tree_directories"] = str_array_to_json(evidence.directories)
     if evidence.binds_executables {
-      obj["consumer_tree_executables"] = str_array_to_json(evidence.executable_files)
+      obj["consumer_tree_executables"] = str_array_to_json(
+        evidence.executable_files,
+      )
     }
   }
   obj["original_zip_sha256"] = Json::string(self.original_zip_sha256)
@@ -244,7 +253,9 @@ pub fn DiagnosisReport::to_json_value(self : DiagnosisReport) -> Json {
   )
   let targets_arr : Array[Json] = []
   for t in self.targets {
-    targets_arr.push(target_report_to_json(t, adaptive=self.search_strategy == "adaptive"))
+    targets_arr.push(
+      target_report_to_json(t, adaptive=self.search_strategy == "adaptive"),
+    )
   }
   obj["targets"] = Json::array(targets_arr)
   Json::object(obj)
@@ -256,7 +267,7 @@ pub fn DiagnosisReport::to_json_string(self : DiagnosisReport) -> String {
 }
 
 ///|
-fn TargetStatus::severity_rank(self : TargetStatus) -> Int {
+fn TargetStatus::severity_rank(self : TargetStatus) -> Int32 {
   match self {
     InfraError => 100
     UnsafePathRejected => 90
@@ -270,7 +281,7 @@ fn TargetStatus::severity_rank(self : TargetStatus) -> Int {
 }
 
 ///|
-pub fn DiagnosisReport::overall_exit_code(self : DiagnosisReport) -> Int {
+pub fn DiagnosisReport::overall_exit_code(self : DiagnosisReport) -> Int32 {
   if self.targets.is_empty() {
     return 2
   }
@@ -285,7 +296,9 @@ pub fn DiagnosisReport::overall_exit_code(self : DiagnosisReport) -> Int {
 }
 
 ///|
-pub fn DiagnosisReport::pack_gate_result(self : DiagnosisReport) -> (Int, String) {
+pub fn DiagnosisReport::pack_gate_result(
+  self : DiagnosisReport,
+) -> (Int32, String) {
   if self.targets.is_empty() {
     return (2, "INFRA_ERROR")
   }
@@ -329,10 +342,11 @@ fn req_str(obj : Map[String, Json], key : String) -> Result[String, String] {
 }
 
 ///|
-fn req_int(obj : Map[String, Json], key : String) -> Result[Int, String] {
+fn req_int(obj : Map[String, Json], key : String) -> Result[Int32, String] {
   match obj.get(key) {
     Some(Number(n, ..)) if n >= -2147483648.0 &&
-      n <= 2147483647.0 && n == n.to_int().to_double() => Ok(n.to_int())
+      n <= 2147483647.0 &&
+      n == n.to_int().to_double() => Ok(n.to_int())
     _ => Err("missing or invalid 32-bit integer: " + key)
   }
 }
@@ -507,7 +521,8 @@ pub fn parse_report_json(text : String) -> Result[DiagnosisReport, String] {
     Ok(v) => v
     Err(e) => return Err(e)
   }
-  let content_drifted_paths = match req_str_array(obj, "content_drifted_paths") {
+  let content_drifted_paths = match
+    req_str_array(obj, "content_drifted_paths") {
     Ok(v) => v
     Err(e) => return Err(e)
   }
@@ -515,7 +530,8 @@ pub fn parse_report_json(text : String) -> Result[DiagnosisReport, String] {
     Ok(v) => v
     Err(e) => return Err(e)
   }
-  let rejected_unsafe_paths = match req_str_array(obj, "rejected_unsafe_paths") {
+  let rejected_unsafe_paths = match
+    req_str_array(obj, "rejected_unsafe_paths") {
     Ok(v) => v
     Err(e) => return Err(e)
   }
@@ -585,7 +601,10 @@ pub fn parse_report_json(text : String) -> Result[DiagnosisReport, String] {
     let consumer_target_verified = match tobj.get("target_verification") {
       Some(String("verified")) => true
       None | Some(String("unverified")) => false
-      _ => return Err("invalid target_verification: expected verified or unverified")
+      _ =>
+        return Err(
+          "invalid target_verification: expected verified or unverified",
+        )
     }
     let status_str = match req_str(tobj, "status") {
       Ok(v) => v
@@ -652,9 +671,11 @@ pub fn parse_report_json(text : String) -> Result[DiagnosisReport, String] {
     // recorded trials instead of trusting a separately supplied summary.
     let trial_log : Array[TrialRecord] = match tobj.get("trial_log") {
       None => []
-      Some(raw) => @json.from_json(raw) catch {
-        e => return Err("invalid trial_log for " + target + ": " + e.to_string())
-      }
+      Some(raw) =>
+        @json.from_json(raw) catch {
+          e =>
+            return Err("invalid trial_log for " + target + ": " + e.to_string())
+        }
     }
     targets.push({
       target,
@@ -713,7 +734,9 @@ pub fn packaging_rule_location(file : String, line : Int32?) -> String {
 pub fn DiagnosisReport::render_markdown(self : DiagnosisReport) -> String {
   let sb = StringBuilder()
   sb.write_string("# MoonPackTrace Diagnosis Report\n\n")
-  sb.write_string("- **Module**: `" + self.module_name + "@" + self.module_version + "`\n")
+  sb.write_string(
+    "- **Module**: `" + self.module_name + "@" + self.module_version + "`\n",
+  )
   sb.write_string("- **Diagnosis Mode**: `" + self.diagnosis_mode + "`\n")
   sb.write_string("- **Search strategy**: `" + self.search_strategy + "`\n")
   if self.consumer_tree is Some(evidence) {
@@ -722,22 +745,46 @@ pub fn DiagnosisReport::render_markdown(self : DiagnosisReport) -> String {
   for warning in self.workspace_warnings {
     sb.write_string("- **Workspace warning**: " + warning + "\n")
   }
-  sb.write_string("- **Original ZIP SHA-256**: `" + self.original_zip_sha256 + "`\n")
-  sb.write_string("- **Missing Candidates**: " + self.missing_candidates.length().to_string() + "\n")
+  sb.write_string(
+    "- **Original ZIP SHA-256**: `" + self.original_zip_sha256 + "`\n",
+  )
+  sb.write_string(
+    "- **Missing Candidates**: " +
+    self.missing_candidates.length().to_string() +
+    "\n",
+  )
   let drift_label = if self.diagnosis_mode == "missing-or-drifted" {
     "Content Drifted (eligible for replacement)"
   } else {
     "Content Drifted (not replaced)"
   }
-  sb.write_string("- **" + drift_label + "**: " + self.content_drifted_paths.length().to_string() + "\n")
-  sb.write_string("- **Excluded Noise Paths**: " + self.excluded_noise_paths.length().to_string() + "\n")
-  sb.write_string("- **Rejected Unsafe Paths**: " + self.rejected_unsafe_paths.length().to_string() + "\n")
+  sb.write_string(
+    "- **" +
+    drift_label +
+    "**: " +
+    self.content_drifted_paths.length().to_string() +
+    "\n",
+  )
+  sb.write_string(
+    "- **Excluded Noise Paths**: " +
+    self.excluded_noise_paths.length().to_string() +
+    "\n",
+  )
+  sb.write_string(
+    "- **Rejected Unsafe Paths**: " +
+    self.rejected_unsafe_paths.length().to_string() +
+    "\n",
+  )
   sb.write_string("- **Scope**: " + self.scope_note + "\n\n")
   if !self.content_drifted_paths.is_empty() {
     if self.diagnosis_mode == "missing-or-drifted" {
-      sb.write_string("## Content-Drifted Paths (See Per-Target Replacements)\n")
+      sb.write_string(
+        "## Content-Drifted Paths (See Per-Target Replacements)\n",
+      )
     } else {
-      sb.write_string("## Content-Drifted Paths (Negative Control, Not Replaced)\n")
+      sb.write_string(
+        "## Content-Drifted Paths (Negative Control, Not Replaced)\n",
+      )
     }
     for p in self.content_drifted_paths {
       sb.write_string("- `" + p + "`\n")
@@ -753,15 +800,31 @@ pub fn DiagnosisReport::render_markdown(self : DiagnosisReport) -> String {
   }
   sb.write_string("## Per-Target Results\n\n")
   for t in self.targets {
-    sb.write_string("### Target `" + t.target + "` — `" + t.status.as_str() + "`\n")
+    sb.write_string(
+      "### Target `" + t.target + "` — `" + t.status.as_str() + "`\n",
+    )
     sb.write_string("- **Command**: `" + t.consumer_cmd + "`\n")
-    let verification = if t.consumer_target_verified { "verified" } else { "unverified" }
+    let verification = if t.consumer_target_verified {
+      "verified"
+    } else {
+      "unverified"
+    }
     sb.write_string("- **Consumer target**: " + verification + "\n")
     sb.write_string("- **Detail**: " + t.detail + "\n")
-    sb.write_string("- **Trials Used / Cold Installs**: " + t.trials_used.to_string() + " / " + t.cold_installs.to_string() + "\n")
-    sb.write_string("- **Rollback Verified**: `" + t.rollback_verified.to_string() + "`\n")
+    sb.write_string(
+      "- **Trials Used / Cold Installs**: " +
+      t.trials_used.to_string() +
+      " / " +
+      t.cold_installs.to_string() +
+      "\n",
+    )
+    sb.write_string(
+      "- **Rollback Verified**: `" + t.rollback_verified.to_string() + "`\n",
+    )
     if !t.recovered_zip_sha256.is_empty() {
-      sb.write_string("- **Recovered ZIP SHA-256**: `" + t.recovered_zip_sha256 + "`\n")
+      sb.write_string(
+        "- **Recovered ZIP SHA-256**: `" + t.recovered_zip_sha256 + "`\n",
+      )
     }
     if !t.recovered_files.is_empty() {
       sb.write_string("- **Recovered Missing Files**:\n")
@@ -778,12 +841,25 @@ pub fn DiagnosisReport::render_markdown(self : DiagnosisReport) -> String {
     if self.search_strategy == "adaptive" {
       let checks = t.removal_checks()
       if !checks.is_empty() {
-        sb.write_string("- **Single-change removal checks** (other recovered changes retained):\n")
+        sb.write_string(
+          "- **Single-change removal checks** (other recovered changes retained):\n",
+        )
         for check in checks {
-          let action = if check.drifted { "Restoring original bytes for" } else { "Omitting" }
+          let action = if check.drifted {
+            "Restoring original bytes for"
+          } else {
+            "Omitting"
+          }
           sb.write_string(
-            "  - " + action + " `" + check.path + "` failed with exit " +
-            check.exit_code.to_string() + " (`trial_log[" + check.trial_index.to_string() + "]`).\n",
+            "  - " +
+            action +
+            " `" +
+            check.path +
+            "` failed with exit " +
+            check.exit_code.to_string() +
+            " (`trial_log[" +
+            check.trial_index.to_string() +
+            "]`).\n",
           )
         }
       }

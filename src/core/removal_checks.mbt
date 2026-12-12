@@ -2,8 +2,8 @@
 priv struct RemovalCheck {
   path : String
   drifted : Bool
-  trial_index : Int
-  exit_code : Int
+  trial_index : Int32
+  exit_code : Int32
 }
 
 ///|
@@ -17,7 +17,9 @@ fn TargetReport::removal_checks(self : TargetReport) -> Array[RemovalCheck] {
   let by_path : Map[String, RemovalCheck] = Map([])
   for i, trial in self.trial_log {
     guard trial.added_files.length() + 1 == paths.length() &&
-      !trial.passed && trial.infra_error.is_empty() && trial.target_zip_fetches > 0 &&
+      !trial.passed &&
+      trial.infra_error.is_empty() &&
+      trial.target_zip_fetches > 0 &&
       (trial.phase.has_prefix("adaptive_") || trial.phase == "rollback") else {
       continue
     }
@@ -47,10 +49,12 @@ fn TargetReport::removal_checks(self : TargetReport) -> Array[RemovalCheck] {
 
 ///|
 fn RemovalCheck::to_json_value(self : RemovalCheck) -> Json {
-  Json::object(Map([
-    ("path", Json::string(self.path)),
-    ("change", Json::string(if self.drifted { "replace" } else { "add" })),
-    ("trial_index", Json::number(self.trial_index.to_double())),
-    ("exit_code", Json::number(self.exit_code.to_double())),
-  ]))
+  Json::object(
+    Map([
+      ("path", Json::string(self.path)),
+      ("change", Json::string(if self.drifted { "replace" } else { "add" })),
+      ("trial_index", Json::number(self.trial_index.to_double())),
+      ("exit_code", Json::number(self.exit_code.to_double())),
+    ]),
+  )
 }

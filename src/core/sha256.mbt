@@ -1,5 +1,5 @@
 ///|
-let sha256_k : FixedArray[UInt] = [
+let sha256_k : FixedArray[UInt32] = [
   0x428a2f98U, 0x71374491U, 0xb5c0fbcfU, 0xe9b5dba5U, 0x3956c25bU, 0x59f111f1U, 0x923f82a4U,
   0xab1c5ed5U, 0xd807aa98U, 0x12835b01U, 0x243185beU, 0x550c7dc3U, 0x72be5d74U, 0x80deb1feU,
   0x9bdc06a7U, 0xc19bf174U, 0xe49b69c1U, 0xefbe4786U, 0x0fc19dc6U, 0x240ca1ccU, 0x2de92c6fU,
@@ -13,12 +13,12 @@ let sha256_k : FixedArray[UInt] = [
 ]
 
 ///|
-fn rotr(x : UInt, n : Int) -> UInt {
+fn rotr(x : UInt32, n : Int32) -> UInt32 {
   (x >> n) | (x << (32 - n))
 }
 
 ///|
-fn hex_nibble(v : UInt) -> Char {
+fn hex_nibble(v : UInt32) -> Char {
   match v {
     0U => '0'
     1U => '1'
@@ -115,7 +115,7 @@ pub fn sha256_hex(data : Bytes) -> String {
     h6 = h6 + g
     h7 = h7 + h
   }
-  let words : FixedArray[UInt] = [h0, h1, h2, h3, h4, h5, h6, h7]
+  let words : FixedArray[UInt32] = [h0, h1, h2, h3, h4, h5, h6, h7]
   let sb = StringBuilder()
   for i = 0; i < 8; i = i + 1 {
     let word = words[i]

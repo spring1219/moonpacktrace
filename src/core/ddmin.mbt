@@ -15,11 +15,11 @@ enum DdminPhase {
 ///|
 pub struct DdminState {
   mut current : Array[String]
-  mut granularity : Int
+  mut granularity : Int32
   mut phase : DdminPhase
-  mut idx : Int
-  budget : Int
-  mut probes_issued : Int
+  mut idx : Int32
+  budget : Int32
+  mut probes_issued : Int32
   seen : Map[String, Bool]
   priv mut adaptive : AdaptivePhase?
   mut active_probe : Array[String]?
@@ -39,7 +39,7 @@ fn subset_key(items : Array[String]) -> String {
 }
 
 ///|
-fn chunk_bounds(total : Int, parts : Int, idx : Int) -> (Int, Int) {
+fn chunk_bounds(total : Int32, parts : Int32, idx : Int32) -> (Int32, Int32) {
   let base = total / parts
   let extra = total % parts
   let start = idx * base + (if idx < extra { idx } else { extra })
@@ -48,7 +48,11 @@ fn chunk_bounds(total : Int, parts : Int, idx : Int) -> (Int, Int) {
 }
 
 ///|
-fn slice_chunk(items : Array[String], parts : Int, idx : Int) -> Array[String] {
+fn slice_chunk(
+  items : Array[String],
+  parts : Int32,
+  idx : Int32,
+) -> Array[String] {
   let (s, e) = chunk_bounds(items.length(), parts, idx)
   let out : Array[String] = []
   for i = s; i < e; i = i + 1 {
@@ -60,8 +64,8 @@ fn slice_chunk(items : Array[String], parts : Int, idx : Int) -> Array[String] {
 ///|
 fn slice_complement(
   items : Array[String],
-  parts : Int,
-  idx : Int,
+  parts : Int32,
+  idx : Int32,
 ) -> Array[String] {
   let (s, e) = chunk_bounds(items.length(), parts, idx)
   let out : Array[String] = []
@@ -76,8 +80,8 @@ fn slice_complement(
 ///|
 pub fn DdminState::new(
   candidates : Array[String],
-  budget : Int,
-  preserve_order? : Bool = false,
+  budget : Int32,
+  preserve_order~ : Bool = false,
 ) -> DdminState {
   let sorted = candidates.copy()
   if !preserve_order {
@@ -103,7 +107,7 @@ pub fn DdminState::new(
 }
 
 ///|
-pub fn DdminState::probes_used(self : DdminState) -> Int {
+pub fn DdminState::probes_used(self : DdminState) -> Int32 {
   self.probes_issued
 }
 

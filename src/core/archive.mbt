@@ -23,7 +23,13 @@ pub fn inspect_zip_bytes(
 ) -> Result[ZipSnapshot, String] {
   let sha256 = sha256_hex(zip_bytes)
   if expected_sha256 is Some(expected) && expected != sha256 {
-    return Err("original ZIP SHA-256 mismatch (expected " + expected + ", got " + sha256 + ")")
+    return Err(
+      "original ZIP SHA-256 mismatch (expected " +
+      expected +
+      ", got " +
+      sha256 +
+      ")",
+    )
   }
   let archive = @zip.Archive::of_bytes(zip_bytes) catch {
     e => return Err("failed to decode zip archive: " + e.to_string())
@@ -61,10 +67,7 @@ pub fn inspect_zip_bytes(
             let content = f.to_bytes() catch {
               e =>
                 return Err(
-                  "failed to extract zip entry '" +
-                  norm +
-                  "': " +
-                  e.to_string(),
+                  "failed to extract zip entry '" + norm + "': " + e.to_string(),
                 )
             }
             entries[norm] = content
@@ -74,7 +77,7 @@ pub fn inspect_zip_bytes(
     }
   }
   sort_strings_lex(unsafe_paths)
-  Ok({ entries, unsafe_paths, sha256 })
+  Ok({ entries, unsafe_paths, sha256, })
 }
 
 ///|
@@ -108,9 +111,17 @@ pub fn verify_source_identity(
   match module_manifest(files, "source tree") {
     Err(e) => Err("cannot verify source module: " + e)
     Ok(tree) if tree.name != original.name || tree.version != original.version =>
-      Err("source tree " + tree.name + "@" + tree.version +
-        " differs from ZIP " + original.name + "@" + original.version +
-        ". Supply the matching source tree")
+      Err(
+        "source tree " +
+        tree.name +
+        "@" +
+        tree.version +
+        " differs from ZIP " +
+        original.name +
+        "@" +
+        original.version +
+        ". Supply the matching source tree",
+      )
     Ok(_) => Ok(())
   }
 }
@@ -189,7 +200,7 @@ pub struct ZipPatcher {
 
 ///|
 pub fn ZipPatcher::new(original : ZipSnapshot) -> ZipPatcher {
-  { original, stored: Map([]), original_paths: [] }
+  { original, stored: Map([]), original_paths: [], }
 }
 
 ///|
@@ -231,7 +242,9 @@ pub fn ZipPatcher::build(
       Err(e) => return Err("unsafe addition path '" + pair.0 + "': " + e)
     }
     if self.original.entries.contains(path) {
-      return Err("refusing to overwrite existing archive entry via additions: " + path)
+      return Err(
+        "refusing to overwrite existing archive entry via additions: " + path,
+      )
     }
     if !changed.contains(path) {
       added_paths.push(path)
@@ -254,8 +267,10 @@ pub fn ZipPatcher::build(
   let mut added = 0
   while original < self.original_paths.length() || added < added_paths.length() {
     let path = if added < added_paths.length() &&
-      (original == self.original_paths.length() ||
-      lex_compare(added_paths[added], self.original_paths[original]) < 0) {
+      (
+        original == self.original_paths.length() ||
+        lex_compare(added_paths[added], self.original_paths[original]) < 0
+      ) {
       added += 1
       added_paths[added - 1]
     } else {

@@ -30,7 +30,8 @@ test "adaptive bisects a sparse case even after a false diagnostic lead" {
   let state = DdminState::adaptive(paths, Map([]), "missing '17'", 24)
   while true {
     match state.next_step() {
-      Probe(sub) => state.record_result(sub.contains("120") && sub.contains("925"))
+      Probe(sub) =>
+        state.record_result(sub.contains("120") && sub.contains("925"))
       Done(result) => {
         assert_eq(result, ["120", "925"])
         break
@@ -44,7 +45,7 @@ test "adaptive bisects a sparse case even after a false diagnostic lead" {
 test "adaptive checks all four-file oracles including non-monotone recovery" {
   // Empty always fails and full always passes. Enumerate the other 14 bits.
   let paths = ["a", "b", "c", "d"]
-  fn mask(sub : Array[String]) -> Int {
+  fn mask(sub : Array[String]) -> Int32 {
     let mut bits = 0
     for i, p in paths {
       if sub.contains(p) {
@@ -121,7 +122,9 @@ test "adaptive resumes bisection when an adjacent omission succeeds" {
   while true {
     match state.next_step() {
       Probe(sub) => {
-        let passed = sub.contains("5") && sub.contains("126") && sub.contains("127")
+        let passed = sub.contains("5") &&
+          sub.contains("126") &&
+          sub.contains("127")
         if passed && state.probe_phase() == "adaptive_neighbor" {
           resumed = true
         }
@@ -143,11 +146,19 @@ test "diagnostic matching respects ASCII identifier boundaries in large generate
   let files : Map[String, Bytes] = Map([
     ("a.mbt", b"fn required_value_extra() -> Int { 1 }"),
     ("b.mbt", b"notfn required_value"),
-    ("c.mbt", @utf8.encode("let blob = \"" + payload + "\"\n// 字体\nfn required_value")),
+    (
+      "c.mbt",
+      @utf8.encode(
+        "let blob = \"" + payload + "\"\n// 字体\nfn required_value",
+      ),
+    ),
     ("d.mbt", b"fn\xffrequired_value"),
   ])
   let ranked = rank_candidates(
-    ["a.mbt", "b.mbt", "c.mbt", "d.mbt"], files, [], "native",
+    ["a.mbt", "b.mbt", "c.mbt", "d.mbt"],
+    files,
+    [],
+    "native",
     "The identifier required_value is unbound.",
   )
   assert_eq(ranked, ["c.mbt", "d.mbt", "a.mbt", "b.mbt"])

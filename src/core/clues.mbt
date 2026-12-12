@@ -193,11 +193,19 @@ fn effective_gitignore_rule(
     if files.get(dir) is Some(rules) {
       active.push((dir, rules))
     }
-    let entry = if dir.is_empty() { segment.to_owned() } else { dir + "/" + segment.to_owned() }
+    let entry = if dir.is_empty() {
+      segment.to_owned()
+    } else {
+      dir + "/" + segment.to_owned()
+    }
     let directory = entry != path
     let mut excluded : (String, ConfigToken)? = None
     for (base, rules) in active {
-      let relative = if base.is_empty() { entry } else { entry[base.length() + 1:].to_owned() }
+      let relative = if base.is_empty() {
+        entry
+      } else {
+        entry[base.length() + 1:].to_owned()
+      }
       for token in rules {
         let rule = token.text
         guard !rule.is_empty() && !rule.has_prefix("#") else { continue }
@@ -205,9 +213,17 @@ fn effective_gitignore_rule(
         let pattern = if negated { rule[1:].to_owned() } else { rule }
         let dir_only = pattern.has_suffix("/")
         guard !dir_only || directory else { continue }
-        let pattern = if dir_only { pattern[:pattern.length() - 1].to_owned() } else { pattern }
+        let pattern = if dir_only {
+          pattern[:pattern.length() - 1].to_owned()
+        } else {
+          pattern
+        }
         if ignore_rule_matches(pattern, relative) {
-          let source = if base.is_empty() { ".gitignore" } else { base + "/.gitignore" }
+          let source = if base.is_empty() {
+            ".gitignore"
+          } else {
+            base + "/.gitignore"
+          }
           excluded = if negated { None } else { Some((source, token)) }
         }
       }
@@ -234,16 +250,18 @@ fn ignore_file_clue(
     line: Some(rule.line),
     rule: rule.text,
     note: "clue: path matches ignore rule '" +
-      rule.text +
-      "' in " +
-      source +
-      " (read-only hint; does not assert upstream root cause)",
+    rule.text +
+    "' in " +
+    source +
+    " (read-only hint; does not assert upstream root cause)",
   }
 }
 
 ///|
 fn target_suffix_clue(path : String) -> PackagingClue? {
-  if path.has_suffix(".native.mbt") || path.has_suffix(".c") || path.has_suffix(".h") {
+  if path.has_suffix(".native.mbt") ||
+    path.has_suffix(".c") ||
+    path.has_suffix(".h") {
     Some({
       path,
       clue_kind: "target_specific_file",
@@ -321,7 +339,8 @@ fn config_tokens(text : String) -> Array[ConfigToken] {
       }
       cursor = cursor + 1
       let raw = value.to_string()
-      let decoded = match (try Some(@json.parse("\"" + raw + "\"")) catch { _ => None }) {
+      let decoded = match
+        (Some(@json.parse("\"" + raw + "\"")) catch { _ => None }) {
         Some(String(decoded)) => decoded
         _ => raw
       }
@@ -331,7 +350,7 @@ fn config_tokens(text : String) -> Array[ConfigToken] {
     if is_ident_char(ch) || ch == '-' {
       let word = StringBuilder()
       while cursor < chars.length() &&
-        (is_ident_char(chars[cursor]) || chars[cursor] == '-') {
+            (is_ident_char(chars[cursor]) || chars[cursor] == '-') {
         word.write_char(chars[cursor])
         cursor = cursor + 1
       }
@@ -447,7 +466,7 @@ fn read_package_clues(file : String, text : String) -> PackageClues {
 ///|
 fn scan_module_rules(
   file : String,
-  source : (String, Int)?,
+  source : (String, Int32)?,
   include_field : ConfigField?,
   excludes : Array[ConfigToken],
   path : String,
@@ -490,17 +509,15 @@ fn scan_module_rules(
         note: "path is outside the legacy module include allowlist",
       })
     }
-  } else {
-    if eval_ignore_rules(excludes, path) is Some(rule) {
-      clues.push({
-        path,
-        clue_kind: "module_exclude",
-        source_file: file,
-        line: Some(rule.line),
-        rule: rule.text,
-        note: "path matches a legacy module exclude rule",
-      })
-    }
+  } else if eval_ignore_rules(excludes, path) is Some(rule) {
+    clues.push({
+      path,
+      clue_kind: "module_exclude",
+      source_file: file,
+      line: Some(rule.line),
+      rule: rule.text,
+      note: "path matches a legacy module exclude rule",
+    })
   }
 }
 
@@ -540,9 +557,14 @@ pub fn collect_packaging_clues(
   }
   let clues : Array[PackagingClue] = []
   let git_files : Map[String, Array[ConfigToken]] = Map([])
-  let moon_files : Map[String, Array[(String, String, Array[ConfigToken])]] = Map([])
+  let moon_files : Map[String, Array[(String, String, Array[ConfigToken])]] = Map([],
+  )
   let pkg_manifests : Map[String, Array[PackageClues]] = Map([])
-  let module_file = if tree_files.contains("moon.mod") { "moon.mod" } else { "moon.mod.json" }
+  let module_file = if tree_files.contains("moon.mod") {
+    "moon.mod"
+  } else {
+    "moon.mod.json"
+  }
   let module_tokens = match tree_files.get(module_file) {
     Some(bytes) => config_tokens(@utf8.decode_lossy(bytes[:]))
     None => []
@@ -550,9 +572,13 @@ pub fn collect_packaging_clues(
   let source = if config_values(module_tokens, "source").get(0) is Some(token) &&
     normalize_rel_path(token.text) is Ok(dir) {
     Some((dir, token.line))
-  } else { None }
+  } else {
+    None
+  }
   let include_field = config_field(module_tokens, "include")
-  let excludes = config_values(module_tokens, "exclude").filter(token => token.quoted)
+  let excludes = config_values(module_tokens, "exclude").filter(token => {
+    token.quoted
+  })
   for k, bytes in tree_files {
     let base = basename_of(k)
     if base == ".gitignore" || base == ".moonignore" {
@@ -584,7 +610,9 @@ pub fn collect_packaging_clues(
     }
     scan_module_rules(module_file, source, include_field, excludes, path, clues)
     for pkg in ancestor_configs(pkg_manifests, path, pkg => pkg.file) {
-      guard strip_dir_prefix(pkg.directory, path) is Some(relative) else { continue }
+      guard strip_dir_prefix(pkg.directory, path) is Some(relative) else {
+        continue
+      }
       for output in pkg.outputs {
         if output.text == relative || output.text == path {
           clues.push({

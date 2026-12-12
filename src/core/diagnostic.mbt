@@ -146,6 +146,7 @@ fn normalize_path_variants(p : String) -> Array[String] {
 }
 
 ///|
+
 ///|
 fn is_msvc_parallel_noise_line(line : String) -> Bool {
   if line.has_prefix("Creating library ") || line.has_prefix("正在创建库 ") {
@@ -170,8 +171,17 @@ fn is_msvc_parallel_noise_line(line : String) -> Bool {
 
 ///|
 fn tmp_tail_end(c : Char) -> Bool {
-  c == '\n' || c == '\r' || c == '\t' || c == ':' || c == '"' ||
-  c == '\'' || c == '<' || c == '>' || c == '|' || c == '│' || c == ')' ||
+  c == '\n' ||
+  c == '\r' ||
+  c == '\t' ||
+  c == ':' ||
+  c == '"' ||
+  c == '\'' ||
+  c == '<' ||
+  c == '>' ||
+  c == '|' ||
+  c == '│' ||
+  c == ')' ||
   c == ']'
 }
 
@@ -191,7 +201,13 @@ fn normalize_tmp_tails(s : String, separator : Char) -> String {
       if tmp_tail_end(c) {
         in_path = false
       }
-      out.write_char(if in_path && (c == '\\' || c == '/') { separator } else { c })
+      out.write_char(
+        if in_path && (c == '\\' || c == '/') {
+          separator
+        } else {
+          c
+        },
+      )
     }
   }
   out.to_string()
@@ -248,7 +264,7 @@ fn normalize_diagnostic_impl(
 
 ///|
 pub fn extract_error_signature(
-  exit_code : Int,
+  exit_code : Int32,
   stdout : String,
   stderr : String,
   strip_paths : Array[String],
@@ -271,20 +287,26 @@ fn combine_diagnostic(stdout : String, stderr : String) -> String {
 ///|
 /// Older reports stored the full-output hash before Windows path normalization.
 pub fn legacy_error_signatures(
-  exit_code : Int,
+  exit_code : Int32,
   stdout : String,
   stderr : String,
   strip_paths : Array[String],
 ) -> Array[String] {
   let text = combine_diagnostic(stdout, stderr)
   [
-    render_error_signature(exit_code, normalize_diagnostic_impl(text, strip_paths, None)),
-    render_error_signature(exit_code, normalize_diagnostic_impl(text, strip_paths, Some('\\'))),
+    render_error_signature(
+      exit_code,
+      normalize_diagnostic_impl(text, strip_paths, None),
+    ),
+    render_error_signature(
+      exit_code,
+      normalize_diagnostic_impl(text, strip_paths, Some('\\')),
+    ),
   ]
 }
 
 ///|
-fn render_error_signature(exit_code : Int, full_norm : String) -> String {
+fn render_error_signature(exit_code : Int32, full_norm : String) -> String {
   let digest = sha256_hex(@utf8.encode(full_norm[:]))
   // Preview keeps first 16 lines for readability, while digest hashes the FULL normalized output
   let preview = StringBuilder()
@@ -310,9 +332,9 @@ fn render_error_signature(exit_code : Int, full_norm : String) -> String {
 
 ///|
 pub fn rollback_matches(
-  orig_exit : Int,
+  orig_exit : Int32,
   orig_sig : String,
-  rb_exit : Int,
+  rb_exit : Int32,
   rb_sig : String,
 ) -> Bool {
   if rb_exit == 0 || orig_exit == 0 {
