@@ -58,7 +58,7 @@ pub fn TargetStatus::exit_code(self : TargetStatus) -> Int {
 }
 
 ///|
-#derive(Debug, Eq)
+#derive(Debug, Eq, @json.FromJson)
 pub(all) struct TrialRecord {
   phase : String
   added_files : Array[String]
@@ -638,6 +638,14 @@ pub fn parse_report_json(text : String) -> Result[DiagnosisReport, String] {
       Ok(v) => v
       Err(e) => return Err(e)
     }
+    // Older reports may omit the log. Rebuild removal checks from the
+    // recorded trials instead of trusting a separately supplied summary.
+    let trial_log : Array[TrialRecord] = match tobj.get("trial_log") {
+      None => []
+      Some(raw) => @json.from_json(raw) catch {
+        e => return Err("invalid trial_log for " + target + ": " + e.to_string())
+      }
+    }
     targets.push({
       target,
       consumer_cmd,
@@ -654,7 +662,7 @@ pub fn parse_report_json(text : String) -> Result[DiagnosisReport, String] {
       trials_used,
       cold_installs,
       repro_commands,
-      trial_log: [],
+      trial_log,
     })
   }
   Ok({
@@ -706,12 +714,21 @@ pub fn DiagnosisReport::render_markdown(self : DiagnosisReport) -> String {
   }
   sb.write_string("- **Original ZIP SHA-256**: `" + self.original_zip_sha256 + "`\n")
   sb.write_string("- **Missing Candidates**: " + self.missing_candidates.length().to_string() + "\n")
-  sb.write_string("- **Content Drifted (not replaced)**: " + self.content_drifted_paths.length().to_string() + "\n")
+  let drift_label = if self.diagnosis_mode == "missing-or-drifted" {
+    "Content Drifted (eligible for replacement)"
+  } else {
+    "Content Drifted (not replaced)"
+  }
+  sb.write_string("- **" + drift_label + "**: " + self.content_drifted_paths.length().to_string() + "\n")
   sb.write_string("- **Excluded Noise Paths**: " + self.excluded_noise_paths.length().to_string() + "\n")
   sb.write_string("- **Rejected Unsafe Paths**: " + self.rejected_unsafe_paths.length().to_string() + "\n")
   sb.write_string("- **Scope**: " + self.scope_note + "\n\n")
   if !self.content_drifted_paths.is_empty() {
-    sb.write_string("## Content-Drifted Paths (Negative Control, Not Replaced)\n")
+    if self.diagnosis_mode == "missing-or-drifted" {
+      sb.write_string("## Content-Drifted Paths (See Per-Target Replacements)\n")
+    } else {
+      sb.write_string("## Content-Drifted Paths (Negative Control, Not Replaced)\n")
+    }
     for p in self.content_drifted_paths {
       sb.write_string("- `" + p + "`\n")
     }

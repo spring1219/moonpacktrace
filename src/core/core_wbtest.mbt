@@ -358,6 +358,31 @@ test "report json roundtrip preserves fields" {
   let legacy_report = parse_report_json(legacy.stringify()).unwrap()
   assert_eq(legacy_report.packaging_clues[0].line, None)
   assert_true(legacy_report.remediation_hints.is_empty())
+
+  let trial : TrialRecord = {
+    phase: "adaptive_neighbor",
+    added_files: ["b.mbt", "a.mbt"],
+    zip_sha256: "abc", exit_code: 1, passed: false,
+    target_zip_fetches: 1, infra_error: "", signature_preview: "failed",
+  }
+  let adaptive = {
+    ..rep,
+    schema_version: "1.2",
+    search_strategy: "adaptive",
+    targets: [{ ..rep.targets[0], trial_log: [trial] }],
+  }
+  let restored = parse_report_json(adaptive.to_json_string()).unwrap()
+  assert_eq(restored.targets[0].trial_log, [trial])
+  assert_eq(restored.to_json_string(), adaptive.to_json_string())
+  assert_true(restored.render_markdown().contains("Restoring original bytes for `gen.mbt` failed"))
+  assert_false(restored.render_markdown().contains("Not Replaced"))
+  guard fields["targets"] is Array(targets) && targets[0] is Object(target) else {
+    fail("expected a target")
+  }
+  target.remove("trial_log")
+  assert_true(parse_report_json(legacy.stringify()).unwrap().targets[0].trial_log.is_empty())
+  target["trial_log"] = Json::array([Json::string("invalid")])
+  assert_true(parse_report_json(legacy.stringify()) is Err(msg) && msg.contains("trial_log"))
 }
 
 ///|
