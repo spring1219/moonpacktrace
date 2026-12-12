@@ -2,9 +2,12 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'validation/**']
   pull_request:
     branches: [main]
+
+permissions:
+  contents: read
 
 jobs:
   test:
@@ -61,6 +64,17 @@ jobs:
         env:
           MPT_REPLAY_EXPORT: ${{ runner.temp }}/mpt-replay
         run: node examples/cross-target-demo/demo.mjs
+
+      - name: Record the tested commit, executable and replay input digests
+        shell: pwsh
+        run: |
+          $evidence = Join-Path $env:RUNNER_TEMP "mpt-replay"
+          git rev-parse HEAD
+          Get-FileHash -Algorithm SHA256 -Path @(
+            "_build/native/release/build/cmd/moonpacktrace/moonpacktrace.exe",
+            "$evidence/packed.zip",
+            "$evidence/report.json"
+          ) | ForEach-Object { Write-Output "$($_.Hash)  $($_.Path)" }
 
       - name: Export Windows replay inputs
         if: runner.os == 'Windows'
