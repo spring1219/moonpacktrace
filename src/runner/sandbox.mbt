@@ -606,6 +606,21 @@ async fn run_isolated_trial(
         infra_err = windows_build_path_message
       } else if !registry.upstream_error.is_empty() {
         infra_err = registry.upstream_error
+      } else if fetches <= 0 &&
+        code != 0 &&
+        stderr.contains("Failed to resolve the module dependency graph") {
+        let location = registry.upstream_cache_dir.unwrap_or("<registry>")
+        let mut reason = "Failed to resolve the module dependency graph"
+        for line in stderr.split("\n") {
+          if line.contains("Failed to resolve registry dependency") {
+            reason = line.trim().to_owned()
+            break
+          }
+        }
+        infra_err = reason +
+          ". Check the file index under " +
+          join_path(location, "index/user") +
+          " (run MOON_REGISTRY_API=0 moon update or point --upstream-cache at a registry with an index). ZIP downloads alone cannot resolve dependencies."
       } else if fetches <= 0 {
         infra_err = "target package " +
           manifest.name +
