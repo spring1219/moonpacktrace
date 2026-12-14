@@ -33,6 +33,20 @@ fn collect_file_pairs(
 }
 
 ///|
+fn full_candidate_paths(
+  missing : Array[String],
+  drifted : Array[String],
+  replace : Bool,
+) -> Array[String] {
+  if !replace || drifted.is_empty() {
+    return missing
+  }
+  let paths = missing + drifted
+  @core.sort_strings_lex(paths)
+  paths
+}
+
+///|
 fn partition_candidate_subset(
   subset : Array[String],
   drifted_set : Map[String, Bool],
@@ -274,14 +288,11 @@ async fn diagnose_single_target(
   for p in diff.content_drifted_paths {
     drifted_set[p] = true
   }
-  let search_pool = if cfg.allow_drift_replace &&
-    !diff.content_drifted_paths.is_empty() {
-    let combined = diff.missing_candidates + diff.content_drifted_paths
-    @core.sort_strings_lex(combined)
-    combined
-  } else {
-    diff.missing_candidates
-  }
+  let search_pool = full_candidate_paths(
+    diff.missing_candidates,
+    diff.content_drifted_paths,
+    cfg.allow_drift_replace,
+  )
 
   if search_pool.is_empty() {
     let note = if !diff.content_drifted_paths.is_empty() {

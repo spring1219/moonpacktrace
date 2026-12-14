@@ -215,9 +215,34 @@ fn updates_snapshot(token : String) -> Bool {
 }
 
 ///|
+// Reject test selectors at the gate only. A passing filtered test and a
+// compiled dependency can come from different tests in the same file.
+fn selects_tests(token : String) -> Bool {
+  if token.has_prefix("--") {
+    match token.split("=").next().unwrap_or(token[:]).to_owned() {
+      "--filter" | "--index" | "--doc-index" | "--package" | "--package-path" =>
+        true
+      _ => false
+    }
+  } else if token.has_prefix("-") {
+    for c in token {
+      match c {
+        'f' | 'i' | 'p' => return true
+        'j' | 'l' | 'Z' => return false
+        _ => ()
+      }
+    }
+    false
+  } else {
+    true // a positional path restricts execution to a package or file
+  }
+}
+
+///|
 fn validate_consumer_command(
   cmd : String,
   target : String,
+  gate~ : Bool = false,
 ) -> Result[Bool, String] {
   if target != "wasm" &&
     target != "wasm-gc" &&
@@ -236,6 +261,13 @@ fn validate_consumer_command(
   while cursor < tokens.length() {
     let token = tokens[cursor]
     cursor = cursor + 1
+    if gate &&
+      tokens[1] == "test" &&
+      (selects_tests(token) || (token == "--" && cursor < tokens.length())) {
+      return Err(
+        "check-pack requires an unfiltered moon test for the whole consumer module; remove test selectors and paths or use diagnose for selected tests",
+      )
+    }
     if token == "--" {
       break
     }
@@ -333,7 +365,7 @@ fn validate_consumer_targets(
     }
     seen[target] = true
     let cmd = substitute_target(cfg.consumer_cmd_template, target)
-    match validate_consumer_command(cmd, target) {
+    match validate_consumer_command(cmd, target, gate=require_verified) {
       Err(e) => return Err(e)
       Ok(false) if require_verified =>
         return Err(

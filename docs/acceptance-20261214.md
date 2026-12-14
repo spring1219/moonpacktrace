@@ -1,6 +1,10 @@
 ﻿# MoonPackTrace 九项验收审查
 
-## 发布后补录
+## 0.6.1 发布复核
+
+[GitHub v0.6.1](https://github.com/spring1219/moonpacktrace/releases/tag/v0.6.1) 对应 `ae6f95c`，[四项 CI](https://github.com/spring1219/moonpacktrace/actions/runs/49282930325) 均通过。[Mooncakes 源码 ZIP](https://download.mooncakes.io/user/spring1219/moonpacktrace/0.6.1.zip) 的 SHA-256 为 `8a86445d276d6589da52f83c282234ebbc476b1d11687974277ad514cc1c2e78`。44 个文件与对应源码逐项相符。独立下游导入 core 后，在 wasm-gc、native 和 js 上通过 SHA-256 断言。解压该版本后请使用一键演示，手动演示需要的完整源树可从标签检出。
+
+## 0.6.0 发布后补录
 
 北京时间 2026-12-14 19:18，[spring1219/moonpacktrace@0.6.0](https://mooncakes.io/docs/spring1219/moonpacktrace) 已公开发布。第 8 项已通过，下方保留发布前的审查快照。[源码 a2ef00f](https://github.com/spring1219/moonpacktrace/commit/a2ef00f) 的[四项 CI](https://github.com/spring1219/moonpacktrace/actions/runs/49269903348)全部通过。
 

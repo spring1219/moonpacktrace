@@ -1,11 +1,11 @@
 ﻿# `MoonPackTrace` 项目申报书
 
-[Mooncakes 0.6.0](https://mooncakes.io/docs/spring1219/moonpacktrace) · [发布源码 a2ef00f](https://github.com/spring1219/moonpacktrace/tree/a2ef00fc87a5141cdcf5c2765432d8f5b9027797) · [GitHub Actions 验收](https://github.com/spring1219/moonpacktrace/actions/runs/49269903348)
+[Mooncakes 0.6.1](https://mooncakes.io/docs/spring1219/moonpacktrace) · [发布源码 ae6f95c](https://github.com/spring1219/moonpacktrace/tree/ae6f95ca302fb2aa919adc357424c2d78524aee6) · [GitHub Actions 验收](https://github.com/spring1219/moonpacktrace/actions/runs/49282930325)
 
-2026 年 12 月 14 日公开发布。Windows 与 Ubuntu 均通过 Wasm GC 核心测试 34/34、Native 全量测试 65/65 和 Release 构建。Native 已包含核心测试。另在未登录环境安装 CLI，独立下游在 Wasm GC、Native 和 JS 上均通过。
+2026 年 12 月 14 日公开发布。Windows 与 Ubuntu 均通过 Wasm GC 核心测试 34/34、Native 全量测试 65/65 和 Release 构建。Native 已包含核心测试。独立下游通过 Mooncakes 安装 0.6.1 并导入 core，在 Wasm GC、Native 和 JS 上均通过 SHA-256 断言。
 
 ```bash
-moon install spring1219/moonpacktrace/cmd/moonpacktrace@0.6.0
+moon install spring1219/moonpacktrace/cmd/moonpacktrace@0.6.1
 moonpacktrace --version
 ```
 

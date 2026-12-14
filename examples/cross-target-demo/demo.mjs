@@ -9,23 +9,11 @@ import { fileURLToPath } from 'node:url'
 const example = fileURLToPath(new URL('.', import.meta.url))
 const executable = resolve(process.argv[2] ?? '_build/native/release/build/cmd/moonpacktrace/moonpacktrace.exe')
 const root = mkdtempSync(join(tmpdir(), 'moonpacktrace demo '))
-// The enclosing distribution honors the fixture's own .moonignore. Rebuild
-// the intentionally omitted inputs in a disposable copy for both layouts.
+// Keep the shipped source complete. Activate the omission rules only
+// inside the disposable copy used to reproduce the packaging defect.
 const tree = join(root, 'source library')
 cpSync(join(example, 'library'), tree, { recursive: true })
-const fixtureFiles = [
-  ['.moonignore', 'range_wasm.mbt\nrange_native.mbt\n'],
-  ['range_wasm.mbt', 'fn wasm_range() -> Int { 40 }\n'],
-  ['range_native.mbt', 'fn native_range() -> Int { 40 }\n'],
-]
-for (const [name, source] of fixtureFiles) {
-  const path = join(tree, name)
-  if (existsSync(path)) {
-    assert.equal(readFileSync(path, 'utf8').replaceAll('\r\n', '\n'), source)
-  } else {
-    writeFileSync(path, source)
-  }
-}
+cpSync(join(example, 'omitted-ranges.moonignore'), join(tree, '.moonignore'))
 const brokenZip = join(example, 'omitted-ranges.zip')
 const consumer = join(example, 'consumer')
 const consumerOptions = [
@@ -145,6 +133,7 @@ assert.equal(blockedReport.original_zip_sha256, createHash('sha256').update(read
 assert(blockedReport.targets.every(t => t.trial_log.every(trial => trial.target_zip_fetches > 0)))
 assert.deepEqual(readdirSync(tree).sort(), before)
 
+const backfills = report => report.targets[0].trial_log.filter(t => t.phase === 'full_backfill')
 const inconsistent = join(root, 'edited.json')
 for (const [edit, reason] of [
   [r => { r.pack_status = 'PACK_VERIFIED'; r.pack_exit_code = 0 }, /pack_status/],
@@ -152,6 +141,12 @@ for (const [edit, reason] of [
   [r => { r.targets[0].exit_code = 11 }, /exit_code/],
   [r => { r.targets[0].trials_used++ }, /trial_log/],
   [r => { r.targets[0].trial_log.find(t => t.phase === 'full_backfill').phase = 'other' }, /trial_log/],
+  [r => { backfills(r)[0].added_files = [] }, /full_backfill/],
+  [r => { backfills(r)[0].added_files.pop() }, /full_backfill/],
+  [r => { backfills(r)[0].added_files[0] = backfills(r)[0].added_files[1] }, /full_backfill/],
+  [r => { backfills(r)[0].zip_sha256 = r.original_zip_sha256 }, /full_backfill/],
+  [r => { backfills(r)[1].zip_sha256 = '0'.repeat(64) }, /full_backfill/],
+  [r => { for (const t of backfills(r)) t.zip_sha256 = '0'.repeat(64) }, /full_backfill/],
   [r => { r.targets[0].trial_log.at(-2).zip_sha256 = r.original_zip_sha256 }, /trial_log/],
   [r => { r.targets[2].trial_log[0].passed = false }, /ORIGINAL_ALREADY_PASSES/],
   [r => { r.targets[2].rollback_verified = true }, /recovery fields/],

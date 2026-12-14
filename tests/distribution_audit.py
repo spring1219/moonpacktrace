@@ -26,6 +26,9 @@ def entries(archive):
 def check_layout(files):
     required = {"moon.mod", "LICENSE", "README.md", "examples/cross-target-demo/demo.mjs",
                 "examples/cross-target-demo/omitted-ranges.zip",
+                "examples/cross-target-demo/omitted-ranges.moonignore",
+                "examples/cross-target-demo/library/range_wasm.mbt",
+                "examples/cross-target-demo/library/range_native.mbt",
                 "examples/github-action/release-pack-gate.yml"}
     assert required <= files.keys(), required - files.keys()
     unexpected = [path for path in files if path not in required and
@@ -44,8 +47,32 @@ def check_layout(files):
                 assert dest in files, (path, link)
 
 
+def manual_demo(root, files):
+    # Run the documented command using only distributed inputs, with no
+    # fixture preparation by demo.mjs.
+    prefix = "examples/cross-target-demo/"
+    for path, data in files.items():
+        if path.startswith(prefix) and ".." not in Path(path).parts:
+            dest = root / path
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(data)
+    demo = root / prefix
+    out = root / "adaptive-demo"
+    subprocess.run([CLI, "diagnose", "--zip", demo / "omitted-ranges.zip",
+                    "--tree", demo / "library", "--consumer", demo / "consumer",
+                    "--target", "wasm-gc,native", "--consumer-cmd", "moon run . --target {target}",
+                    "--strategy", "adaptive", "--upstream", "offline", "--out", out],
+                   check=True, cwd=root)
+    targets = json.loads((out / "report.json").read_bytes())["targets"]
+    assert [(t["target"], t["recovered_files"]) for t in targets] == [
+        ("wasm-gc", ["range_wasm.mbt"]), ("native", ["range_native.mbt"])]
+    assert all(t["rollback_verified"] for t in targets)
+
+
 def main(root):
-    check_layout(entries(DIRECT))
+    direct = entries(DIRECT)
+    check_layout(direct)
+    manual_demo(root, direct)
     version = re.search(r'^version = "([^"]+)"', (ROOT / "moon.mod").read_text(), re.M)[1]
     consumer = root / "client"
     consumer.mkdir()
@@ -70,7 +97,7 @@ def main(root):
         assert [t["target"] for t in report["targets"]] == TARGETS
         assert all(t["status"] == "ORIGINAL_ALREADY_PASSES" for t in report["targets"])
         print(command, report["original_zip_sha256"], "all consumers passed")
-    direct, packed = entries(DIRECT), entries(gate)
+    packed = entries(gate)
     different = sorted(k for k in direct.keys() | packed.keys() if direct.get(k) != packed.get(k))
     assert not different, different
     print(f"{len(direct)} distribution paths and file contents agree")

@@ -37,6 +37,9 @@ fn print_help() -> Unit {
     "                         accepts the same optional flags as diagnose. Only --target may repeat. Comma lists must have no empty items.",
   )
   println(
+    "                         For moon test, run the whole consumer module without filters, indices, package selectors or paths.",
+  )
+  println(
     "  moonpacktrace replay   --report <report.json> [--repeat <K>] [--trust-report-cmd]",
   )
   println(

@@ -8,14 +8,14 @@ MoonPackTrace（仓库：[spring1219/moonpacktrace](https://github.com/spring121
 
 ## 核心能力（当前源码）
 
-源码版本为 `0.6.1`。参见[成品审查整改和双平台验收记录](https://github.com/spring1219/moonpacktrace/blob/77f0ae97a3f42bf79d34f8f960f8c23cd286e1cb/docs/validation-bd92716.md)。旧版 `v0.5.0` 会放行只声明依赖、未导入目标库的测试。使用下述新门禁规则时请从当前源码构建，或使用下方固定到开发提交的工作流。
+当前源码为 `0.6.2-dev`。公开版本为 [v0.6.1](https://github.com/spring1219/moonpacktrace/releases/tag/v0.6.1)。下文的全量回填包重建校验、门禁测试范围限制与完整演示源树均为开发版改动，需从本分支构建。使用已发布版本时请运行全量消费测试。
 
 - **纯 MoonBit Native 主导**：CLI、ZIP 解析/差集/ZIP STORE 确定性重打（基于 `bobzhang/zip`）、纯 MoonBit SHA-256、安全路径过滤、只读打包规则线索（`packaging_clues`）、候选集缩减搜索、进程内回环 HTTP 注册表（基于 `moonbitlang/async`）、隔离消费编排、JSON/Markdown 报告与独立 `replay` 复验全部由 MoonBit 实现（零 Python / Shell 主控胶水）。
 - **真实依赖语义**：每轮试验创建独立绝对路径 `MOON_HOME`、独立 `TEMP`/`TMP`/`TMPDIR` 与干净消费副本，强锁 `MOON_REGISTRY_API=0` 与 `NO_PROXY=127.0.0.1,localhost`，经 `127.0.0.1:0` 回环注册表真实下载目标 ZIP 并由 `moon` 工具链校验 SHA-256；支持传递依赖（同一诊断内只读索引快照与上游 ZIP 缓存，本地缓存优先、上游下载兜底）；显式计量目标包拉取次数，区分「基础设施/未实际消费目标包」与「用例失败」。
 - **发布门禁**：`check-pack` 调用真实 `moon package`，用独立下游消费刚生成的 ZIP。全目标稳定通过返回 `0`。原包缺陷经恢复和撤回复验后仍阻止发布，返回 `20` 并保留可重放报告。
 - **逐目标独立证据**：显式支持 `--target wasm-gc`、`--target native` 与 `--target js`（可重复或逗号分隔指定），同一目标只能声明一次。列表中空白项、连续逗号、首尾逗号均会被拒绝。仅 `--target` 可重复传入。每个目标独立执行「原包稳定失败 → 全量回填通过 → 缩减搜索 → 独立复跑通过 → 撤回至原包重现去除临时路径后的同特征故障」。
 - **只读打包规则线索（`packaging_clues`）**：对候选/恢复文件输出只读规则线索（旧清单 `include`、`exclude`、`source`，忽略规则、`moon.pkg` 的 `targets`、`pre-build`、`native-stub` 及目标后缀）。检测 `moon.work` 时显示警告，隔离试验禁用工作区依赖替换，配置规则提供 1-based `line`，后缀线索的 `line` 为 `null`。`remediation_hints` 列出可核查的打包配置与操作建议。
-- **可选引导搜索**：`--strategy guided` 使用打包线索、目标和原始错误中出现的路径或符号来重排候选。默认 `ddmin` 沿用字典序。各策略均受同一预算及复跑、撤回校验约束。实测中误导线索会增加冷安装，预算较小时也可能让 `guided` 无法收敛。见[策略对照](https://github.com/spring1219/moonpacktrace/blob/77f0ae97a3f42bf79d34f8f960f8c23cd286e1cb/docs/december-validation.md)。
+- **可选引导搜索**：`--strategy guided` 使用打包线索、目标和原始错误中出现的路径或符号来重排候选。默认 `ddmin` 沿用字典序。各策略均受同一预算及复跑、撤回校验约束。实测中误导线索会增加冷安装，预算较小时也可能让 `guided` 无法收敛。见[策略对照](https://github.com/spring1219/moonpacktrace/blob/v0.6.1/docs/december-validation.md)。
 - **自适应搜索（新）**：从当前源码构建后，在 `diagnose` 或 `check-pack` 加上 `--strategy adaptive`。适用于大量候选中只有少数文件影响下游的情况。可在报告中逐件核对撤去某个改动后的失败记录。已发布的 `v0.5.0` 不含此选项。
 - **双模式与诚实边界**：
   - 默认 `--mode missing-only` 仅回填缺失文件，同路径字节漂移仅记录于 `content_drifted_paths` 作为负对照绝不覆盖；可选 `--mode missing-or-drifted` 支持诊断并恢复 ZIP 内同路径字节过期的生成物（并在报告与 `replay` 中显式区分 `recovered_files` 与 `replaced_drifted_files`）；
@@ -28,7 +28,7 @@ MoonPackTrace（仓库：[spring1219/moonpacktrace](https://github.com/spring121
 从 [Mooncakes](https://mooncakes.io/docs/spring1219/moonpacktrace) 安装最新公开版本。需要 MoonBit 工具链和系统 C 编译器。
 
 ```bash
-moon install spring1219/moonpacktrace/cmd/moonpacktrace
+moon install spring1219/moonpacktrace/cmd/moonpacktrace@0.6.1
 moonpacktrace --version
 ```
 
@@ -60,7 +60,7 @@ moon build src/cmd/moonpacktrace --target native --release --deny-warn
 
 构建后运行 `node examples/cross-target-demo/demo.mjs`，可验证同一个 ZIP 在三个目标上的消费差异、诊断与发布门禁。示例不需要联网安装依赖。见[跨目标演示](examples/cross-target-demo/README.md)。
 
-固定版本的公开发行包验证可使用[生态对照脚本](https://github.com/spring1219/moonpacktrace/blob/77f0ae97a3f42bf79d34f8f960f8c23cd286e1cb/examples/ecosystem-audit/README.md)。它分别记录原包消费、单文件删件、恢复与搬迁重放，并保留一个编译兼容性负例。
+固定版本的公开发行包验证可使用[生态对照脚本](https://github.com/spring1219/moonpacktrace/blob/v0.6.1/examples/ecosystem-audit/README.md)。它分别记录原包消费、单文件删件、恢复与搬迁重放，并保留一个编译兼容性负例。
 
 ## CLI 用法
 
@@ -91,8 +91,9 @@ moonpacktrace diagnose \
 主要可选参数：
 - `--mode <missing-only|missing-or-drifted>`：诊断模式（默认 `missing-only`；传入 `missing-or-drifted` 显式允许替换 ZIP 内同路径字节漂移文件）。
 - `--consumer-cmd <cmd>`：消费端验证命令模板，`{target}` 会替换为当前目标（默认 `"moon test --target {target}"`）。直接调用 `moon run/test/check/build` 时须指定唯一的 `--target`，并与该轮声明目标一致。`--` 后的程序参数不参与判断。自定义脚本可用于诊断，报告标记 `target_verification: "unverified"`。
-- 使用 `moon test` 时，消费端至少要运行并通过一项测试，并保留 Moon 的测试统计输出。过滤后没有测试或静默模式隐藏统计会返回 `2`。若只验证编译，请使用 `moon check --target {target}` 或 `moon build --target {target}`。预览命令及 `run/test --build-only` 会提前返回 `2`。
-- 本版本要求直接 Moon 命令使用本轮独立构建目录，拒绝 `--target-dir`、测试快照更新（`--update`、`-u`）和 `moon test --patch-file`。成功时还要在本轮后端的 `_build` 下找到目标依赖或其子包的 `.mi`。只下载模块、只跑无关测试会返回 `2`。若 Moon 更改产物布局导致无法确认，工具也会返回 `2`。
+- 使用 `moon test` 时，消费端至少要运行并通过一项测试，并保留 Moon 的测试统计输出。未运行测试或静默模式隐藏统计会返回 `2`。若只验证编译，请使用 `moon check --target {target}` 或 `moon build --target {target}`。预览命令及 `run/test --build-only` 会提前返回 `2`。
+- 本版本要求直接 Moon 命令使用本轮独立构建目录，拒绝 `--target-dir`、测试快照更新（`--update`、`-u`）和 `moon test --patch-file`。成功时还要在本轮后端的 `_build` 下找到目标依赖或其子包的 `.mi`。只下载模块、没有编译目标依赖会返回 `2`。若 Moon 更改产物布局导致无法确认，工具也会返回 `2`。
+- 开发版 `check-pack` 使用 `moon test` 时要求运行整个消费模块。使用 `--filter`、`--index`、`--doc-index`、`--package`、`--package-path`、对应短选项或指定测试路径，均在打包前返回 `2`。定向排查请用 `diagnose`。
 - 编译证据只能说明目标模块参与构建。请在用例中直接调用并断言关键 API，定期用已知坏包检查断言会失败。报告的 `detail` 区分编译检查、程序运行和测试通过。离线缓存缺少依赖 ZIP 时报告具体路径并停止搜索。
 - `--strategy <ddmin|guided|adaptive>`：默认 `ddmin` 按字典序缩减，`guided` 先按线索重排，`adaptive` 先试直接线索再二分缩减。
 - `--budget <N>`：单目标搜索探测次数上限（默认 `40`）。
@@ -107,7 +108,7 @@ moonpacktrace diagnose \
 
 #### 试用自适应搜索
 
-在仓库根目录用已构建的 CLI 诊断演示包，输出目录放在示例源树之外。
+在仓库根目录或开发版分发包解压目录，用已构建的 CLI 诊断演示包。输出目录放在示例源树之外。已发布的 0.6.1 ZIP 缺少两份恢复用的源码文件，请在该版本解压目录改用 `node examples/cross-target-demo/demo.mjs`，脚本会在临时副本补齐输入。
 
 ```bash
 _build/native/release/build/cmd/moonpacktrace/moonpacktrace.exe diagnose \
@@ -120,7 +121,7 @@ _build/native/release/build/cmd/moonpacktrace/moonpacktrace.exe diagnose \
 
 原包失败且全量回填通过后，先尝试报错路径或缺失符号所指向的文件。若线索不完整，剩余文件仍参与搜索。二分阶段在已通过的集合中寻找让结果由失败变为通过的边界，暂时保留边界文件，继续缩减其他文件。连续遇到相邻的边界文件时，先尝试撤销相邻一件，撤销成功后恢复二分。最终逐件尝试撤销，能撤销就缩小集合并重新检查。相同集合只在搜索中复用结果。预算不足返回 `12`，独立复跑和整包撤回仍需冷安装。
 
-查看 `report.json` 中每个目标的 `removal_checks`。例如 `change: "add"` 表示少补该文件会失败，`"replace"` 表示恢复归档中的旧字节会失败。`trial_index` 从 0 开始，指向同一目标的 `trial_log`，可核对 ZIP 摘要、退出码和拉包次数。单件恢复直接引用撤回试验。重新读取报告并导出时，工具保留试验日志并据此重建逐件证据。未恢复目标的数组为空。证据仅适用于当前组合及下游用例，无法证明全局最小。若很多文件必须同时存在，逐件检查也可能耗尽预算。见[三策略实测](https://github.com/spring1219/moonpacktrace/blob/77f0ae97a3f42bf79d34f8f960f8c23cd286e1cb/docs/adaptive-search.md)。
+查看 `report.json` 中每个目标的 `removal_checks`。例如 `change: "add"` 表示少补该文件会失败，`"replace"` 表示恢复归档中的旧字节会失败。`trial_index` 从 0 开始，指向同一目标的 `trial_log`，可核对 ZIP 摘要、退出码和拉包次数。单件恢复直接引用撤回试验。重新读取报告并导出时，工具保留试验日志并据此重建逐件证据。未恢复目标的数组为空。证据仅适用于当前组合及下游用例，无法证明全局最小。若很多文件必须同时存在，逐件检查也可能耗尽预算。见[三策略实测](https://github.com/spring1219/moonpacktrace/blob/v0.6.1/docs/adaptive-search.md)。
 
 ### 3. 发布前体检（`check-pack`）
 
@@ -141,7 +142,7 @@ moonpacktrace check-pack --tree path/to/source-tree --consumer path/to/consumer 
 
 ### GitHub Actions 接入
 
-将[发布门禁工作流](examples/github-action/release-pack-gate.yml)复制到库仓库的 `.github/workflows/`。把 `CONSUMER_FIXTURE` 指向独立下游 MoonBit 模块，并在其中依赖本次打包的同名同版本库。按库支持的后端改 `CONSUMER_TARGETS`，按用例改消费命令。工作流从[开发提交 bd92716](https://github.com/spring1219/moonpacktrace/commit/bd92716e18f0fcbc2b9f0a1401eaef5e9534ef07)构建工具并校验完整提交号。已复制的旧模板请同步更新构建和验证两个步骤。消费模块要在 `moon.pkg` 中实际导入库并断言关键 API。用忽略规则将下游样例排除在库的发布包之外。
+将[发布门禁工作流](examples/github-action/release-pack-gate.yml)复制到库仓库的 `.github/workflows/`。把 `CONSUMER_FIXTURE` 指向独立下游 MoonBit 模块，并在其中依赖本次打包的同名同版本库。按库支持的后端改 `CONSUMER_TARGETS`，按用例改消费命令。示例固定的工具尚不包含本分支的测试范围限制和回填重建校验，请保留全量测试命令。工作流从[开发提交 bd92716](https://github.com/spring1219/moonpacktrace/commit/bd92716e18f0fcbc2b9f0a1401eaef5e9534ef07)构建工具并校验完整提交号。已复制的旧模板请同步更新构建和验证两个步骤。消费模块要在 `moon.pkg` 中实际导入库并断言关键 API。用忽略规则将下游样例排除在库的发布包之外。
 
 工作流在仓库外创建新的消费和报告目录，逐项核对请求目标、报告目标、门禁退出码和 `packed.zip` 摘要。非零退出会使检查失败，已生成的报告仍会上传。发布时使用本次通过检查的同一份 ZIP。若另行打包，应再核对实际交付的文件。请仅对可信代码运行工作流。
 
@@ -155,6 +156,7 @@ moonpacktrace replay --report path/to/report-dir/report.json --repeat 2
 
 - `replay` 仅复验 `RECOVERED` 目标。含恢复目标时，JSON 顶层的 `replay_argv` 可作为独立参数数组使用，目标下的命令按本机 POSIX shell 或 Windows PowerShell 引用路径。重放会核对模块名、版本、模式及复跑次数。
 - 对格式 1.2 的报告，重放前检查目标退出码、可选的打包汇总、恢复路径唯一性、原包失败、全量回填、搜索次数、复跑和撤回证据，并核对跳过的健康目标的基线。旧格式缺失日志时会提示。混合报告会标明 `partial replay`，即使重放成功也需查看原门禁退出码和每个跳过的目标。
+- 开发版对格式 1.2 的已恢复目标逐次比对全量回填清单，在启动消费端之前从原包和源树重建一次全量回填包，核对各轮 SHA-256。搬迁时请保留所有原始回填候选及字节，包括最终恢复集之外的文件。缺件或记录矛盾时返回 `2`。
 - 强校验输入 ZIP 的 `original_zip_sha256` 及重建补包的 `recovered_zip_sha256`，拒绝空恢复集及模式不一致报告（退出码 `2`）。
 - 默认按报告记载读取输入，相对路径从调用目录解析。搬迁文件后可按需传 `--zip`、`--tree`、`--consumer` 覆盖对应路径。原 ZIP 和重建补包仍须匹配报告摘要，消费端仍须重现原故障并通过恢复与撤回验证。临时路径分隔符在 Windows 和 Linux 上统一。旧版 Windows 报告仍按完整输出摘要比对。
 - 报告记录 `consumer_tree_sha256` 及相对路径、逐文件 SHA-256 与目录清单。快照排除 `_build`、`.mooncakes`、`.git` 等缓存和噪声。新 POSIX 报告也记录可执行文件清单。重放会核对报告实际记录的文件字节、目录和执行位；旧报告若未记录执行位，重放会注明。
@@ -180,12 +182,12 @@ moonpacktrace replay --report path/to/report-dir/report.json --repeat 2
 
 申报材料和验收记录在 GitHub 阅读，分发包保留源码、许可证、使用说明、跨目标示例和工作流模板。
 
-- [九项验收与 Mooncakes 发布回执](https://github.com/spring1219/moonpacktrace/blob/77f0ae97a3f42bf79d34f8f960f8c23cd286e1cb/docs/acceptance-20261214.md)
+- [九项验收与 Mooncakes 发布回执](https://github.com/spring1219/moonpacktrace/blob/main/docs/acceptance-20261214.md)
 
-- [黑客松十二月赛项目申报书（详版）](https://github.com/spring1219/moonpacktrace/blob/77f0ae97a3f42bf79d34f8f960f8c23cd286e1cb/HACKATHON_PROPOSAL.md)
-- [飞书申报表对应版（8 栏目）](https://github.com/spring1219/moonpacktrace/blob/77f0ae97a3f42bf79d34f8f960f8c23cd286e1cb/docs/moonpacktrace_%E9%A1%B9%E7%9B%AE%E7%94%B3%E6%8A%A5%E4%B9%A6.md)
-- [策略对照与两个额外生态包试验](https://github.com/spring1219/moonpacktrace/blob/77f0ae97a3f42bf79d34f8f960f8c23cd286e1cb/docs/december-validation.md)
-- [完整验收清单](https://github.com/spring1219/moonpacktrace/blob/77f0ae97a3f42bf79d34f8f960f8c23cd286e1cb/checklists/acceptance.md) · [项目踩坑笔记](https://github.com/spring1219/moonpacktrace/blob/77f0ae97a3f42bf79d34f8f960f8c23cd286e1cb/playbooks/troubleshooting.md)
+- [黑客松十二月赛项目申报书（详版）](https://github.com/spring1219/moonpacktrace/blob/main/HACKATHON_PROPOSAL.md)
+- [飞书申报表对应版（8 栏目）](https://github.com/spring1219/moonpacktrace/blob/main/docs/moonpacktrace_%E9%A1%B9%E7%9B%AE%E7%94%B3%E6%8A%A5%E4%B9%A6.md)
+- [策略对照与两个额外生态包试验](https://github.com/spring1219/moonpacktrace/blob/v0.6.1/docs/december-validation.md)
+- [完整验收清单](https://github.com/spring1219/moonpacktrace/blob/v0.6.1/checklists/acceptance.md) · [项目踩坑笔记](https://github.com/spring1219/moonpacktrace/blob/v0.6.1/playbooks/troubleshooting.md)
 
 ## 许可证
 

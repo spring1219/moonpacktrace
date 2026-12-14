@@ -2076,16 +2076,53 @@ async test "acceptance 23: gate rejects run/test --build-only, zero-test filter,
     assert_false(@fs.exists(cfg.out_dir))
   }
 
+  // Selecting a passing smoke test must not hide the failing API assertion.
+  write_text(
+    join_path(consumer, "smoke_test.mbt"),
+    "test \"smoke\" { assert_true(true) }\n",
+  )
+  for
+    option in [
+      "--filter smoke", "--filter=smoke", "-f smoke", "-fsmoke", "-vfsmoke", "--package demo/exapp",
+      "-p=demo/exapp", "--package-path=.", "-i0", "--index 0", "--doc-index=0", "smoke_test.mbt",
+      "-- smoke_test.mbt", "--filter NO_SUCH_TEST", "-q --filter NO_SUCH_TEST",
+    ] {
+    let cfg = make_cfg("moon test --target {target} " + option, "out-filter")
+    match run_check_pack(cfg) {
+      Err((code, msg)) => {
+        assert_eq(code, 2)
+        assert_true(msg.contains("unfiltered"))
+      }
+      Ok(_) => fail("gate accepted a test selector: " + option)
+    }
+    assert_false(@fs.exists(cfg.out_dir))
+  }
+  let all_tests = run_check_pack(
+    make_cfg("moon test --target {target}", "out-all"),
+  ).unwrap()
+  assert_eq(all_tests.pack_gate_result(), (11, "FULL_BACKFILL_FAILED"))
+
+  // Diagnostic commands can still narrow the test set. Verify both failure
+  // modes against the very archive that failed the unrestricted gate.
+  let diagnose_cfg = fn(cmd : String, out : String) -> RunConfig {
+    { ..make_cfg(cmd, out), zip_path: join_path(root, "out-all/packed.zip"), }
+  }
+  let filtered = run_diagnose(
+    diagnose_cfg("moon test --target {target} -f smoke", "out-smoke"),
+  ).unwrap()
+  assert_eq(filtered.overall_exit_code(), 10)
   // 3. moon test --filter matching 0 tests must NOT pass (2 INFRA_ERROR)
-  let zero_rep = run_check_pack(
-    make_cfg("moon test --target {target} --filter NO_SUCH_TEST", "out-zero"),
+  let zero_rep = run_diagnose(
+    diagnose_cfg(
+      "moon test --target {target} --filter NO_SUCH_TEST", "out-zero",
+    ),
   ).unwrap()
   assert_eq(zero_rep.pack_gate_result(), (2, "INFRA_ERROR"))
   assert_true(zero_rep.targets[0].detail.contains("executed 0 passing tests"))
 
   // 4. moon test -q suppressing summary output must NOT pass (2 INFRA_ERROR)
-  let quiet_rep = run_check_pack(
-    make_cfg(
+  let quiet_rep = run_diagnose(
+    diagnose_cfg(
       "moon test --target {target} -q --filter NO_SUCH_TEST", "out-quiet",
     ),
   ).unwrap()

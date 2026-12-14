@@ -101,6 +101,16 @@ fn check_recovery_history(
     log[log.length() - 1].phase != "rollback" {
     return Some("incomplete recovery trial_log")
   }
+  let expected_files = full_candidate_paths(
+    report.missing_candidates,
+    report.content_drifted_paths,
+    report.diagnosis_mode == "missing-or-drifted",
+  )
+  for i = 1; i < expected_files.length(); i = i + 1 {
+    if @core.lex_compare(expected_files[i - 1], expected_files[i]) >= 0 {
+      return Some("duplicate or unordered full_backfill candidates")
+    }
+  }
   let mut baselines = 0
   let mut backfills = 0
   let mut probes = 0
@@ -137,7 +147,12 @@ fn check_recovery_history(
         }
       }
       "full_backfill" => {
-        if i != baselines + backfills || !trial.passed {
+        if i != baselines + backfills ||
+          !trial.passed ||
+          trial.added_files.is_empty() ||
+          trial.added_files != expected_files ||
+          trial.zip_sha256 == report.original_zip_sha256 ||
+          (backfills > 0 && trial.zip_sha256 != log[baselines].zip_sha256) {
           return Some("invalid full_backfill in trial_log")
         }
         backfills += 1
@@ -217,6 +232,44 @@ fn check_skipped_history(
     return Some("ORIGINAL_ALREADY_PASSES contradicts trial_log")
   }
   None
+}
+
+///|
+// All recovered targets used the same full set of candidates. Rebuild it
+// once, including opt-in replacements, before starting any consumer.
+fn verify_full_backfill(
+  report : @core.DiagnosisReport,
+  patcher : @core.ZipPatcher,
+  files : Map[String, Bytes],
+) -> Result[Unit, String] {
+  let additions = match collect_file_pairs(files, report.missing_candidates) {
+    Ok(pairs) => pairs
+    Err(e) => return Err(e)
+  }
+  let replacements = if report.diagnosis_mode == "missing-or-drifted" {
+    match collect_file_pairs(files, report.content_drifted_paths) {
+      Ok(pairs) => pairs
+      Err(e) => return Err(e)
+    }
+  } else {
+    []
+  }
+  let digest = match patcher.build(additions, replacements) {
+    Ok((_, hash)) => hash
+    Err(e) => return Err(e)
+  }
+  for target in report.targets {
+    if target.status == @core.TargetStatus::Recovered {
+      for trial in target.trial_log {
+        if trial.phase == "full_backfill" && trial.zip_sha256 != digest {
+          return Err(
+            target.target + ": rebuilt ZIP SHA-256 differs from trial_log",
+          )
+        }
+      }
+    }
+  }
+  Ok(())
 }
 
 ///|
@@ -316,6 +369,12 @@ pub async fn run_replay(
   if @core.verify_source_identity(tree.files, manifest) is Err(e) {
     return (2, "replay rejected: " + e)
   }
+  let patcher = @core.ZipPatcher::new(zip_snap)
+  if report.schema_version == "1.2" {
+    if verify_full_backfill(report, patcher, tree.files) is Err(e) {
+      return (2, "replay rejected: invalid full_backfill: " + e)
+    }
+  }
   let consumer = match read_consumer_tree(consumer_path) {
     Ok(snapshot) => snapshot
     Err(e) => return (2, "replay failed: " + e)
@@ -387,7 +446,6 @@ pub async fn run_replay(
   defer server.close()
   let port = server.addr.port()
   let next_trial_id : Ref[Int32] = { val: 0, }
-  let patcher = @core.ZipPatcher::new(zip_snap)
   let index_snapshot = prepare_registry_index(
     upstream_cache_dir,
     consumer.files,
