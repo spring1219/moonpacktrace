@@ -1,7 +1,16 @@
-# MoonBit 2026 开发者黑客松（12月赛季）项目申报书
+﻿# MoonBit 2026 开发者黑客松（12月赛季）项目申报书
 
-> **仓库地址**：https://github.com/spring1219/moonpacktrace （已发布 `v0.4.0` @ `376f6767`，Linux/Windows CI 通过）
+> **仓库地址**：https://github.com/spring1219/moonpacktrace
 > **飞书申报表对应版**：[`docs/moonpacktrace_项目申报书.md`](docs/moonpacktrace_项目申报书.md) · **完整验收清单**：[`checklists/acceptance.md`](checklists/acceptance.md)
+
+[Mooncakes 0.6.0](https://mooncakes.io/docs/spring1219/moonpacktrace) · [发布源码 a2ef00f](https://github.com/spring1219/moonpacktrace/tree/a2ef00fc87a5141cdcf5c2765432d8f5b9027797) · [GitHub Actions 验收](https://github.com/spring1219/moonpacktrace/actions/runs/49269903348)
+
+2026 年 12 月 14 日公开发布。Windows 与 Ubuntu 均通过 Wasm GC 核心测试 34/34、Native 全量测试 65/65 和 Release 构建。Native 已包含核心测试。另在未登录环境安装 CLI，独立下游在 Wasm GC、Native 和 JS 上均通过。
+
+```bash
+moon install spring1219/moonpacktrace/cmd/moonpacktrace@0.6.0
+moonpacktrace --version
+```
 
 ---
 
@@ -71,19 +80,20 @@ MoonBit 构建系统在安装注册表依赖时**不会执行依赖包的 `pre-b
 
 ---
 
-### 6. 客观工程验收与一键复现
+### 6. 历史验收与源码复现
 
 - **公开基线（`origin/main` @ `0a058d6a`，`v0.1.0`）**：GitHub Actions `ubuntu-latest` CI（[Run #47734538315](https://github.com/spring1219/moonpacktrace/actions/runs/47734538315)）一次全绿（19/19 通过 + Release CLI 构建）。
 - **公开二期（`v0.2.0`，`origin/main` @ `aa229e10`）**：在宿主 `MOON_REGISTRY_API=1` 条件下，Linux WSL Native（`moon 0.1.20261126`）与 Windows Native（`moon 0.1.20261119`）双平台均通过 `--deny-warn` 严格检查、**24/24** 全量测试、`src/core` `wasm-gc` **12/12** 与 Release CLI 构建；开源许可为 **Apache-2.0**，仓库零私人路径与缓存残留。
 - **公开第一轮（`v0.3.0`，`86b88501`）**：增加真实 `moon package` 的发布前门禁、JS 目标、原创跨目标演示、异地重放与 Linux/Windows CI 矩阵。门禁将恢复成功的原包判为不可发布（退出 `20`），可直接重放诊断报告。双平台独立验收和 GitHub Actions 矩阵均已通过。
-- **终验第二轮（已发布 `v0.4.0`）**：增加跨 OS 完整诊断签名、可选引导搜索、只读上游缓存、工作区隔离和真实归档验证。补审完善发布门禁的实际目标校验及消费树摘要，换用例须显式再验证。
+- **历史版本（ `v0.4.0`）**：增加跨 OS 完整诊断签名、可选引导搜索、只读上游缓存、工作区隔离和真实归档验证。补审完善发布门禁的实际目标校验及消费树摘要，换用例须显式再验证。
 - **演示**：构建 CLI 后执行 `node examples/cross-target-demo/demo.mjs`。JS 能消费原包，`wasm-gc` 与 `native` 各漏一个不同文件，修正打包后所有目标通过。
 - **一键复现命令**：
   ```bash
+  export MOON_REGISTRY_API=1
   moon update
   moon check --target native --deny-warn
   moon test src/core --target wasm-gc --deny-warn
   moon test --target native --deny-warn
   moon build src/cmd/moonpacktrace --target native --release --deny-warn
-  _build/native/release/build/cmd/moonpacktrace/moonpacktrace.exe --version
+  node examples/cross-target-demo/demo.mjs
   ```

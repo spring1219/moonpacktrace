@@ -1,4 +1,4 @@
-# Playbook · 项目踩坑笔记（moonpacktrace）
+﻿# Playbook · 项目踩坑笔记（moonpacktrace）
 
 > 本文件仅记录 `moonpacktrace` 项目自身开发与验证中遇到的真实问题及经验证解法，严禁包含私人路径、账号、密钥或无关项目记录。
 

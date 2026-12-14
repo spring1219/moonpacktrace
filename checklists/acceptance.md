@@ -1,4 +1,4 @@
-# 验收清单 — MoonPackTrace
+﻿# 验收清单 — MoonPackTrace
 
 - [x] **双漏件 + 高噪诱饵**：未知双漏件（仅报未绑定符号，不泄露路径）+ 20 诱饵 + `_build` 噪声，在 `wasm-gc` 与 `native` 双目标下自动恢复并经复跑与撤回校验通过（退出码 `0`）—— `runner_wbtest.mbt` `acceptance 1`
 - [x] **正常包基线**：原 ZIP 本身通过消费，立即返回 `ORIGINAL_ALREADY_PASSES`（退出码 `10`），0 次搜索探测 —— `runner_wbtest.mbt` `acceptance 2`

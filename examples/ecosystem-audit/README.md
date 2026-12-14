@@ -1,4 +1,4 @@
-# 已发布模块的隔离消费对照
+﻿# 已发布模块的隔离消费对照
 
 用已构建的 MoonPackTrace CLI，对 `cases.json` 中固定版本的 Mooncakes 归档做离线消费、受控删件、恢复及搬迁重放。需要 Python 3.10+、MoonBit、Native C 工具链和 Node。脚本会执行第三方包代码，请仅在可信的开发环境使用，归档 SHA-256 固定在清单中。
 
