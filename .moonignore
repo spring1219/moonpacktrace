@@ -1,0 +1,10 @@
+# Ship the module, user documentation and runnable demo only.
+/*
+!/LICENSE
+!/README.md
+!/moon.mod
+!/src/
+!/examples/
+/examples/*
+!/examples/cross-target-demo/
+!/examples/github-action/

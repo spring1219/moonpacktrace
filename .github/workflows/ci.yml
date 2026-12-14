@@ -133,8 +133,8 @@ jobs:
           moon build src/cmd/moonpacktrace --target native --release --deny-warn
           node examples/cross-target-demo/demo.mjs
           cli="$PWD/_build/native/release/build/cmd/moonpacktrace/moonpacktrace.exe"
-          python3 tests/registry_audit.py "$cli"
           cd "$GITHUB_WORKSPACE"
+          python3 tests/registry_audit.py "$cli"
           python3 tests/distribution_audit.py "$cli" _build/publish/*.zip
 
       - name: Preserve the tested development ZIP

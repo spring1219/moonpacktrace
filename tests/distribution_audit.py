@@ -1,5 +1,6 @@
 """Compare the shipping archive and gate ZIP using the CLI built from the former."""
 
+import codecs
 import hashlib
 import json
 from pathlib import Path
@@ -22,7 +23,29 @@ def entries(archive):
         return result
 
 
+def check_layout(files):
+    required = {"moon.mod", "LICENSE", "README.md", "examples/cross-target-demo/demo.mjs",
+                "examples/cross-target-demo/omitted-ranges.zip",
+                "examples/github-action/release-pack-gate.yml"}
+    assert required <= files.keys(), required - files.keys()
+    unexpected = [path for path in files if path not in required and
+                  not path.startswith(("src/", "examples/cross-target-demo/"))]
+    assert not unexpected, unexpected
+    for path, data in files.items():
+        if not path.endswith(".md"):
+            continue
+        text = data.decode("utf-8-sig")
+        if re.search(r"[一-鿿]", text):
+            assert data.startswith(codecs.BOM_UTF8), path
+        assert "�" not in text, path
+        for link in re.findall(r"\]\(([^)]+)\)", text):
+            if not link.startswith(("https://", "#")):
+                dest = (Path(path).parent / link.split("#")[0]).as_posix()
+                assert dest in files, (path, link)
+
+
 def main(root):
+    check_layout(entries(DIRECT))
     version = re.search(r'^version = "([^"]+)"', (ROOT / "moon.mod").read_text(), re.M)[1]
     consumer = root / "client"
     consumer.mkdir()
