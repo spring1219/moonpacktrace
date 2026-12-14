@@ -1,0 +1,44 @@
+# MoonPackTrace 九项验收审查
+
+2026 年 12 月 14 日（北京时间） · [受审源码 8122de4](https://github.com/spring1219/moonpacktrace/tree/8122de4c318a3773ddabd4f7aa3a40149ebc0976) · [四项 CI](https://github.com/spring1219/moonpacktrace/actions/runs/48996012933)
+
+**整改分支满足八项，第 8 项尚未满足。** 本次审查未发布新版本。公开仓库默认分支 `main` 位于 `d37158d`，声明 0.5.0，落后受审提交 32 个提交。评审从默认入口下载时会遗漏整改和首次安装指引。以下结论限定在受审提交。
+
+| 条件 | 结论 | 可核查的证据 |
+| --- | --- | --- |
+| 1. MoonBit 与编译器 | 通过 | `src` 下 26 个 .mbt 文件、3 个包清单。Linux 与 Windows 的 moonc 为 1.0.0-rc2，高于 rc1。Python 和 Node 用于验收、示例及外部工具调用。 |
+| 2. 公开 GitHub 与历史 | 通过 | GitHub API 返回 public。受审版本可追溯 70 个提交，含独立修复、测试和交接记录。 |
+| 3. 源码与功能 | 通过 | [核心](../src/core)负责归档、差集、搜索和报告，[运行器](../src/runner)负责打包、隔离消费和重放，[CLI](../src/cmd/moonpacktrace)负责参数与结果。三后端演示覆盖 diff、diagnose、check-pack、replay。 |
+| 4. README 可复现 | 通过 | [README](../README.md)包括目标、首次索引、系统依赖、构建安装、示例、退出码和可信执行边界。独立用户目录已完成构建。 |
+| 5. CI | 通过 | [工作流](../.github/workflows/ci.yml)覆盖严格检查、测试、Release 构建、分发 ZIP 重建、模板实跑和跨机重放。触发范围为 main 与 validation/** 推送、面向 main 的 PR。 |
+| 6. 可运行示例 | 通过 | [三后端演示](../examples/cross-target-demo/demo.mjs)在仓库和分发 ZIP 内都通过。真实模板健康、缺件、未导入三种结果分别为 0、20、2。 |
+| 7. 核心测试 | 通过，保留稳定性观察 | Windows、Ubuntu 各有 Wasm GC 34/34 和 Native 65/65，Native 含核心测试。[跨机重放](https://github.com/spring1219/moonpacktrace/actions/runs/48996012933/job/150702760078)通过。另有九个真实生态样本及 24 组受控删件恢复与重放。 |
+| 8. Mooncakes 公开发布 | **未通过** | 全新文件索引未见目标模块。API 搜索无精确结果，空模块运行 `moon add spring1219/moonpacktrace` 返回模块不存在或无权访问。当前环境 `moon publish --dry-run` 提示需先登录。 |
+| 9. OSI 许可证 | 通过源码核查 | [Apache-2.0](../LICENSE) 在 [OSI 名录](https://opensource.org/license/apache-2-0)内，与 moon.mod 和 GitHub 识别结果一致。两项直接依赖的清单和随包 LICENSE 均为 Apache-2.0。[调研记录](01-research.md)列明参考来源与复用策略。未发现需另行补署名的移植代码，未做逐行版权鉴定。 |
+
+## 复现受审版本
+
+在已安装 Git、MoonBit、系统 C 工具链及 Node.js 22 以上的 Linux 主机运行。
+
+```bash
+git clone https://github.com/spring1219/moonpacktrace.git
+cd moonpacktrace
+git switch --detach 8122de4c318a3773ddabd4f7aa3a40149ebc0976
+export MOON_REGISTRY_API=1
+moon update
+moon check --target native --deny-warn
+moon test src/core --target wasm-gc --deny-warn
+moon test --target native --deny-warn
+moon build src/cmd/moonpacktrace --target native --release --deny-warn
+node examples/cross-target-demo/demo.mjs
+```
+
+[分发验收](https://github.com/spring1219/moonpacktrace/actions/runs/48996012933/job/150701263159)使用解压后重新构建的 CLI，让下游在三个后端导入本项目 core 并检验 SHA-256。直接包、门禁包的 71 个文件一致。独立下载[构建产物](https://github.com/spring1219/moonpacktrace/actions/runs/48996012933/artifacts/16626430653)后复核外层摘要和内层 CRC，并逐文件匹配受审提交。内层 ZIP 的 SHA-256 为 `c0ce729de0a8036db65cfe02a34955148677799c8fb9e7640692b789a5679b8a`。CI 产物有保留期限。
+
+一次本地分发包 Native 复测在用例 22 启动可执行脚本时报告 `Text file busy`。在同一解压目录连续单跑五次和重新运行全量 65 项均通过。未稳定复现，原因未明确，保留原测试和失败判定。
+
+## 关闭剩余缺口
+
+1. 明确交付版本并让评审可从 GitHub 默认入口找到它。当前开发版为 0.6.0-dev，正式版仍需单独决定。
+2. 由有权使用 spring1219 命名空间的维护者登录 Mooncakes，核对包名、版本、公开可见性和归档内容，通过发布预检后再执行获授权的发布。
+3. 在无发布者凭据的新用户目录中，按公开的准确版本执行 `moon add spring1219/moonpacktrace@版本号`，新建下游导入 `spring1219/moonpacktrace/core` 并运行断言。保留公开模块页、版本、摘要与测试结果，随后再签收第 8 项。
