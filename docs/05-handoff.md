@@ -2,6 +2,11 @@
 
 > 每次收工在**顶部**追加一节。
 
+## 2026-12-14 — T-039 发布 0.6.1
+
+- main 与 [v0.6.1](https://github.com/spring1219/moonpacktrace/releases/tag/v0.6.1) 指向 ae6f95c。[四项 CI](https://github.com/spring1219/moonpacktrace/actions/runs/49282930325) 通过，CI ZIP 与发布包条目顺序不同，44 个文件逐项相同。
+- 匿名安装 CLI 返回 0.6.1，core 导入测试在三个后端通过。线上 README 字节一致。GitHub 附件上传返回 401，发布说明使用[公开 ZIP](https://download.mooncakes.io/user/spring1219/moonpacktrace/0.6.1.zip)，SHA-256 为 `8a86445d276d6589da52f83c282234ebbc476b1d11687974277ad514cc1c2e78`。
+
 ## 2026-12-14 — T-038 中文文档和分发修复
 
 - 两份申报书已补 0.6.0 的发布记录，README 固定到 77f0ae9 的 GitHub 文档。0.6.0 原资产保持不变。
