@@ -1,5 +1,19 @@
 # MoonPackTrace 九项验收审查
 
+## 发布后补录
+
+北京时间 2026-12-14 19:18，[spring1219/moonpacktrace@0.6.0](https://mooncakes.io/docs/spring1219/moonpacktrace) 已公开发布。第 8 项已通过，下方保留发布前的审查快照。[源码 a2ef00f](https://github.com/spring1219/moonpacktrace/commit/a2ef00f) 的[四项 CI](https://github.com/spring1219/moonpacktrace/actions/runs/49269903348)全部通过。
+
+独立 HOME 与 MOON_HOME 下确认未登录。通过 moon add 指定 0.6.0 后，导入 core 的 SHA-256 断言在 wasm-gc、native、js 均通过。下载 ZIP 与发布前 SHA-256 一致，为 `1fe4b826159836b39a083f68c70d6f0e5db4c5cc446aa87436e029a0fbdcfcc7`。
+
+```bash
+moon install spring1219/moonpacktrace/cmd/moonpacktrace@0.6.0
+moonpacktrace --version
+# moonpacktrace 0.6.0
+```
+
+## 发布前记录
+
 2026 年 12 月 14 日（北京时间） · [受审源码 8122de4](https://github.com/spring1219/moonpacktrace/tree/8122de4c318a3773ddabd4f7aa3a40149ebc0976) · [四项 CI](https://github.com/spring1219/moonpacktrace/actions/runs/48996012933)
 
 **整改分支满足八项，第 8 项尚未满足。** 本次审查未发布新版本。公开仓库默认分支 `main` 位于 `d37158d`，声明 0.5.0，落后受审提交 32 个提交。评审从默认入口下载时会遗漏整改和首次安装指引。以下结论限定在受审提交。
