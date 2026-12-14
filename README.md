@@ -8,7 +8,7 @@ MoonPackTrace（仓库：[spring1219/moonpacktrace](https://github.com/spring121
 
 ## 核心能力（当前源码）
 
-当前开发版标识为 `0.6.0-dev`。参见[成品审查整改和双平台验收记录](docs/validation-bd92716.md)。公开标签仍为 `v0.5.0`，该版会放行只声明依赖、未导入目标库的测试。使用下述新门禁规则时请从当前源码构建，或使用下方固定到开发提交的工作流。
+当前源码版本为 `0.6.0`。参见[成品审查整改和双平台验收记录](docs/validation-bd92716.md)。旧版 `v0.5.0` 会放行只声明依赖、未导入目标库的测试。使用下述新门禁规则时请从当前源码构建，或使用下方固定到开发提交的工作流。
 
 - **纯 MoonBit Native 主导**：CLI、ZIP 解析/差集/ZIP STORE 确定性重打（基于 `bobzhang/zip`）、纯 MoonBit SHA-256、安全路径过滤、只读打包规则线索（`packaging_clues`）、候选集缩减搜索、进程内回环 HTTP 注册表（基于 `moonbitlang/async`）、隔离消费编排、JSON/Markdown 报告与独立 `replay` 复验全部由 MoonBit 实现（零 Python / Shell 主控胶水）。
 - **真实依赖语义**：每轮试验创建独立绝对路径 `MOON_HOME`、独立 `TEMP`/`TMP`/`TMPDIR` 与干净消费副本，强锁 `MOON_REGISTRY_API=0` 与 `NO_PROXY=127.0.0.1,localhost`，经 `127.0.0.1:0` 回环注册表真实下载目标 ZIP 并由 `moon` 工具链校验 SHA-256；支持传递依赖（同一诊断内只读索引快照与上游 ZIP 缓存，本地缓存优先、上游下载兜底）；显式计量目标包拉取次数，区分「基础设施/未实际消费目标包」与「用例失败」。
@@ -83,7 +83,7 @@ moonpacktrace diagnose \
 - `--mode <missing-only|missing-or-drifted>`：诊断模式（默认 `missing-only`；传入 `missing-or-drifted` 显式允许替换 ZIP 内同路径字节漂移文件）。
 - `--consumer-cmd <cmd>`：消费端验证命令模板，`{target}` 会替换为当前目标（默认 `"moon test --target {target}"`）。直接调用 `moon run/test/check/build` 时须指定唯一的 `--target`，并与该轮声明目标一致。`--` 后的程序参数不参与判断。自定义脚本可用于诊断，报告标记 `target_verification: "unverified"`。
 - 使用 `moon test` 时，消费端至少要运行并通过一项测试，并保留 Moon 的测试统计输出。过滤后没有测试或静默模式隐藏统计会返回 `2`。若只验证编译，请使用 `moon check --target {target}` 或 `moon build --target {target}`。预览命令及 `run/test --build-only` 会提前返回 `2`。
-- 当前开发版要求直接 Moon 命令使用本轮独立构建目录，拒绝 `--target-dir`、测试快照更新（`--update`、`-u`）和 `moon test --patch-file`。成功时还要在本轮后端的 `_build` 下找到目标依赖或其子包的 `.mi`。只下载模块、只跑无关测试会返回 `2`。若 Moon 更改产物布局导致无法确认，工具也会返回 `2`。
+- 本版本要求直接 Moon 命令使用本轮独立构建目录，拒绝 `--target-dir`、测试快照更新（`--update`、`-u`）和 `moon test --patch-file`。成功时还要在本轮后端的 `_build` 下找到目标依赖或其子包的 `.mi`。只下载模块、只跑无关测试会返回 `2`。若 Moon 更改产物布局导致无法确认，工具也会返回 `2`。
 - 编译证据只能说明目标模块参与构建。请在用例中直接调用并断言关键 API，定期用已知坏包检查断言会失败。报告的 `detail` 区分编译检查、程序运行和测试通过。离线缓存缺少依赖 ZIP 时报告具体路径并停止搜索。
 - `--strategy <ddmin|guided|adaptive>`：默认 `ddmin` 按字典序缩减，`guided` 先按线索重排，`adaptive` 先试直接线索再二分缩减。
 - `--budget <N>`：单目标搜索探测次数上限（默认 `40`）。

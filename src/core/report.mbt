@@ -1,5 +1,5 @@
 ///|
-pub let tool_version : String = "0.6.0-dev"
+pub let tool_version : String = "0.6.0"
 
 ///|
 #derive(Debug, Eq)
