@@ -681,7 +681,19 @@ pub fn parse_report_json(text : String) -> Result[DiagnosisReport, String] {
             return Err("invalid trial_log for " + target + ": " + e.to_string())
         }
     }
-    targets.push({
+    if status == Recovered {
+      if !rollback_verified {
+        return Err("RECOVERED requires rollback_verified: " + target)
+      }
+      let seen : Map[String, Bool] = Map([])
+      for path in recovered_files + replaced_drifted_files {
+        if seen.contains(path) {
+          return Err("duplicate recovery path: " + path)
+        }
+        seen[path] = true
+      }
+    }
+    let record : TargetReport = {
       target,
       consumer_cmd,
       consumer_target_verified,
@@ -698,7 +710,18 @@ pub fn parse_report_json(text : String) -> Result[DiagnosisReport, String] {
       cold_installs,
       repro_commands,
       trial_log,
-    })
+    }
+    if tobj.get("removal_checks") is Some(checks) {
+      let expected = Json::array(
+        record.removal_checks().map(check => check.to_json_value()),
+      )
+      if checks != expected || search_strategy != "adaptive" {
+        return Err(
+          "removal_checks contradicts trial_log or search_strategy: " + target,
+        )
+      }
+    }
+    targets.push(record)
   }
   let report : DiagnosisReport = {
     schema_version,

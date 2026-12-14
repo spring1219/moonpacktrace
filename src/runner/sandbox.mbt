@@ -376,6 +376,7 @@ async fn run_isolated_trial(
   keep_work : Bool,
   target~ : String,
   legacy_replay~ : Bool = false,
+  legacy_workspace~ : Bool = false,
 ) -> TrialOutcome {
   let (owner, pkg) = match @core.split_module_name(manifest.name) {
     Ok(pair) => pair
@@ -524,6 +525,9 @@ async fn run_isolated_trial(
       ("TEMP", trial_tmp),
     ]),
   )
+  if legacy_workspace {
+    extra_env["MOON_NO_WORKSPACE"] = "1"
+  }
   let (prog, argv) : (String, Array[String]) = if has_unquoted_shell_ops(
       consumer_cmd,
     ) {

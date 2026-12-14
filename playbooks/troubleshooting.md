@@ -122,3 +122,7 @@ Moon 在 `MOON_WORK` 与弃用的 `MOON_NO_WORKSPACE` 同时存在时会向错�
 
 - ✅ 若日志提示没有回填候选，先核对 ZIP 和源树中是否都缺失目标源码。库目录下的 `.moonignore` 也会影响外层项目打包，根目录反选规则无法恢复已被内层规则排除的文件。
 - 0.6.1 的旧包请用内置 `demo.mjs` 或检出对应 Git 标签。开发版将规则移至 `omitted-ranges.moonignore`，仅在临时库内复制为 `.moonignore`。用 `tests/distribution_audit.py` 对照真实 ZIP 的手动诊断和三目标消费。
+
+### 早期 0.4.0 报告出现相同编译错误却无法重放
+
+格式 1.1 的部分报告在错误摘要开头记载了同时设置两个工作区变量的弃用警告。去掉警告后，完整摘要不同。用 `bobzhang/zip` 旧报告对照验证，单独切换 Moon 版本不能解决。仅在该写入版本和格式明确记录此警告时，在隔离子进程中恢复 `MOON_NO_WORKSPACE=1` 和 `MOON_WORK=off`。正常诊断仍清理旧变量，不截断或跳过完整摘要比对。

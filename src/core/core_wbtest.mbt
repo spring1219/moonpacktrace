@@ -434,6 +434,21 @@ test "report json roundtrip preserves fields" {
     .contains("Restoring original bytes for `gen.mbt` failed"),
   )
   assert_false(restored.render_markdown().contains("Not Replaced"))
+  guard adaptive.to_json_value() is Object(root) &&
+    root["targets"] is Array(entries) &&
+    entries[0] is Object(entry) else {
+    fail("expected adaptive report")
+  }
+  entry["removal_checks"] = Json::array([])
+  assert_true(
+    parse_report_json(Json::object(root).stringify()) is Err(msg) &&
+    msg.contains("removal_checks"),
+  )
+  entry.remove("removal_checks")
+  assert_eq(
+    parse_report_json(Json::object(root).stringify()).unwrap(),
+    restored,
+  )
   guard fields["targets"] is Array(targets) && targets[0] is Object(target) else {
     fail("expected a target")
   }

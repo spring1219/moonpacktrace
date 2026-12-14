@@ -58,21 +58,35 @@ fn replay_trial_summary(trial : TrialOutcome, paths : Array[String]) -> String {
 }
 
 ///|
+// Schema 1.1 was still emitted by early 0.4.0 builds. Only real legacy
+// combinations may use the unbound, potentially log-free replay path.
+fn compatible_replay_schema(report : @core.DiagnosisReport) -> Bool {
+  match report.schema_version {
+    "1.2" => !["0.1.0", "0.2.0", "0.3.0"].contains(report.tool_version)
+    "1.0" | "1.1" => {
+      if report.consumer_tree is Some(_) || report.search_strategy == "adaptive" {
+        return false
+      }
+      match (report.schema_version, report.tool_version) {
+        ("1.0", "0.1.0") => report.diagnosis_mode == "missing-only"
+        ("1.1", "0.2.0" | "0.3.0" | "0.4.0") => true
+        _ => false
+      }
+    }
+    _ => false
+  }
+}
+
+///|
 // Historical evidence must agree with the recovery being replayed. Reports
 // predating schema 1.2 can lack logs, so keep their live verification path.
 fn check_recovery_history(
   report : @core.DiagnosisReport,
   t : @core.TargetReport,
 ) -> String? {
-  if !t.rollback_verified {
-    return Some("RECOVERED requires rollback_verified")
-  }
   let changes : Map[String, Bool] = Map([])
   for paths in [t.recovered_files, t.replaced_drifted_files] {
     for path in paths {
-      if changes.contains(path) {
-        return Some("duplicate recovery path: " + path)
-      }
       changes[path] = true
     }
   }
@@ -86,7 +100,7 @@ fn check_recovery_history(
       report.diagnosis_mode,
     )
   }
-  if report.schema_version != "1.2" {
+  if report.schema_version != "1.2" && t.trial_log.is_empty() {
     return None
   }
   if !t.recovered_files.all(path => report.missing_candidates.contains(path)) ||
@@ -110,6 +124,12 @@ fn check_recovery_history(
     if @core.lex_compare(expected_files[i - 1], expected_files[i]) >= 0 {
       return Some("duplicate or unordered full_backfill candidates")
     }
+  }
+  // Every successful probe becomes the parent of all subsequent probes.
+  // Probe order follows the strategy and need not be lexicographic.
+  let mut passing : Map[String, Bool] = Map([])
+  for path in expected_files {
+    passing[path] = true
   }
   let mut baselines = 0
   let mut backfills = 0
@@ -165,6 +185,30 @@ fn check_recovery_history(
         if backfills != report.repeat || passes != 0 {
           return Some("out-of-order search probe in trial_log")
         }
+        if trial.phase.has_prefix("adaptive_") !=
+          (report.search_strategy == "adaptive") {
+          return Some(
+            "search probe phase contradicts search_strategy in trial_log",
+          )
+        }
+        if trial.added_files.is_empty() ||
+          trial.added_files.length() >= passing.length() {
+          return Some(
+            "search probe must be a nonempty smaller subset in trial_log",
+          )
+        }
+        let subset : Map[String, Bool] = Map([])
+        for path in trial.added_files {
+          if !passing.contains(path) || subset.contains(path) {
+            return Some(
+              "unexpected or duplicate search probe path in trial_log: " + path,
+            )
+          }
+          subset[path] = true
+        }
+        if trial.passed {
+          passing = subset
+        }
         probes += 1
       }
       "reverify" => {
@@ -183,6 +227,11 @@ fn check_recovery_history(
       }
       _ => return Some("unknown phase in trial_log: " + trial.phase)
     }
+  }
+  if passing != changes {
+    return Some(
+      "last passing probe or full_backfill contradicts recovery in trial_log",
+    )
   }
   if baselines != report.repeat ||
     backfills != report.repeat ||
@@ -273,6 +322,39 @@ fn verify_full_backfill(
 }
 
 ///|
+// Check the actual bytes of failed probes too. Their hashes cannot be
+// inferred from the recovered ZIP. Do not run the historical commands.
+fn verify_probe_archives(
+  report : @core.DiagnosisReport,
+  patcher : @core.ZipPatcher,
+  files : Map[String, Bytes],
+) -> Result[Unit, String] {
+  let drifted : Map[String, Bool] = Map([])
+  for path in report.content_drifted_paths {
+    drifted[path] = true
+  }
+  let replace = report.diagnosis_mode == "missing-or-drifted"
+  for target in report.targets {
+    guard target.status == @core.TargetStatus::Recovered else { continue }
+    for i, trial in target.trial_log {
+      guard trial.phase == "ddmin_probe" || trial.phase.has_prefix("adaptive_") else {
+        continue
+      }
+      let label = target.target + " probe trial_log[" + i.to_string() + "]"
+      match
+        build_trial_zip(patcher, files, trial.added_files, drifted, replace) {
+        Err(e) => return Err(label + ": " + e)
+        Ok((_, digest)) =>
+          if digest != trial.zip_sha256 {
+            return Err(label + ": rebuilt probe ZIP SHA-256 mismatch")
+          }
+      }
+    }
+  }
+  Ok(())
+}
+
+///|
 pub async fn run_replay(
   report_path : String,
   repeat_override : Int32?,
@@ -297,6 +379,16 @@ pub async fn run_replay(
       target.status == @core.TargetStatus::Recovered
     }) {
     return (2, "replay failed: report contains no RECOVERED targets to replay")
+  }
+  if !compatible_replay_schema(report) {
+    return (
+      2,
+      "replay rejected: schema_version " +
+      report.schema_version +
+      " conflicts with tool_version " +
+      report.tool_version +
+      " or report features",
+    )
   }
   for t in report.targets {
     if t.status != @core.TargetStatus::Recovered {
@@ -370,9 +462,14 @@ pub async fn run_replay(
     return (2, "replay rejected: " + e)
   }
   let patcher = @core.ZipPatcher::new(zip_snap)
-  if report.schema_version == "1.2" {
+  if report.targets.any(t => {
+      t.status == @core.TargetStatus::Recovered && !t.trial_log.is_empty()
+    }) {
     if verify_full_backfill(report, patcher, tree.files) is Err(e) {
       return (2, "replay rejected: invalid full_backfill: " + e)
+    }
+    if verify_probe_archives(report, patcher, tree.files) is Err(e) {
+      return (2, "replay rejected: " + e)
     }
   }
   let consumer = match read_consumer_tree(consumer_path) {
@@ -455,6 +552,22 @@ pub async fn run_replay(
   )
   let mut all_ok = true
   let details : Array[String] = []
+  if report.schema_version != "1.2" {
+    details.push(
+      "legacy report: schema_version " +
+      report.schema_version +
+      ", original consumer bytes unbound; only available recovery logs can be checked",
+    )
+  }
+  if report.targets.any(t => {
+      t.status == @core.TargetStatus::Recovered &&
+      t.trials_used > 0 &&
+      !t.trial_log.is_empty()
+    }) {
+    details.push(
+      "search probe ZIPs verified; historical probe commands were not rerun",
+    )
+  }
   if report.targets.any(t => t.status != @core.TargetStatus::Recovered) {
     details.push(
       "partial replay: only RECOVERED targets are checked; this result does not authorize publication",
@@ -550,6 +663,16 @@ pub async fn run_replay(
           )
           continue
         }
+        // Some 0.4.0 reports hashed Moon's warning about both workspace flags.
+        // Reproduce that environment only for the affected historical case.
+        let legacy_workspace = report.schema_version == "1.1" &&
+          report.tool_version == "0.4.0" &&
+          t.original_error_signature.contains(
+            "\nWarning: `MOON_NO_WORKSPACE` is deprecated and ignored because `MOON_WORK` is set. Use `MOON_WORK=off` to disable workspace mode.\n",
+          )
+        if legacy_workspace {
+          details.push(t.target + ": reproducing legacy Moon workspace warning")
+        }
         // 1. Original fails
         next_trial_id.val = next_trial_id.val + 1
         let o1 = run_isolated_trial(
@@ -567,6 +690,7 @@ pub async fn run_replay(
           false,
           target=t.target,
           legacy_replay~,
+          legacy_workspace~,
         )
         if !o1.infra_error.is_empty() ||
           o1.passed ||
@@ -604,6 +728,7 @@ pub async fn run_replay(
             timeout_ms,
             false,
             target=t.target,
+            legacy_workspace~,
           )
           if !pr.infra_error.is_empty() || !pr.passed {
             patch_ok = false
@@ -637,6 +762,7 @@ pub async fn run_replay(
           false,
           target=t.target,
           legacy_replay~,
+          legacy_workspace~,
         )
         let rollback_same = if changed_consumer {
           @core.rollback_matches(

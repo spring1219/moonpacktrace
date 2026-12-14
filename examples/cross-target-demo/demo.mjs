@@ -134,11 +134,24 @@ assert(blockedReport.targets.every(t => t.trial_log.every(trial => trial.target_
 assert.deepEqual(readdirSync(tree).sort(), before)
 
 const backfills = report => report.targets[0].trial_log.filter(t => t.phase === 'full_backfill')
+const firstProbe = report => report.targets[0].trial_log.find(t => t.phase === 'adaptive_focus')
 const inconsistent = join(root, 'edited.json')
 for (const [edit, reason] of [
   [r => { r.pack_status = 'PACK_VERIFIED'; r.pack_exit_code = 0 }, /pack_status/],
   [r => { delete r.pack_exit_code }, /pack_exit_code/],
   [r => { r.targets[0].exit_code = 11 }, /exit_code/],
+  [r => { r.schema_version = '1.1' }, /schema_version/],
+  [r => { r.schema_version = '1.0'; r.tool_version = '0.1.0' }, /schema_version/],
+  [r => { firstProbe(r).added_files = ['outside.mbt'] }, /probe/],
+  [r => { firstProbe(r).added_files = [] }, /probe/],
+  [r => { firstProbe(r).added_files.push(firstProbe(r).added_files[0]) }, /probe/],
+  [r => { firstProbe(r).zip_sha256 = '1'.repeat(64) }, /probe/],
+  [r => { firstProbe(r).phase = 'ddmin_probe' }, /probe/],
+  [r => { firstProbe(r).passed = false; firstProbe(r).exit_code = 1 }, /probe/],
+  [r => { r.targets[0].removal_checks[0].trial_index = 999 }, /removal_checks/],
+  [r => { r.targets[0].removal_checks[0].change = 'replace' }, /removal_checks/],
+  [r => { r.targets[0].removal_checks = [] }, /removal_checks/],
+  [r => { r.targets[2].removal_checks = r.targets[0].removal_checks }, /removal_checks/],
   [r => { r.targets[0].trials_used++ }, /trial_log/],
   [r => { r.targets[0].trial_log.find(t => t.phase === 'full_backfill').phase = 'other' }, /trial_log/],
   [r => { backfills(r)[0].added_files = [] }, /full_backfill/],

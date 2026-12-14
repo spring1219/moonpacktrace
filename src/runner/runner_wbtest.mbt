@@ -1659,8 +1659,36 @@ async test "acceptance 19: replay binds consumer bytes, rejects target edits, an
   assert_true(bad_msg.contains("exit="))
   assert_true(bad_msg.contains("expected minus 999"))
   assert_false(bad_msg.contains(moved))
-  let old = { ..report, schema_version: "1.1", consumer_tree: None, }
+  // Before consumer binding, 0.4.0 emitted schema 1.1. New writers
+  // cannot opt into that compatibility path by changing just the label.
+  let old = {
+    ..report,
+    schema_version: "1.1",
+    tool_version: "0.4.0",
+    consumer_tree: None,
+  }
   let legacy_path = join_path(out, "legacy.json")
+  for
+    edited in [
+      { ..report, tool_version: "0.3.0", },
+      { ..old, tool_version: report.tool_version, },
+      { ..old, consumer_tree: report.consumer_tree, },
+      { ..old, search_strategy: "adaptive", },
+      { ..old, schema_version: "1.0", },
+    ] {
+    write_text(legacy_path, edited.to_json_string())
+    let (rc, message) = run_replay(
+      legacy_path,
+      None,
+      "offline",
+      None,
+      None,
+      120000,
+      consumer_override=moved,
+    )
+    assert_eq(rc, 2)
+    assert_true(message.contains("schema_version"))
+  }
   write_text(legacy_path, old.to_json_string())
   write_text(
     join_path(moved, "main.mbt"),
@@ -1677,6 +1705,7 @@ async test "acceptance 19: replay binds consumer bytes, rejects target edits, an
   )
   assert_eq(legacy, 0)
   assert_true(legacy_msg.contains("consumer_binding: unbound"))
+  assert_true(legacy_msg.contains("legacy report: schema_version 1.1"))
   let no_history = { ..old, targets: [{ ..recovered, trial_log: [], }], }
   write_text(legacy_path, no_history.to_json_string())
   let (legacy_code, warning) = run_replay(
@@ -2342,6 +2371,25 @@ async test "adaptive cold installs verify focused recovery, replay and strict bu
     120000,
   )
   assert_eq(code, 0)
+  // A failed subset has no recovered ZIP to compare to. Its digest must
+  // come from rebuilding that exact subset with the original source bytes.
+  let failed = target.trial_log[3]
+  assert_false(failed.passed)
+  let tampered = target.trial_log.copy()
+  tampered[3] = { ..failed, zip_sha256: focus.zip_sha256, }
+  let bad = { ..report, targets: [{ ..target, trial_log: tampered, }], }
+  let edited_path = join_path(root, "failed-probe.json")
+  write_text(edited_path, bad.to_json_string())
+  let (rc, reason) = run_replay(
+    edited_path,
+    Some(1),
+    "offline",
+    None,
+    None,
+    120000,
+  )
+  assert_eq(rc, 2)
+  assert_true(reason.contains("probe") && reason.contains("SHA-256"))
   let tight = run_diagnose(
     { ..cfg, budget: 1, out_dir: join_path(root, "tight"), },
     strategy=Adaptive,
