@@ -1000,6 +1000,8 @@ test "glob matching respects directory boundaries and long ambiguous patterns" {
 test "patcher merges additions before, between and after original members" {
   let (base, _) = build_zip_from_entries([("d", b"d"), ("b", b"b")]).unwrap()
   let patcher = ZipPatcher::new(inspect_zip_bytes(base).unwrap())
+  assert_true(patcher.build([("B", b"unexpected")], []) is Err(_))
+  assert_true(patcher.build([("a", b"a"), ("A", b"other")], []) is Err(_))
   let mixed = patcher
     .build([("e", b"e"), ("c", b"c"), ("a", b"a")], [("b", b"changed")])
     .unwrap()
@@ -1035,4 +1037,20 @@ test "packaging clues use only ancestor configs in source path order" {
     ".moonignore", "a/.moonignore", "a/moon.pkg", "a/moon.pkg.json", "moon.pkg",
     "a/stub.c", ".moonignore", "b/stub.c",
   ])
+}
+
+///|
+test "Moon-quoted Windows temporary roots do not affect failure signatures" {
+  let root = "C:\\Temp\\trial_1\\consumer"
+  let other = "D:\\Lab\\trial_2\\consumer"
+  let left = "Error: Failed to spawn command \"node.exe\" \"C:\\\\Temp\\\\trial_1\\\\consumer\\\\app.js\""
+  let right = "Error: Failed to spawn command \"node.exe\" \"D:\\\\Lab\\\\trial_2\\\\consumer\\\\app.js\""
+  let sig = extract_error_signature(1, "", left, [root])
+  assert_false(sig.contains("trial_1"))
+  assert_true(sig.contains("<TMP>"))
+  assert_eq(sig, extract_error_signature(1, "", right, [other]))
+  assert_not_eq(
+    sig,
+    extract_error_signature(1, "", right + " changed", [other]),
+  )
 }

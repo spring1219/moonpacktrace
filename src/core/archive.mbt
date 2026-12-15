@@ -17,6 +17,20 @@ pub(all) struct DiffReport {
 }
 
 ///|
+// bobzhang/zip 0.1.4 stores members in a last-write-wins map. Read the
+// same classic ZIP footer as the decoder to detect entries it collapsed.
+fn zip_entry_count(bytes : Bytes) -> Int32? {
+  let start = (bytes.length() - 65557).max(0)
+  for i = bytes.length() - 22; i >= start; i = i - 1 {
+    if bytes[i:]
+      is [0x50, 0x4b, 0x05, 0x06, u32le(_), u16le(_), u16le(count), ..] {
+      return Some(count.reinterpret_as_int())
+    }
+  }
+  None
+}
+
+///|
 pub fn inspect_zip_bytes(
   zip_bytes : Bytes,
   expected_sha256? : String,
@@ -40,40 +54,45 @@ pub fn inspect_zip_bytes(
   }
   let entries : Map[String, Bytes] = Map([])
   let unsafe_paths : Array[String] = []
+  if zip_entry_count(zip_bytes) != Some(members.length()) {
+    unsafe_paths.push("zip: duplicate member names in central directory")
+  }
+  // A package is portable between targets. Do not let a second entry
+  // overwrite the first on a case-insensitive consumer filesystem.
+  let seen : Map[String, String] = Map([])
   for m in members {
     let raw = m.path().to_string()
-    if m.is_dir() {
-      match normalize_rel_path(raw) {
-        Ok(_) => ()
-        Err(reason) => unsafe_paths.push("zip:" + raw + " (" + reason + ")")
+    let norm = match normalize_rel_path(raw) {
+      Err(reason) => {
+        unsafe_paths.push("zip:" + raw + " (" + reason + ")")
+        continue
       }
+      Ok(path) => path
+    }
+    let key = norm.to_upper()
+    if seen.get(key) is Some(first) {
+      unsafe_paths.push(
+        "zip:" +
+        raw +
+        " (duplicate or normalized-path collision with " +
+        first +
+        ")",
+      )
       continue
     }
-    match normalize_rel_path(raw) {
-      Err(reason) => unsafe_paths.push("zip:" + raw + " (" + reason + ")")
-      Ok(norm) =>
-        match m.kind() {
-          @member.MemberKind::File(f) => {
-            if entries.contains(norm) {
-              unsafe_paths.push(
-                "zip:" +
-                raw +
-                " (duplicate or normalized-path collision -> " +
-                norm +
-                ")",
-              )
-              continue
-            }
-            let content = f.to_bytes() catch {
-              e =>
-                return Err(
-                  "failed to extract zip entry '" + norm + "': " + e.to_string(),
-                )
-            }
-            entries[norm] = content
-          }
-          @member.MemberKind::Dir => ()
-        }
+    seen[key] = raw
+    if (m.mode().to_int() & 0o170000) == 0o120000 {
+      unsafe_paths.push("zip:" + raw + " (symbolic link)")
+      continue
+    }
+    if m.kind() is @member.MemberKind::File(f) {
+      let content = f.to_bytes() catch {
+        e =>
+          return Err(
+            "failed to extract zip entry '" + norm + "': " + e.to_string(),
+          )
+      }
+      entries[norm] = content
     }
   }
   sort_strings_lex(unsafe_paths)
@@ -196,11 +215,12 @@ pub struct ZipPatcher {
   priv original : ZipSnapshot
   priv stored : Map[String, @member.Member]
   priv original_paths : Array[String]
+  priv original_keys : Map[String, Bool]
 }
 
 ///|
 pub fn ZipPatcher::new(original : ZipSnapshot) -> ZipPatcher {
-  { original, stored: Map([]), original_paths: [], }
+  { original, stored: Map([]), original_paths: [], original_keys: Map([]), }
 }
 
 ///|
@@ -232,10 +252,12 @@ pub fn ZipPatcher::build(
   if self.original_paths.is_empty() {
     for path, _ in self.original.entries {
       self.original_paths.push(path)
+      self.original_keys[path.to_upper()] = true
     }
     sort_strings_lex(self.original_paths)
   }
   let added_paths : Array[String] = []
+  let added_keys : Map[String, Bool] = Map([])
   for pair in additions {
     let path = match normalize_rel_path(pair.0) {
       Ok(path) => path
@@ -246,9 +268,12 @@ pub fn ZipPatcher::build(
         "refusing to overwrite existing archive entry via additions: " + path,
       )
     }
-    if !changed.contains(path) {
-      added_paths.push(path)
+    let key = path.to_upper()
+    if self.original_keys.contains(key) || added_keys.contains(key) {
+      return Err("duplicate or case-colliding addition: " + path)
     }
+    added_keys[key] = true
+    added_paths.push(path)
     changed[path] = pair.1
   }
   for pair in replacements {

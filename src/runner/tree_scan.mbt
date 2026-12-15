@@ -330,13 +330,15 @@ async fn write_tree_snapshot(tree : ScannedTree, dst : String) -> Unit {
 }
 
 ///|
-async fn read_consumer_tree(path : String) -> Result[ScannedTree, String] {
+async fn read_consumer_tree(
+  path : String,
+) -> Result[ScannedTree, (Int32, String)] {
   let snapshot = match scan_source_tree(path) {
     Ok(tree) => tree
-    Err(e) => return Err(e)
+    Err(e) => return Err((2, e))
   }
   if !snapshot.unsafe_paths.is_empty() {
-    return Err("unsafe consumer input: " + snapshot.unsafe_paths[0])
+    return Err((15, "unsafe consumer input: " + snapshot.unsafe_paths[0]))
   }
   Ok(snapshot)
 }

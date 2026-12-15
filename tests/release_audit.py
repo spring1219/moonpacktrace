@@ -136,3 +136,6 @@ with TemporaryDirectory(prefix="mpt-") as tmp:
             "--consumer-cmd", "moon run . --target {target}", "--repeat", "1"]
     inputs(root, args)
     packaging(root, tree, consumer, args)
+
+# Exercise the real host's process cancellation and filesystem behavior too.
+subprocess.run([sys.executable, ROOT / "tests/ds_regression.py", CLI], check=True)

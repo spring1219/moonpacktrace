@@ -427,6 +427,23 @@ fn parse_remediation_hints(
 
 ///|
 pub fn parse_report_json(text : String) -> Result[DiagnosisReport, String] {
+  parse_report(text, for_replay=false)
+}
+
+///|
+// Generic readers can reconstruct omitted summaries. Replay requires the
+// evidence the adaptive writer always includes, even for a skipped target.
+pub fn parse_replay_report_json(
+  text : String,
+) -> Result[DiagnosisReport, String] {
+  parse_report(text, for_replay=true)
+}
+
+///|
+fn parse_report(
+  text : String,
+  for_replay~ : Bool,
+) -> Result[DiagnosisReport, String] {
   let parsed = @json.parse(text) catch {
     e => return Err("invalid report JSON: " + e.to_string())
   }
@@ -720,6 +737,10 @@ pub fn parse_report_json(text : String) -> Result[DiagnosisReport, String] {
           "removal_checks contradicts trial_log or search_strategy: " + target,
         )
       }
+    } else if for_replay &&
+      schema_version == "1.2" &&
+      search_strategy == "adaptive" {
+      return Err("missing removal_checks for adaptive target: " + target)
     }
     targets.push(record)
   }

@@ -700,8 +700,22 @@ pub async fn run_diagnose_with_code(
       }
     }
   }
-  match diagnose_archive(cfg, orig_zip_bytes, zip_snap, tree, strategy~) {
-    Err(e) => Err((2, e))
+  let consumer = match read_consumer_tree(cfg.consumer_path) {
+    Ok(snapshot) => snapshot
+    Err(e) => return Err(e)
+  }
+  match
+    diagnose_archive(cfg, orig_zip_bytes, zip_snap, tree, consumer, strategy~) {
+    Err(e) =>
+      // Without a valid manifest there is no report, but the archive
+      // inspection has already established the unsafe input classification.
+      if cfg.strict_unsafe_paths && !zip_snap.unsafe_paths.is_empty() {
+        Err((15, "unsafe path in ZIP: " + zip_snap.unsafe_paths[0]))
+      } else if cfg.strict_unsafe_paths && !tree.unsafe_paths.is_empty() {
+        Err((15, "unsafe path in source tree: " + tree.unsafe_paths[0]))
+      } else {
+        Err((2, e))
+      }
     Ok(report) =>
       match write_report_outputs(cfg.out_dir, report) {
         Ok(_) => Ok(report)
@@ -746,6 +760,7 @@ async fn diagnose_archive(
   orig_zip_bytes : Bytes,
   zip_snap : @core.ZipSnapshot,
   tree : ScannedTree,
+  consumer : ScannedTree,
   strategy~ : SearchStrategy,
   pack_work_root? : String,
 ) -> Result[@core.DiagnosisReport, String] {
@@ -839,10 +854,6 @@ async fn diagnose_archive(
   }
   if @core.verify_source_identity(tree.files, manifest) is Err(e) {
     return Err(e)
-  }
-  let consumer = match read_consumer_tree(cfg.consumer_path) {
-    Ok(snapshot) => snapshot
-    Err(e) => return Err(e)
   }
   let base_report = {
     ..base_report,

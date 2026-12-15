@@ -371,7 +371,7 @@ pub async fn run_replay(
   let report_text = @fs.read_file(report_path).text() catch {
     e => return (2, "replay failed: cannot read report: " + e.to_string())
   }
-  let report = match @core.parse_report_json(report_text) {
+  let report = match @core.parse_replay_report_json(report_text) {
     Ok(r) => r
     Err(e) => return (2, "replay failed: invalid report JSON: " + e)
   }
@@ -474,7 +474,7 @@ pub async fn run_replay(
   }
   let consumer = match read_consumer_tree(consumer_path) {
     Ok(snapshot) => snapshot
-    Err(e) => return (2, "replay failed: " + e)
+    Err((code, e)) => return (code, "replay failed: " + e)
   }
   let bind_executables = report.consumer_tree is Some(recorded) &&
     recorded.binds_executables

@@ -1295,7 +1295,9 @@ async test "acceptance 16: directory links to ancestors stop both scanning and c
       scan.unsafe_paths.any(path => path.contains("directory symlink cycle")),
     )
     let copied = read_consumer_tree(origin)
-    assert_true(copied is Err(message) && message.contains("symlink cycle"))
+    assert_true(
+      copied is Err((15, message)) && message.contains("symlink cycle"),
+    )
   }
   safe_rmdir(root)
 }
@@ -2402,4 +2404,18 @@ async test "adaptive cold installs verify focused recovery, replay and strict bu
   assert_true(exhausted.recovered_files.is_empty())
   assert_true(exhausted.recovered_zip_sha256.is_empty())
   assert_false(exhausted.rollback_verified)
+}
+
+///|
+test "classify missing Node on both host platforms without matching a JS failure" {
+  assert_true(
+    node_spawn_failed(
+      "Error: Failed to spawn command \"node.exe\" \"--enable-source-maps\"",
+    ),
+  )
+  assert_true(node_spawn_failed("Failed to spawn command \"node\""))
+  assert_false(
+    node_spawn_failed("Failed to spawn command \"other\" \"node.exe\""),
+  )
+  assert_false(node_spawn_failed("Assertion failed in node.exe"))
 }

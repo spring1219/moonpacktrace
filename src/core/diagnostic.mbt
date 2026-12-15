@@ -139,6 +139,10 @@ fn normalize_path_variants(p : String) -> Array[String] {
     out.push(fwd)
   }
   let bwd = replace_all_str(p, "/", "\\")
+  // Moon prints the failed command with quoted, escaped Windows paths.
+  if bwd.contains("\\") {
+    out.push(replace_all_str(bwd, "\\", "\\\\"))
+  }
   if bwd != p && bwd != fwd {
     out.push(bwd)
   }

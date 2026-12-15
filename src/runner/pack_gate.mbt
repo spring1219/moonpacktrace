@@ -119,19 +119,15 @@ async fn package_snapshot(
     let (extra_env, inherit_env) = isolated_workspace_env(
       Map([("TEMP", tmp), ("TMP", tmp), ("TMPDIR", tmp)]),
     )
-    let (code, stdout, stderr) = @async.with_timeout(timeout_ms, async fn() {
-      @process.collect_output(
-        "moon",
-        ["package", "--target-dir", build],
-        cwd=module_dir,
-        extra_env~,
-        inherit_env~,
-        no_console_window=true,
-      )
-    })
+    let (code, out, err) = collect_with_deadline(
+      "moon",
+      ["package", "--target-dir", build],
+      cwd=module_dir,
+      extra_env~,
+      inherit_env~,
+      timeout_ms,
+    )
     if code != 0 {
-      let out = stdout.text() catch { _ => "" }
-      let err = stderr.text() catch { _ => "" }
       if @async.platform is Windows &&
         (
           windows_build_path_failure(err, build) ||
@@ -223,6 +219,10 @@ async fn check_packed_snapshot(
   out_dir : String,
   strategy~ : SearchStrategy,
 ) -> Result[@core.DiagnosisReport, (Int32, String)] {
+  let snapshot = match read_consumer_tree(consumer) {
+    Ok(snapshot) => snapshot
+    Err(e) => return Err(e)
+  }
   let bytes = match package_snapshot(tree, work_root, cfg.timeout_ms) {
     Ok(bytes) => bytes
     Err(e) => return Err((2, e))
@@ -256,6 +256,7 @@ async fn check_packed_snapshot(
       bytes,
       zip,
       candidates,
+      snapshot,
       strategy~,
       pack_work_root=work_root,
     ) {

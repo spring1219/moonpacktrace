@@ -291,6 +291,53 @@ fn build_config_json(port : Int32) -> String {
 }
 
 ///|
+fn node_spawn_failed(stderr : String) -> Bool {
+  stderr.contains("Failed to spawn command \"node\"") ||
+  stderr.contains("Failed to spawn command \"node.exe\"")
+}
+
+///|
+// collect_output uses the default 5-second graceful cancellation. Keep
+// draining both pipes concurrently, but stop the timed-out child at once.
+async fn collect_with_deadline(
+  prog : String,
+  argv : Array[String],
+  cwd~ : String,
+  extra_env~ : Map[String, String],
+  inherit_env~ : Bool,
+  timeout_ms : Int32,
+) -> (Int32, String, String) {
+  @async.with_timeout(timeout_ms, async fn() {
+    let (out, out_writer) = @process.read_from_process()
+    defer out.close()
+    let (err, err_writer) = @process.read_from_process()
+    defer err.close()
+    @async.with_task_group() <| group => {
+      let child = @process.spawn(
+        group,
+        prog,
+        argv,
+        extra_env~,
+        inherit_env~,
+        cwd~,
+        stdout=out_writer,
+        stderr=err_writer,
+        no_console_window=true,
+        cancel_handler=@process.hard_cancel(),
+      )
+      let stdout = group.spawn(() => out.read_all())
+      let stderr = group.spawn(() => err.read_all())
+      let code = child.wait()
+      let out_data = stdout.wait()
+      let err_data = stderr.wait()
+      let out_text = out_data.text() catch { _ => "" }
+      let err_text = err_data.text() catch { _ => "" }
+      (code, out_text, err_text)
+    }
+  })
+}
+
+///|
 fn isolated_workspace_env(
   overrides : Map[String, String],
 ) -> (Map[String, String], Bool) {
@@ -557,16 +604,14 @@ async fn run_isolated_trial(
     (tokens[0], rest)
   }
   let run_res = Ok(
-    @async.with_timeout(timeout_ms, async fn() {
-      @process.collect_output(
-        prog,
-        argv,
-        extra_env~,
-        inherit_env~,
-        cwd=trial_consumer,
-        no_console_window=true,
-      )
-    }),
+    collect_with_deadline(
+      prog,
+      argv,
+      cwd=trial_consumer,
+      extra_env~,
+      inherit_env~,
+      timeout_ms,
+    ),
   ) catch {
     e => Err(e.to_string())
   }
@@ -599,9 +644,7 @@ async fn run_isolated_trial(
         served_sha256: served_sha,
         infra_error: "consumer process execution failed: " + err_msg,
       }
-    Ok((code, out_data, err_data)) => {
-      let stdout = out_data.text() catch { _ => "" }
-      let stderr = err_data.text() catch { _ => "" }
+    Ok((code, stdout, stderr)) => {
       let sig = @core.extract_error_signature(code, stdout, stderr, strip_paths)
       let mut infra_err = ""
       if code != 0 &&
@@ -644,10 +687,7 @@ async fn run_isolated_trial(
           trial_zip_sha256 +
           ", served " +
           served_sha
-      } else if target == "js" &&
-        code != 0 &&
-        stderr.contains("Failed to spawn command") &&
-        stderr.contains("\"node\"") {
+      } else if target == "js" && code != 0 && node_spawn_failed(stderr) {
         infra_err = "Node.js could not be started for target js; put node on PATH or use moon check for compile-only validation"
       } else if stderr.contains("Checksum mismatch for ") {
         infra_err = "registry checksum mismatch reported by moon toolchain"

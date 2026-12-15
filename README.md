@@ -13,14 +13,14 @@ MoonPackTrace（仓库：[spring1219/moonpacktrace](https://github.com/spring121
 - **纯 MoonBit Native 主导**：CLI、ZIP 解析/差集/ZIP STORE 确定性重打（基于 `bobzhang/zip`）、纯 MoonBit SHA-256、安全路径过滤、只读打包规则线索（`packaging_clues`）、候选集缩减搜索、进程内回环 HTTP 注册表（基于 `moonbitlang/async`）、隔离消费编排、JSON/Markdown 报告与独立 `replay` 复验全部由 MoonBit 实现（零 Python / Shell 主控胶水）。
 - **真实依赖语义**：每轮试验创建独立绝对路径 `MOON_HOME`、独立 `TEMP`/`TMP`/`TMPDIR` 与干净消费副本，强锁 `MOON_REGISTRY_API=0` 与 `NO_PROXY=127.0.0.1,localhost`，经 `127.0.0.1:0` 回环注册表真实下载目标 ZIP 并由 `moon` 工具链校验 SHA-256；支持传递依赖（同一诊断内只读索引快照与上游 ZIP 缓存，本地缓存优先、上游下载兜底）；显式计量目标包拉取次数，区分「基础设施/未实际消费目标包」与「用例失败」。
 - **发布门禁**：`check-pack` 调用真实 `moon package`，用独立下游消费刚生成的 ZIP。全目标稳定通过返回 `0`。原包缺陷经恢复和撤回复验后仍阻止发布，返回 `20` 并保留可重放报告。
-- **逐目标独立证据**：显式支持 `--target wasm-gc`、`--target native` 与 `--target js`（可重复或逗号分隔指定），同一目标只能声明一次。列表中空白项、连续逗号、首尾逗号均会被拒绝。仅 `--target` 可重复传入。每个目标独立执行「原包稳定失败 → 全量回填通过 → 缩减搜索 → 独立复跑通过 → 撤回至原包重现去除临时路径后的同特征故障」。
+- **逐目标独立证据**：`check-pack` 支持 `wasm-gc`、`native` 和 `js`。`diagnose` 还支持 `--target wasm`。可重复使用 `--target` 或用逗号分隔，同一目标只能声明一次。列表中空白项、连续逗号、首尾逗号均会被拒绝。仅 `--target` 可重复传入。每个目标独立执行「原包稳定失败 → 全量回填通过 → 缩减搜索 → 独立复跑通过 → 撤回至原包重现去除临时路径后的同特征故障」。
 - **只读打包规则线索（`packaging_clues`）**：对候选/恢复文件输出只读规则线索（旧清单 `include`、`exclude`、`source`，忽略规则、`moon.pkg` 的 `targets`、`pre-build`、`native-stub` 及目标后缀）。检测 `moon.work` 时显示警告，隔离试验禁用工作区依赖替换，配置规则提供 1-based `line`，后缀线索的 `line` 为 `null`。`remediation_hints` 列出可核查的打包配置与操作建议。
 - **可选引导搜索**：`--strategy guided` 使用打包线索、目标和原始错误中出现的路径或符号来重排候选。默认 `ddmin` 沿用字典序。各策略均受同一预算及复跑、撤回校验约束。实测中误导线索会增加冷安装，预算较小时也可能让 `guided` 无法收敛。见[策略对照](https://github.com/spring1219/moonpacktrace/blob/v0.6.1/docs/december-validation.md)。
 - **自适应搜索（新）**：从当前源码构建后，在 `diagnose` 或 `check-pack` 加上 `--strategy adaptive`。适用于大量候选中只有少数文件影响下游的情况。可在报告中逐件核对撤去某个改动后的失败记录。已发布的 `v0.5.0` 不含此选项。
 - **双模式与诚实边界**：
   - 默认 `--mode missing-only` 仅回填缺失文件，同路径字节漂移仅记录于 `content_drifted_paths` 作为负对照绝不覆盖；可选 `--mode missing-or-drifted` 支持诊断并恢复 ZIP 内同路径字节过期的生成物（并在报告与 `replay` 中显式区分 `recovered_files` 与 `replaced_drifted_files`）；
   - 结论严格限定于固定下游用例与指定目标下经复验足够恢复的文件组，**不宣称全局最小解或上游代码根因**；
-  - ZIP 重复/规范化碰撞路径、`..` 穿越、绝对路径或逃逸符号链接默认严格拒绝（`UNSAFE_PATH_REJECTED`，退出码 `15`）；
+  - 开发版拒绝 ZIP 中的同名条目、规范化后重名、仅大小写不同的路径和带符号链接属性的条目。为使压缩包能在不同文件系统间搬迁，大小写碰撞在 Linux 上也会被拒绝。路径穿越、绝对路径和源树或消费树中逃逸的符号链接也返回 `15`（`UNSAFE_PATH_REJECTED`）。
   - 预算耗尽、非确定性抖动或撤回未重现原错均明确返回非零失败状态，**严禁报 `RECOVERED`**。
 
 ## 安装已发布的 CLI
@@ -101,7 +101,7 @@ moonpacktrace diagnose \
 - `--upstream <url|offline>`：传递依赖上游注册表基地址（默认 `https://download.mooncakes.io`，传 `offline` 强制纯离线）。
 - `--upstream-cache <dir>`：本地注册表缓存/索引根目录（默认自动探测 `$MOON_HOME/registry` 或 `~/.moon/registry`）。
 - `--work-dir <dir>`：隔离试验工作根目录（默认系统临时目录，不可写时自动回退至 `<out>/.mpt_work`）。
-- `--timeout-ms <ms>`：单次试验超时毫秒数（默认 `120000`）。
+- `--timeout-ms <ms>`：单次试验超时毫秒数（默认 `120000`）。开发版超时后立即强制终止直接启动的打包或消费进程，清理和报告写入另需时间。自定义脚本请自行管理其派生进程。
 - `--github-annotations`：输出 GitHub Actions 的错误和警告注解，可用于 `diagnose` 与 `check-pack`。默认关闭。命令的退出码和报告仍按既有约定生成。
 
 `diagnose` 与 `check-pack` 的 `--out` 和 `--work-dir` 都应放在源树和消费端之外。诊断要求源树清单的模块名、版本与 ZIP 一致。若输入 ZIP 与目标 `report.json` 或 `report.md` 指向同一文件，诊断拒绝写入。若输出目录含有 `packed.zip`，请为诊断指定另一个目录，工具会拒绝覆盖该批次的报告。两条命令都会暂存结果，并在替换文件时独占 `.mpt-publish` 目录。发布失败时会尝试恢复旧文件。并行任务建议各用独立输出目录，命令结束后再读取结果。若进程被强制终止，先检查该目录中是否留有待恢复的备份。
@@ -157,12 +157,13 @@ moonpacktrace replay --report path/to/report-dir/report.json --repeat 2
 - `replay` 仅复验 `RECOVERED` 目标。含恢复目标时，JSON 顶层的 `replay_argv` 可作为独立参数数组使用，目标下的命令按本机 POSIX shell 或 Windows PowerShell 引用路径。重放会核对模块名、版本、模式及复跑次数。
 - 对格式 1.2 的报告，重放前检查目标退出码、可选的打包汇总、恢复路径唯一性、原包失败、全量回填、搜索次数、复跑和撤回证据，并核对跳过的健康目标的基线。旧格式缺失日志时会提示。混合报告会标明 `partial replay`，即使重放成功也需查看原门禁退出码和每个跳过的目标。
 - 开发版会核对格式与写入版本。格式 1.0 对应 0.1.0，格式 1.1 对应 0.2.0 至早期 0.4.0。两者均未绑定消费树，也不支持自适应搜索。早期 0.4.0 若把工作区弃用警告写入失败摘要，重放会在隔离进程中复现当时的环境。
-- 对有日志的恢复目标，开发版会在启动消费端前核对全量回填清单、各轮搜索的候选子集和最终恢复集，从原包和源树重建全量包与每个搜索包，逐一比对 SHA-256。若提供了 `removal_checks`，还会与试验日志逐项核对。搬迁时请保留所有原始回填候选及字节，包括最终恢复集之外的文件。缺件或记录矛盾时返回 `2`。
+- 对有日志的恢复目标，开发版会在启动消费端前核对全量回填清单、各轮搜索的候选子集和最终恢复集，从原包和源树重建全量包与每个搜索包，逐一比对 SHA-256。格式 1.2 的自适应报告要求每个目标保留 `removal_checks`，包括未恢复目标的空数组。重放按日志重新推导并逐项核对。搬迁时请保留所有原始回填候选及字节，包括最终恢复集之外的文件。缺件或记录矛盾时返回 `2`。
 - 重放实际执行原包、恢复包和撤回试验。它不重新运行中间搜索命令，无法独立证明历史试验的退出码。报告没有数字签名，请核实来源并保存原件。
 - 强校验输入 ZIP 的 `original_zip_sha256` 及重建补包的 `recovered_zip_sha256`，拒绝空恢复集及模式不一致报告（退出码 `2`）。
 - 默认按报告记载读取输入，相对路径从调用目录解析。搬迁文件后可按需传 `--zip`、`--tree`、`--consumer` 覆盖对应路径。原 ZIP 和重建补包仍须匹配报告摘要，消费端仍须重现原故障并通过恢复与撤回验证。临时路径分隔符在 Windows 和 Linux 上统一。旧版 Windows 报告仍按完整输出摘要比对。
 - 报告记录 `consumer_tree_sha256` 及相对路径、逐文件 SHA-256 与目录清单。快照排除 `_build`、`.mooncakes`、`.git` 等缓存和噪声。新 POSIX 报告也记录可执行文件清单。重放会核对报告实际记录的文件字节、目录和执行位；旧报告若未记录执行位，重放会注明。
 - 消费树摘要变化时默认返回 `2`。显式传 `--allow-consumer-change` 会用变更后的用例重新验证原包失败、补包通过与撤回复现，输出 `REVALIDATION PASS` 和 `consumer_binding: changed`。旧报告仍可重放，并显示 `consumer_binding: unbound`。
+- JS 消费端需要执行程序时，若 Moon 无法启动 Node.js，开发版返回基础设施错误 `2`。仅编译的 `moon check` 不要求启动 Node.js。
 - 试验失败带实际退出码及简短错误摘要，隐藏运行时临时路径和已知输入根路径。
 - 若报告含自定义非标准 `moon` 命令，需在确认报告可信后显式附加 `--trust-report-cmd`。
 
