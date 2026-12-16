@@ -325,31 +325,46 @@ async fn collect_with_deadline(
   timeout_ms : Int32,
 ) -> (Int32, String, String) {
   @async.with_timeout(timeout_ms, async fn() {
-    let (out, out_writer) = @process.read_from_process()
-    defer out.close()
-    let (err, err_writer) = @process.read_from_process()
-    defer err.close()
     @async.with_task_group() <| group => {
-      let child = @process.spawn(
-        group,
-        prog,
-        argv,
-        extra_env~,
-        inherit_env~,
-        cwd~,
-        stdout=out_writer,
-        stderr=err_writer,
-        no_console_window=true,
-        cancel_handler=@process.hard_cancel(),
-      )
-      let stdout = group.spawn(() => out.read_all())
-      let stderr = group.spawn(() => err.read_all())
-      let code = child.wait()
-      let out_data = stdout.wait()
-      let err_data = stderr.wait()
-      let out_text = out_data.text() catch { _ => "" }
-      let err_text = err_data.text() catch { _ => "" }
-      (code, out_text, err_text)
+      for retries = 0; retries <= 3; retries = retries + 1 {
+        let (out, out_writer) = @process.read_from_process()
+        defer out.close()
+        let (err, err_writer) = @process.read_from_process()
+        defer err.close()
+        let child = @process.spawn(
+          group,
+          prog,
+          argv,
+          extra_env~,
+          inherit_env~,
+          cwd~,
+          stdout=out_writer,
+          stderr=err_writer,
+          no_console_window=true,
+          cancel_handler=@process.hard_cancel(),
+        ) catch {
+          e => {
+            // A just-copied executable may still be open for writing on Linux.
+            // Retry only an exec failure, never an already-started command.
+            if retries >= 3 ||
+              !e.to_string().contains("@process.spawn(): Text file busy") {
+              raise e
+            }
+            @async.sleep(10 * (retries + 1))
+            continue
+          }
+        }
+        let stdout = group.spawn(() => out.read_all())
+        let stderr = group.spawn(() => err.read_all())
+        let code = child.wait()
+        let out_data = stdout.wait()
+        let err_data = stderr.wait()
+        let out_text = out_data.text() catch { _ => "" }
+        let err_text = err_data.text() catch { _ => "" }
+        break (code, out_text, err_text)
+      } nobreak {
+        fail("consumer launch retry limit exceeded")
+      }
     }
   })
 }

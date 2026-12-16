@@ -1073,6 +1073,20 @@ test "only the order of initial dependency downloads is insignificant" {
     assert_false(rollback_matches(1, original, 1, sig(changed)))
   }
   assert_not_eq(sig(message + "\n" + a + b), sig(message + "\n" + b + a))
+  let warning = "Warning: Dependency `x/y@1.0.0` is deprecated: use core\nrequired through qa/app -> x/y\n"
+  assert_eq(sig(warning + a + b + message), sig(warning + b + a + message))
+  assert_not_eq(sig(warning + a + b + message), sig(b + a + message))
+  let historical = render_error_signature(1, warning + a + b + message)
+  assert_true(
+    legacy_error_signatures(
+      1,
+      "",
+      warning + b + a + message,
+      [],
+      recorded=historical,
+      legacy_paths=false,
+    ).contains(historical),
+  )
   let old = render_error_signature(1, a + b + message)
   assert_true(
     legacy_error_signatures(

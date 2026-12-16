@@ -138,3 +138,11 @@ Moon 在 `MOON_WORK` 与弃用的 `MOON_NO_WORKSPACE` 同时存在时会向错�
 - 先核对原包、消费树、退出码及完整失败摘要。如果报错相同但两个 Downloading 行换序，使用 0.6.2-dev.2 在相同缓存下复测。依赖版本变化、错误变化和下载行增减仍应触发差异。若旧报告的初始下载列表已被预览截断，保留原件并重新生成诊断。
 - 缺 Node 时检查 moon test 的 Failed to spawn command Command 输出。Windows 可能直接显示 node.exe，Linux 可能在命令前带工作目录。使用 tests/ds_regression.py 的 no-node-test 和 no-node-gate 验证，不要将一般 JS 断言失败算作环境错误。
 - 新报告请原样搬迁，位置变化使用 replay 的路径覆盖参数。检查 replay_context_sha256 时需保留目标、路径、命令及试验阶段，不能为通过重放而重写摘要。
+
+### Linux 中刚复制的消费脚本启动时报 Text file busy
+- **场景** 在原生验收的脚本启动阶段，进程库报告 `@process.spawn(): Text file busy`。
+- **原因** Linux 拒绝执行尚被打开写入的文件，即使只占用极短时间也可能影响启动。
+- **✅ 解法** 在原截止时间内仅对本次启动错误按 10、20、30 ms 退避，每次重新创建管道。
+- **验证** 人为持有写句柄 35 ms 后正常执行一次，250 ms 时退出 2，未执行消费脚本。
+- **❌ 避免** 不重跑已启动的进程，不凭用户的错误输出触发重试。
+- **日期** 2026-12-16

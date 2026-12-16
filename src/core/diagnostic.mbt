@@ -279,11 +279,23 @@ pub fn extract_error_signature(
 }
 
 ///|
-// Only Moon's initial package download block is unordered. Stop at the
-// first diagnostic. Preserve duplicates, versions and every later line.
-fn download_header(lines : Array[String]) -> Array[String] {
+// Moon can print dependency deprecations before fetching the packages.
+// Preserve those lines exactly and stop at the first unrelated diagnostic.
+fn download_start(lines : Array[String]) -> Int32 {
+  let mut i = 0
+  while i + 1 < lines.length() &&
+        lines[i].has_prefix("Warning: Dependency ") &&
+        lines[i].contains(" is deprecated") &&
+        lines[i + 1].has_prefix("required through ") {
+    i += 2
+  }
+  i
+}
+
+///|
+fn download_header(lines : Array[String], start : Int32) -> Array[String] {
   let header : Array[String] = []
-  for line in lines {
+  for line in lines[start:] {
     guard line.has_prefix("Downloading ") else { break }
     let parts = line[12:].split("@").collect()
     guard parts.length() == 2 &&
@@ -298,9 +310,10 @@ fn download_header(lines : Array[String]) -> Array[String] {
 
 ///|
 fn order_downloads(text : String, recorded? : String) -> String {
-  guard text.has_prefix("Downloading ") else { return text }
+  guard text.contains("Downloading ") else { return text }
   let lines = text.split("\n").map(s => s.to_owned()).collect()
-  let header = download_header(lines)
+  let start = download_start(lines)
+  let header = download_header(lines, start)
   guard header.length() > 1 else { return text }
   sort_strings_lex(header)
   let ordered = match recorded {
@@ -309,7 +322,7 @@ fn order_downloads(text : String, recorded? : String) -> String {
       // Pre-DS02 reports hashed the original order. Reconstruct only
       // that order, then re-hash the entire *live* diagnostic as usual.
       let preview = old.split("\n").drop(1).map(s => s.to_owned()).collect()
-      let wanted = download_header(preview)
+      let wanted = download_header(preview, download_start(preview))
       let sorted = wanted.copy()
       sort_strings_lex(sorted)
       guard sorted == header else { return text }
@@ -317,7 +330,7 @@ fn order_downloads(text : String, recorded? : String) -> String {
     }
   }
   for i, item in ordered {
-    lines[i] = item
+    lines[start + i] = item
   }
   lines.join("\n")
 }
@@ -347,7 +360,7 @@ pub fn legacy_error_signatures(
   let alternatives : Array[String] = []
   if recorded is Some(old) {
     let live = normalize_diagnostic(text, strip_paths)
-    if live.has_prefix("Downloading ") {
+    if live.contains("Downloading ") {
       alternatives.push(
         render_error_signature(exit_code, order_downloads(live, recorded=old)),
       )
