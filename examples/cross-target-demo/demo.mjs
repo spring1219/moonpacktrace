@@ -137,6 +137,21 @@ const backfills = report => report.targets[0].trial_log.filter(t => t.phase === 
 const firstProbe = report => report.targets[0].trial_log.find(t => t.phase === 'adaptive_focus')
 const inconsistent = join(root, 'edited.json')
 for (const [edit, reason] of [
+  [r => { delete r.replay_context_sha256 }, /replay_context_sha256/],
+  [r => { delete r.diagnosis_mode }, /diagnosis_mode/],
+  [r => { r.diagnosis_mode = 'missing-or-drifted' }, /replay_context_sha256/],
+  [r => { r.budget = 999999 }, /replay_context_sha256/],
+  [r => { r.targets.pop() }, /replay_context_sha256/],
+  [r => { r.targets.shift() }, /replay_context_sha256/],
+  [r => { r.targets[0].repro_commands = [] }, /repro_commands/],
+  [r => { r.targets[0].target_verification = 'unverified' }, /pack_status/],
+  [r => { firstProbe(r).phase = 'adaptive_trim' }, /replay_context_sha256/],
+  [r => { delete r.replay_argv }, /replay_context_sha256/],
+  [r => { r.replay_argv = [] }, /replay_argv/],
+  [r => { r.replay_argv = null }, /replay_argv/],
+  [r => { r.zip_path = '' }, /input path/],
+  [r => { r.tree_path = '' }, /input path/],
+  [r => { r.consumer_path = '' }, /input path/],
   [r => { r.pack_status = 'PACK_VERIFIED'; r.pack_exit_code = 0 }, /pack_status/],
   [r => { delete r.pack_exit_code }, /pack_exit_code/],
   [r => { r.targets[0].exit_code = 11 }, /exit_code/],

@@ -1,6 +1,6 @@
 name = "spring1219/moonpacktrace"
 
-version = "0.6.2-dev"
+version = "0.6.2-dev.2"
 
 license = "Apache-2.0"
 

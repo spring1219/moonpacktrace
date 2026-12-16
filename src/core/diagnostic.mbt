@@ -274,7 +274,52 @@ pub fn extract_error_signature(
   strip_paths : Array[String],
 ) -> String {
   let text = combine_diagnostic(stdout, stderr)
-  render_error_signature(exit_code, normalize_diagnostic(text, strip_paths))
+  let normalized = normalize_diagnostic(text, strip_paths)
+  render_error_signature(exit_code, order_downloads(normalized))
+}
+
+///|
+// Only Moon's initial package download block is unordered. Stop at the
+// first diagnostic. Preserve duplicates, versions and every later line.
+fn download_header(lines : Array[String]) -> Array[String] {
+  let header : Array[String] = []
+  for line in lines {
+    guard line.has_prefix("Downloading ") else { break }
+    let parts = line[12:].split("@").collect()
+    guard parts.length() == 2 &&
+      split_module_name(parts[0].to_owned()) is Ok(_) &&
+      validate_version_str(parts[1].to_owned()) is Ok(_) else {
+      break
+    }
+    header.push(line)
+  }
+  header
+}
+
+///|
+fn order_downloads(text : String, recorded? : String) -> String {
+  guard text.has_prefix("Downloading ") else { return text }
+  let lines = text.split("\n").map(s => s.to_owned()).collect()
+  let header = download_header(lines)
+  guard header.length() > 1 else { return text }
+  sort_strings_lex(header)
+  let ordered = match recorded {
+    None => header
+    Some(old) => {
+      // Pre-DS02 reports hashed the original order. Reconstruct only
+      // that order, then re-hash the entire *live* diagnostic as usual.
+      let preview = old.split("\n").drop(1).map(s => s.to_owned()).collect()
+      let wanted = download_header(preview)
+      let sorted = wanted.copy()
+      sort_strings_lex(sorted)
+      guard sorted == header else { return text }
+      wanted
+    }
+  }
+  for i, item in ordered {
+    lines[i] = item
+  }
+  lines.join("\n")
 }
 
 ///|
@@ -295,8 +340,23 @@ pub fn legacy_error_signatures(
   stdout : String,
   stderr : String,
   strip_paths : Array[String],
+  recorded? : String,
+  legacy_paths~ : Bool = true,
 ) -> Array[String] {
   let text = combine_diagnostic(stdout, stderr)
+  let alternatives : Array[String] = []
+  if recorded is Some(old) {
+    let live = normalize_diagnostic(text, strip_paths)
+    if live.has_prefix("Downloading ") {
+      alternatives.push(
+        render_error_signature(exit_code, order_downloads(live, recorded=old)),
+      )
+    }
+  }
+  if !legacy_paths {
+    return alternatives
+  }
+  alternatives +
   [
     render_error_signature(
       exit_code,

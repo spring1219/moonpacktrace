@@ -1054,3 +1054,67 @@ test "Moon-quoted Windows temporary roots do not affect failure signatures" {
     extract_error_signature(1, "", right + " changed", [other]),
   )
 }
+
+///|
+test "only the order of initial dependency downloads is insignificant" {
+  let a = "Downloading moonbitlang/x@0.4.45\n"
+  let b = "Downloading 001-Elsa/mooncron@0.1.4\n"
+  let message = "Error: [4021]\nmissing parser"
+  let sig = (text : String) => extract_error_signature(1, "", text, [])
+  let original = sig(a + b + message)
+  assert_eq(original, sig(b + a + message))
+  for
+    changed in [
+      a + a + b + message,
+      a + message,
+      b + "Downloading moonbitlang/x@0.4.46\n" + message,
+      a + b + message + "2",
+    ] {
+    assert_false(rollback_matches(1, original, 1, sig(changed)))
+  }
+  assert_not_eq(sig(message + "\n" + a + b), sig(message + "\n" + b + a))
+  let old = render_error_signature(1, a + b + message)
+  assert_true(
+    legacy_error_signatures(
+      1,
+      "",
+      b + a + message,
+      [],
+      recorded=old,
+      legacy_paths=false,
+    ).contains(old),
+  )
+  assert_false(
+    legacy_error_signatures(
+      1,
+      "",
+      b + a + message + "2",
+      [],
+      recorded=old,
+      legacy_paths=false,
+    ).contains(old),
+  )
+}
+
+///|
+test "simple Unicode case collisions in ZIPs and patched entries" {
+  for
+    pair in [
+      ("Ä", "ä"),
+      ("Ö", "ö"),
+      ("Σ", "σ"),
+      ("ς", "σ"),
+      ("K", "k"),
+      ("𐐀", "𐐨"),
+    ] {
+    let first = "src/" + pair.0 + ".mbt"
+    let second = "src/" + pair.1 + ".mbt"
+    assert_eq(archive_path_key(first), archive_path_key(second))
+    let (base, _) = build_zip_from_entries([(first, b"original")]).unwrap()
+    let patcher = ZipPatcher::new(inspect_zip_bytes(base).unwrap())
+    assert_true(patcher.build([(second, b"other")], []) is Err(_))
+  }
+  assert_not_eq(archive_path_key("Ä"), archive_path_key("a"))
+  assert_not_eq(archive_path_key("ß"), archive_path_key("ss"))
+  assert_not_eq(archive_path_key("月"), archive_path_key("日"))
+}

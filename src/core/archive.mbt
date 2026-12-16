@@ -69,7 +69,7 @@ pub fn inspect_zip_bytes(
       }
       Ok(path) => path
     }
-    let key = norm.to_upper()
+    let key = archive_path_key(norm)
     if seen.get(key) is Some(first) {
       unsafe_paths.push(
         "zip:" +
@@ -252,7 +252,7 @@ pub fn ZipPatcher::build(
   if self.original_paths.is_empty() {
     for path, _ in self.original.entries {
       self.original_paths.push(path)
-      self.original_keys[path.to_upper()] = true
+      self.original_keys[archive_path_key(path)] = true
     }
     sort_strings_lex(self.original_paths)
   }
@@ -268,7 +268,7 @@ pub fn ZipPatcher::build(
         "refusing to overwrite existing archive entry via additions: " + path,
       )
     }
-    let key = path.to_upper()
+    let key = archive_path_key(path)
     if self.original_keys.contains(key) || added_keys.contains(key) {
       return Err("duplicate or case-colliding addition: " + path)
     }

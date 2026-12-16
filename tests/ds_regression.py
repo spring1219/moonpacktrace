@@ -81,6 +81,17 @@ def run_suite(cli, root):
                           and 'trial_1' not in json.dumps(target.get('trial_log')))
     diagnose('compile-only', 10, 'js', cmd='moon check --target {target}', env=no_node)
 
+    test_file = client / 'main_test.mbt'
+    test_file.write_text('test "answer" { assert_eq(@mini.answer(), 42) }\n')
+    test_cmd = 'moon test --target {target}'
+    diagnose('node-test-control', 10, 'js', cmd=test_cmd)
+    row = diagnose('no-node-test', 2, 'js', cmd=test_cmd, repeat=2, env=no_node)
+    target = row.get('report', {}).get('targets', [{}])[0]
+    row['passed'] &= target.get('status') == 'INFRA_ERROR' and 'Node.js' in target.get('detail', '')
+    run('no-node-gate', 2, 'check-pack', *common, '--target', 'js', '--consumer-cmd',
+        test_cmd, '--out', 'no-node-gate', env=no_node)
+    test_file.unlink()
+
     link = zipfile.ZipInfo('alias')
     link.create_system = 3
     link.external_attr = (stat.S_IFLNK | 0o777) << 16
@@ -88,6 +99,14 @@ def run_suite(cli, root):
         name = label + '.zip'
         archive(name, item)
         run('diff-' + label, 15, 'diff', '--tree', 'lib', '--zip', name, '--json')
+    for label, a, b, expected in [('latin', 'Ä', 'ä', 15), ('umlaut', 'Ö', 'ö', 15),
+                                 ('sigma', 'Σ', 'σ', 15), ('distinct', '月', '日', 0)]:
+        name = label + '.zip'
+        archive(name, a + '.txt')
+        with zipfile.ZipFile(root / name, 'a') as z:
+            z.writestr(b + '.txt', b'other')
+        run('diff-' + label, expected, 'diff', '--tree', 'lib', '--zip', name, '--json')
+    diagnose('unicode-zip', 15, archive='sigma.zip')
     diagnose('duplicate-zip', 15, archive='duplicate.zip')
 
     base = diagnose('recover', 0, archive='missing.zip', extra=['--strategy', 'adaptive'])

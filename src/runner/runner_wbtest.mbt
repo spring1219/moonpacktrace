@@ -2419,3 +2419,24 @@ test "classify missing Node on both host platforms without matching a JS failure
   )
   assert_false(node_spawn_failed("Assertion failed in node.exe"))
 }
+
+///|
+test "moon test Node launch failure uses a wrapped command" {
+  for runtime in ["node", "node.exe"] {
+    assert_true(
+      node_spawn_failed(
+        "Error: failed to run test for target Js\n1: Failed to spawn command Command { std: \"" +
+        runtime +
+        "\" \"--enable-source-maps\", kill_on_drop: true }",
+      ),
+    )
+  }
+  assert_false(
+    node_spawn_failed(
+      "Failed to spawn command Command { std: \"node-helper\" }",
+    ),
+  )
+  assert_false(
+    node_spawn_failed("Assertion failed: Command { std: \"node.exe\" }"),
+  )
+}

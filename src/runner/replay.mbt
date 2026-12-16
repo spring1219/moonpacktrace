@@ -371,7 +371,22 @@ pub async fn run_replay(
   let report_text = @fs.read_file(report_path).text() catch {
     e => return (2, "replay failed: cannot read report: " + e.to_string())
   }
-  let report = match @core.parse_replay_report_json(report_text) {
+  fn check_command(t : @core.TargetReport, schema : String) -> String? {
+    match validate_consumer_command(t.consumer_cmd, t.target) {
+      Err(e) => Some(e)
+      Ok(false) if !trust_report_cmd =>
+        Some(
+          "replay refused untrusted custom consumer_cmd '" +
+          t.consumer_cmd +
+          "' (pass --trust-report-cmd only if you trust this report)",
+        )
+      Ok(verified) if schema == "1.2" && verified != t.consumer_target_verified =>
+        Some("target_verification contradicts consumer command")
+      _ => None
+    }
+  }
+  let report = match
+    @core.parse_replay_report_json(report_text, check_command~) {
     Ok(r) => r
     Err(e) => return (2, "replay failed: invalid report JSON: " + e)
   }
@@ -399,17 +414,6 @@ pub async fn run_replay(
     }
     if check_recovery_history(report, t) is Some(reason) {
       return (2, "replay rejected: " + t.target + ": " + reason)
-    }
-    match validate_consumer_command(t.consumer_cmd, t.target) {
-      Err(e) => return (2, "replay rejected: " + e)
-      Ok(false) if !trust_report_cmd =>
-        return (
-          2,
-          "replay refused untrusted custom consumer_cmd '" +
-          t.consumer_cmd +
-          "' (pass --trust-report-cmd only if you trust this report)",
-        )
-      _ => ()
     }
   }
   let legacy_replay = report.tool_version == "0.3.0" ||
@@ -690,6 +694,7 @@ pub async fn run_replay(
           false,
           target=t.target,
           legacy_replay~,
+          replay_signature=t.original_error_signature,
           legacy_workspace~,
         )
         if !o1.infra_error.is_empty() ||
@@ -762,6 +767,7 @@ pub async fn run_replay(
           false,
           target=t.target,
           legacy_replay~,
+          replay_signature=t.original_error_signature,
           legacy_workspace~,
         )
         let rollback_same = if changed_consumer {

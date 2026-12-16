@@ -133,16 +133,19 @@ async fn write_report_outputs(
   }
   defer @async.protect_from_cancel(() => safe_rmdir(stage))
   let files : Array[String] = []
-  let json = report.to_json_value()
-  if json is Object(fields) &&
-    report.targets.any(t => t.status == @core.TargetStatus::Recovered) {
-    fields["replay_argv"] = Json::array([
-      Json::string("moonpacktrace"),
-      Json::string("replay"),
-      Json::string("--report"),
-      Json::string(join_path(out_dir, "report.json")),
+  let argv = if report.targets.any(t => {
+      t.status == @core.TargetStatus::Recovered
+    }) {
+    Some([
+      "moonpacktrace",
+      "replay",
+      "--report",
+      join_path(out_dir, "report.json"),
     ])
+  } else {
+    None
   }
+  let json = report.to_json_value(replay_argv?=argv, packed=packed is Some(_))
   let markdown = report.render_markdown()
   let markdown = if packed is Some(bytes) {
     @fs.write_file(join_path(stage, "packed.zip"), bytes, create_mode=CreateNew) catch {
@@ -150,10 +153,6 @@ async fn write_report_outputs(
     }
     files.push("packed.zip")
     let (code, status) = report.pack_gate_result()
-    if json is Object(fields) {
-      fields["pack_status"] = Json::string(status)
-      fields["pack_exit_code"] = Json::number(code.to_double())
-    }
     "**Pack gate:** " +
     status +
     " (exit " +

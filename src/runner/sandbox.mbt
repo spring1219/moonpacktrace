@@ -292,8 +292,25 @@ fn build_config_json(port : Int32) -> String {
 
 ///|
 fn node_spawn_failed(stderr : String) -> Bool {
-  stderr.contains("Failed to spawn command \"node\"") ||
-  stderr.contains("Failed to spawn command \"node.exe\"")
+  for line in stderr.split("\n") {
+    let fields = line.split("Failed to spawn command ").collect()
+    if fields.length() != 2 {
+      continue
+    }
+    let cmd = fields[1].strip_prefix("Command { std: ").unwrap_or(fields[1])
+    // Rust includes the working directory in Unix Command debug output.
+    let program = if cmd.has_prefix("cd \"") {
+      let parts = cmd.split("\" && ").collect()
+      guard parts.length() == 2 else { continue }
+      parts[1]
+    } else {
+      cmd
+    }
+    if program.has_prefix("\"node\"") || program.has_prefix("\"node.exe\"") {
+      return true
+    }
+  }
+  false
 }
 
 ///|
@@ -423,6 +440,7 @@ async fn run_isolated_trial(
   keep_work : Bool,
   target~ : String,
   legacy_replay~ : Bool = false,
+  replay_signature? : String,
   legacy_workspace~ : Bool = false,
 ) -> TrialOutcome {
   let (owner, pkg) = match @core.split_module_name(manifest.name) {
@@ -714,8 +732,16 @@ async fn run_isolated_trial(
         stdout,
         stderr,
         signature: sig,
-        legacy_signatures: if legacy_replay && code != 0 {
-          @core.legacy_error_signatures(code, stdout, stderr, strip_paths)
+        legacy_signatures: if code != 0 &&
+          (legacy_replay || replay_signature is Some(_)) {
+          @core.legacy_error_signatures(
+            code,
+            stdout,
+            stderr,
+            strip_paths,
+            recorded?=replay_signature,
+            legacy_paths=legacy_replay,
+          )
         } else {
           []
         },

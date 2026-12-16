@@ -1,5 +1,5 @@
 ///|
-pub let tool_version : String = "0.6.2-dev"
+pub let tool_version : String = "0.6.2-dev.2"
 
 ///|
 #derive(Debug, Eq)
@@ -215,7 +215,54 @@ fn target_report_to_json(r : TargetReport, adaptive~ : Bool) -> Json {
 }
 
 ///|
-pub fn DiagnosisReport::to_json_value(self : DiagnosisReport) -> Json {
+fn requires_replay_context(version : String) -> Bool {
+  version == tool_version || version == "0.6.2-dev.2"
+}
+
+///|
+// Bind run settings that cannot be inferred from a successful subset alone.
+// Arrays provide stable ordering across JSON writers. This detects inconsistent
+// edits, not an attacker who can replace both the report and its digest.
+fn replay_context_digest(
+  report : DiagnosisReport,
+  obj : Map[String, Json],
+) -> String {
+  let context : Array[Json] = [
+    Json::string(report.schema_version),
+    Json::string(report.tool_version),
+    Json::string(report.original_zip_sha256),
+    Json::string(report.diagnosis_mode),
+    Json::string(report.search_strategy),
+    Json::number(report.budget.to_double()),
+    Json::number(report.repeat.to_double()),
+    Json::string(report.zip_path),
+    Json::string(report.tree_path),
+    Json::string(report.consumer_path),
+    obj.get("replay_argv").unwrap_or(Json::null()),
+    obj.get("pack_status").unwrap_or(Json::null()),
+    obj.get("pack_exit_code").unwrap_or(Json::null()),
+  ]
+  for t in report.targets {
+    context.push(
+      Json::array([
+        Json::string(t.target),
+        Json::string(t.status.as_str()),
+        Json::string(t.consumer_cmd),
+        Json::boolean(t.consumer_target_verified),
+        str_array_to_json(t.repro_commands),
+        str_array_to_json(t.trial_log.map(trial => trial.phase)),
+      ]),
+    )
+  }
+  sha256_hex(@utf8.encode(Json::array(context).stringify()[:]))
+}
+
+///|
+pub fn DiagnosisReport::to_json_value(
+  self : DiagnosisReport,
+  replay_argv? : Array[String],
+  packed~ : Bool = false,
+) -> Json {
   let obj : Map[String, Json] = Map([])
   obj["schema_version"] = Json::string(self.schema_version)
   obj["tool_version"] = Json::string(self.tool_version)
@@ -258,6 +305,19 @@ pub fn DiagnosisReport::to_json_value(self : DiagnosisReport) -> Json {
     )
   }
   obj["targets"] = Json::array(targets_arr)
+  if replay_argv is Some(argv) {
+    obj["replay_argv"] = str_array_to_json(argv)
+  }
+  if packed {
+    let (code, status) = self.pack_gate_result()
+    obj["pack_status"] = Json::string(status)
+    obj["pack_exit_code"] = Json::number(code.to_double())
+  }
+  if self.schema_version == "1.2" && requires_replay_context(self.tool_version) {
+    obj["replay_context_sha256"] = Json::string(
+      replay_context_digest(self, obj),
+    )
+  }
   Json::object(obj)
 }
 
@@ -435,14 +495,16 @@ pub fn parse_report_json(text : String) -> Result[DiagnosisReport, String] {
 // evidence the adaptive writer always includes, even for a skipped target.
 pub fn parse_replay_report_json(
   text : String,
+  check_command? : (TargetReport, String) -> String?,
 ) -> Result[DiagnosisReport, String] {
-  parse_report(text, for_replay=true)
+  parse_report(text, for_replay=true, check_command?)
 }
 
 ///|
 fn parse_report(
   text : String,
   for_replay~ : Bool,
+  check_command? : (TargetReport, String) -> String?,
 ) -> Result[DiagnosisReport, String] {
   let parsed = @json.parse(text) catch {
     e => return Err("invalid report JSON: " + e.to_string())
@@ -468,12 +530,12 @@ fn parse_report(
   }
   let diagnosis_mode = match obj.get("diagnosis_mode") {
     Some(String(s)) if s == "missing-only" || s == "missing-or-drifted" => s
-    None => "missing-only"
+    None if !for_replay || schema_version != "1.2" => "missing-only"
     _ => return Err("invalid diagnosis_mode")
   }
   let search_strategy = match obj.get("search_strategy") {
     Some(String(s)) if s == "ddmin" || s == "guided" || s == "adaptive" => s
-    None => "ddmin"
+    None if !for_replay || schema_version != "1.2" => "ddmin"
     _ => return Err("invalid search_strategy")
   }
   let workspace_warnings = if obj.contains("workspace_warnings") {
@@ -507,6 +569,11 @@ fn parse_report(
   let consumer_path = match req_str(obj, "consumer_path") {
     Ok(v) => v
     Err(e) => return Err(e)
+  }
+  if for_replay &&
+    schema_version == "1.2" &&
+    (tree_path.is_empty() || zip_path.is_empty() || consumer_path.is_empty()) {
+    return Err("empty recorded input path")
   }
   let consumer_tree = if obj.contains("consumer_tree_sha256") ||
     obj.contains("consumer_tree_files") ||
@@ -774,6 +841,37 @@ fn parse_report(
     if req_int(obj, "pack_exit_code") != Ok(code) ||
       req_str(obj, "pack_status") != Ok(status) {
       return Err("pack_status or pack_exit_code contradicts target results")
+    }
+  }
+  // Give a specific command refusal before a generic context mismatch.
+  if check_command is Some(check) {
+    for t in targets {
+      if t.status == Recovered && check(t, schema_version) is Some(reason) {
+        return Err(reason)
+      }
+    }
+  }
+  if for_replay && schema_version == "1.2" {
+    if obj.contains("replay_argv") {
+      guard req_str_array(obj, "replay_argv")
+        is Ok(["moonpacktrace", "replay", "--report", path]) &&
+        !path.is_empty() else {
+        return Err("invalid replay_argv")
+      }
+      for t in targets {
+        if t.status == Recovered && t.repro_commands.is_empty() {
+          return Err("missing repro_commands for " + t.target)
+        }
+      }
+    }
+    if requires_replay_context(report.tool_version) ||
+      obj.contains("replay_context_sha256") {
+      if req_str(obj, "replay_context_sha256") !=
+        Ok(replay_context_digest(report, obj)) {
+        return Err(
+          "replay_context_sha256: SHA-256 mismatch for original ZIP or run settings, targets, commands and trial_log probe phases",
+        )
+      }
     }
   }
   Ok(report)

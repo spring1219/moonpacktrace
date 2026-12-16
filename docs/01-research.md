@@ -31,3 +31,10 @@
 - 复用仓库的三目标演示和 Windows 移交目录，GitHub Actions 的 upload-artifact 与 download-artifact 负责保留和搬迁同一运行的输入。用同一候选提交的工作流记录版本、CLI、原包和报告摘要。
 - 读取 Mooncakes 注册表索引和发行包公开接口，按实际 API 编写固定断言。9 个样本的版本、归档摘要和消费代码见 `examples/ecosystem-audit/cases.json`。与既有策略基准一致，Python 标准库只用于构造对照和检查 CLI 结果，不进入主程序依赖。
 - 将原包自身的编译兼容性偏差、主动删件、真实历史缺件分别计数，保留异常样本及退出码。
+
+## DS-02 路径和诊断复用（2026-12-16）
+
+- 沿用 P1 策略 C。现有 MoonBit Core 字符接口提供 ASCII 大小写转换。对压缩包内的非 ASCII 文件名，单靠这个转换漏掉希腊字母和带变音符号的拉丁字母。
+- 采用 [Unicode 17.0 CaseFolding.txt](https://www.unicode.org/Public/17.0.0/ucd/CaseFolding.txt) 的 C、S 映射，共 1,512 项。用 209 个等差区间存储，不需要运行时下载。源摘要、Unicode License v3 与数据一同保留在 src/core/path_case.mbt。
+- 完整折叠 F 会展开多字符，可能使不同长度的文件名相互冲突。宿主文件系统探测则会让同一份 ZIP 在不同主机得到不同结论。采用固定版本的简单折叠，保留原始条目，不承诺模拟每一版 NTFS 或进行 Unicode 规范化。
+- 继续复用原有模块名校验、失败摘要和命令校验，缩小对下载日志的特殊处理范围。不添加外部解析器或改动包依赖。

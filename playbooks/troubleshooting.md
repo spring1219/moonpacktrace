@@ -132,3 +132,9 @@ Moon 在 `MOON_WORK` 与弃用的 `MOON_NO_WORKSPACE` 同时存在时会向错�
 - ZIP 库的 Archive 使用路径映射。仅用 Archive.add 生成的夹具无法保留两个同名成员。用独立 ZIP 写入器保留重复项，再用 CLI 验证退出码 15。
 - 进程默认优雅取消会多等 5 秒。测试程序延迟 3 秒写标记，命令超时设为 200 毫秒。改用 hard_cancel 后观察返回耗时，并在标记预定时间之后再次核对文件。该探针只验证直接启动的进程。
 - Windows 缺失 Node 的错误用 node.exe 及双反斜杠路径。按完整的启动失败前缀分类，不因一般错误消息提及 node 就归入基础设施错误。
+
+### DS-02 真实依赖和 Node 测试启动
+
+- 先核对原包、消费树、退出码及完整失败摘要。如果报错相同但两个 Downloading 行换序，使用 0.6.2-dev.2 在相同缓存下复测。依赖版本变化、错误变化和下载行增减仍应触发差异。若旧报告的初始下载列表已被预览截断，保留原件并重新生成诊断。
+- 缺 Node 时检查 moon test 的 Failed to spawn command Command 输出。Windows 可能直接显示 node.exe，Linux 可能在命令前带工作目录。使用 tests/ds_regression.py 的 no-node-test 和 no-node-gate 验证，不要将一般 JS 断言失败算作环境错误。
+- 新报告请原样搬迁，位置变化使用 replay 的路径覆盖参数。检查 replay_context_sha256 时需保留目标、路径、命令及试验阶段，不能为通过重放而重写摘要。
