@@ -325,12 +325,14 @@ async fn collect_with_deadline(
   timeout_ms : Int32,
 ) -> (Int32, String, String) {
   @async.with_timeout(timeout_ms, async fn() {
-    @async.with_task_group() <| group => {
-      for retries = 0; retries <= 3; retries = retries + 1 {
-        let (out, out_writer) = @process.read_from_process()
-        defer out.close()
-        let (err, err_writer) = @process.read_from_process()
-        defer err.close()
+    for retries = 0; retries <= 3; retries = retries + 1 {
+      // Keep both handles open until the task group has finished cancelling
+      // pending reads, including overlapped I/O on Windows.
+      let (out, out_writer) = @process.read_from_process()
+      defer out.close()
+      let (err, err_writer) = @process.read_from_process()
+      defer err.close()
+      let result = @async.with_task_group(async fn(group) {
         let child = @process.spawn(
           group,
           prog,
@@ -350,8 +352,7 @@ async fn collect_with_deadline(
               !e.to_string().contains("@process.spawn(): Text file busy") {
               raise e
             }
-            @async.sleep(10 * (retries + 1))
-            continue
+            return None
           }
         }
         let stdout = group.spawn(() => out.read_all())
@@ -361,10 +362,14 @@ async fn collect_with_deadline(
         let err_data = stderr.wait()
         let out_text = out_data.text() catch { _ => "" }
         let err_text = err_data.text() catch { _ => "" }
-        break (code, out_text, err_text)
-      } nobreak {
-        fail("consumer launch retry limit exceeded")
+        Some((code, out_text, err_text))
+      })
+      if result is Some(output) {
+        break output
       }
+      @async.sleep(10 * (retries + 1))
+    } nobreak {
+      fail("consumer launch retry limit exceeded")
     }
   })
 }
