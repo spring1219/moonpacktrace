@@ -1191,3 +1191,61 @@ test "legacy workspace warning adjustment is limited to one duplicate" {
     legacy_error_signatures(1, "", once, [], recorded~).contains(recorded),
   )
 }
+
+///|
+test "native main-package warning normalizes only the quoted consumer root" {
+  let prefix = "Warning: Package `demo/app` depends on main package `demo/tool/cmd` via `import` in package directory "
+  let suffix = ". This dependency will become an error in a future release. Move reusable APIs into a non-main package and keep main packages as entrypoints."
+  let warning = prefix + "\"<TMP>\"" + suffix
+  let win = prefix + "\"\\\\?\\<TMP>\"" + suffix
+  let a = "Downloading demo/a@1.0.0\n"
+  let b = "Downloading demo/b@1.0.0\n"
+  let tail = "\nError: [4067]\n" + "unchanged\n".repeat(20) + "missing main"
+  let old = render_error_signature(1, a + b + win + tail)
+  let plain = render_error_signature(1, a + b + warning + tail)
+  fn current(line : String) -> String {
+    extract_error_signature(1, "", b + a + line + tail, [], native_moon=true)
+  }
+  fn accepts(body : String) -> Bool {
+    legacy_error_signatures(
+      1,
+      "",
+      body,
+      [],
+      recorded=old,
+      legacy_paths=false,
+      native_moon=true,
+    ).contains(old)
+  }
+  assert_eq(current(win), plain)
+  assert_eq(current(warning), plain)
+  assert_true(accepts(b + a + warning + tail))
+  assert_true(accepts(a + b + win + tail))
+  assert_false(accepts(a + b + warning + tail + " changed"))
+  assert_false(accepts(a + b + warning + replace_all_str(tail, "4067", "4032")))
+  assert_false(accepts(a + warning + tail))
+  for
+    changed in [
+      replace_all_str(win, "demo/tool", "demo/other"),
+      replace_all_str(win, "<TMP>", "<TMP>/sub"),
+      replace_all_str(win, "import", "other"),
+      win + " extra",
+      "User output " + win,
+      "Error: [4067]\n" + win,
+    ] {
+    assert_not_eq(current(changed), plain)
+    assert_false(accepts(a + b + changed + tail))
+  }
+  assert_eq(extract_error_signature(1, "", a + b + win + tail, []), old)
+  assert_eq(
+    extract_error_signature(2, "", win, [], native_moon=true),
+    render_error_signature(2, win),
+  )
+}
+
+///|
+test "replay context remains required for both previous bound report versions" {
+  for version in ["0.6.2-dev.2", "0.6.2-dev.3", tool_version] {
+    assert_true(requires_replay_context(version))
+  }
+}

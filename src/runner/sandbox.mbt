@@ -683,7 +683,14 @@ async fn run_isolated_trial(
         infra_error: "consumer process execution failed: " + err_msg,
       }
     Ok((code, stdout, stderr)) => {
-      let sig = @core.extract_error_signature(code, stdout, stderr, strip_paths)
+      let native_moon = target == "native" && is_standard_moon_cmd(consumer_cmd)
+      let sig = @core.extract_error_signature(
+        code,
+        stdout,
+        stderr,
+        strip_paths,
+        native_moon~,
+      )
       let mut infra_err = ""
       if code != 0 &&
         @async.platform is Windows &&
@@ -761,9 +768,8 @@ async fn run_isolated_trial(
             strip_paths,
             recorded?=replay_signature,
             legacy_paths=legacy_replay,
-            native_workspace=legacy_workspace &&
-              target == "native" &&
-              is_standard_moon_cmd(consumer_cmd),
+            native_workspace=legacy_workspace && native_moon,
+            native_moon~,
           )
         } else {
           []

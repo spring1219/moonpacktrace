@@ -267,15 +267,55 @@ fn normalize_diagnostic_impl(
 }
 
 ///|
+// Moon quotes the consumer root in its main-package import warning.
+// Only change the exact redacted root, never a path tail or arbitrary output.
+fn main_package_warning_path(text : String, windows~ : Bool) -> String? {
+  let plain = "\"<TMP>\""
+  let extended = "\"\\\\?\\<TMP>\""
+  guard text.contains(" depends on main package ") else { return None }
+  let lines = text.split("\n").map(s => s.to_owned()).collect()
+  let start = download_start(lines)
+  let i = start + download_header(lines, start).length()
+  guard i < lines.length() else { return None }
+  let before = if lines[i].contains(extended) { extended } else { plain }
+  let after = if windows { extended } else { plain }
+  let parts = lines[i].split("`").collect()
+  let suffix = ". This dependency will become an error in a future release. Move reusable APIs into a non-main package and keep main packages as entrypoints."
+  guard parts.length() == 7 &&
+    parts[0] == "Warning: Package " &&
+    parts[2] == " depends on main package " &&
+    parts[4] == " via " &&
+    parts[5] == "import" &&
+    parts[6] == (" in package directory " + before + suffix)[:] else {
+    return None
+  }
+  for name in [parts[1], parts[3]] {
+    let segments = name.split("/").collect()
+    guard segments.length() >= 2 &&
+      segments.iter().all(s => validate_ident_segment(s.to_owned()) is Ok(_)) else {
+      return None
+    }
+  }
+  lines[i] = replace_all_str(lines[i], before, after)
+  Some(lines.join("\n"))
+}
+
+///|
 pub fn extract_error_signature(
   exit_code : Int32,
   stdout : String,
   stderr : String,
   strip_paths : Array[String],
+  native_moon~ : Bool = false,
 ) -> String {
   let text = combine_diagnostic(stdout, stderr)
   let normalized = normalize_diagnostic(text, strip_paths)
-  render_error_signature(exit_code, order_downloads(normalized))
+  let canonical = if native_moon && exit_code == 1 {
+    main_package_warning_path(normalized, windows=false).unwrap_or(normalized)
+  } else {
+    normalized
+  }
+  render_error_signature(exit_code, order_downloads(canonical))
 }
 
 ///|
@@ -410,11 +450,21 @@ pub fn legacy_error_signatures(
   recorded? : String,
   legacy_paths~ : Bool = true,
   native_workspace~ : Bool = false,
+  native_moon~ : Bool = false,
 ) -> Array[String] {
   let text = combine_diagnostic(stdout, stderr)
   let alternatives : Array[String] = []
   if recorded is Some(old) {
     let live = normalize_diagnostic(text, strip_paths)
+    // Pre-F Windows reports retained the extended prefix. Recreate the
+    // complete fingerprint from live output, including the unprinted tail.
+    if native_moon &&
+      exit_code == 1 &&
+      main_package_warning_path(live, windows=true) is Some(extended) {
+      alternatives.push(
+        render_error_signature(exit_code, order_downloads(extended)),
+      )
+    }
     if native_workspace &&
       exit_code == 1 &&
       alternate_warning(live) is Some(alt) {
