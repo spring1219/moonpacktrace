@@ -1,0 +1,70 @@
+name: Publish MoonPackTrace v0.6.2
+on:
+  push:
+    branches:
+      - release/publish-v0.6.2-03482cf
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    if: github.repository == 'spring1219/moonpacktrace' && github.event.created && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify main, CI and package before creating v0.6.2
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: spring1219/moonpacktrace
+          TARGET: 03482cf5df4b258b121f8f66dd2f29e8cec23c60
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/$GH_REPO/commits/main --jq .sha)" = "$TARGET"
+          test "$(gh api repos/$GH_REPO/actions/runs/50026097634 --jq '[.head_branch,.head_sha,.conclusion] | join(" ")')" = "main $TARGET success"
+          gh api repos/$GH_REPO/actions/artifacts/17101363880/zip > archive.zip
+          echo '2b41f2708247eabff7d3b9fd38a5a35065737079dd5fc80680970894ca467c15  archive.zip' | sha256sum -c -
+          file=spring1219-moonpacktrace-0.6.2.zip
+          unzip -p archive.zip "$file" > "$file"
+          echo "29b6974783b3a91fa2f8d6c39cf2a06d3cf589adb6935d0c002308b3c37178bc  $file" | sha256sum -c -
+          cat > release.md <<'NOTES'
+          ## MoonPackTrace 0.6.2
+
+          建议依赖 `check-pack` 的项目升级后重新运行完整消费测试。0.6.1 在指定筛选条件时可能漏掉失败的测试。
+
+          - **发布门禁**  使用 `moon test` 时拒绝筛选器和指定测试路径。需要定向排查时请用 `diagnose`。
+          - **归档与进程**  拒绝重复条目、Unicode 大小写碰撞和带符号链接属性的 ZIP 条目。修正 JS 缺少 Node.js 时的错误分类，缩短直接子进程超时后的等待。
+          - **撤回与重放**  减少依赖下载顺序和 Windows 原生路径差异导致的误拒，校验回填包、搜索记录、逐件撤回证据及运行参数。保留对 0.6.2-dev.2 至 dev.4 报告的上下文校验。
+          - **演示**  源码分发包补齐跨目标示例所需的源码和忽略规则。
+
+          ## 构建
+
+          需要 MoonBit 工具链和系统 C 编译器。演示另需 Node.js 22 或更新版本。解压源码后在根目录运行以下 Bash 命令。
+
+          ```bash
+          export MOON_REGISTRY_API=1
+          moon update
+          moon build src/cmd/moonpacktrace --target native --release --deny-warn
+          _build/native/release/build/cmd/moonpacktrace/moonpacktrace.exe --version
+          ```
+
+          本次发布仅更新 GitHub。Windows 构建和使用说明见 [README](https://github.com/spring1219/moonpacktrace/blob/v0.6.2/README.md)。
+
+          ## 验证范围
+
+          [正式提交 CI](https://github.com/spring1219/moonpacktrace/actions/runs/50026097634) 覆盖 Windows、Linux、分发包和 Windows 报告在 Linux 的重放。另在 Linux 使用 Moon 0.1.20261126 重放 16 个模块的 65 份 Windows 历史报告，全部通过。该项覆盖依赖消费与公开 API 烟雾测试，未做连续 12 小时长稳。跨机重放建议使用相同版本的 Moon 和 moonc。编译错误正文变化仍可能导致摘要不匹配。重放仅校验已恢复目标，不能代替完整发布门禁。
+
+          [查看自 v0.6.1 以来的变更](https://github.com/spring1219/moonpacktrace/compare/v0.6.1...v0.6.2)
+
+          ## 源码分发包 SHA-256
+
+          ```text
+          29b6974783b3a91fa2f8d6c39cf2a06d3cf589adb6935d0c002308b3c37178bc  spring1219-moonpacktrace-0.6.2.zip
+          ```
+
+          此摘要对应下方单独上传的 48 文件分发包。GitHub 自动生成的 Source code 归档包含完整仓库。
+          NOTES
+          gh release create v0.6.2 "$file" --target "$TARGET" --latest --title 'MoonPackTrace v0.6.2 — 打包门禁、归档校验与跨平台重放' --notes-file release.md
+          gh release view v0.6.2 --json url,tagName,isDraft,isPrerelease,assets
