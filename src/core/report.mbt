@@ -1,5 +1,5 @@
 ///|
-pub let tool_version : String = "0.6.2-dev.4"
+pub let tool_version : String = "0.6.2"
 
 ///|
 #derive(Debug, Eq)
@@ -217,6 +217,7 @@ fn target_report_to_json(r : TargetReport, adaptive~ : Bool) -> Json {
 ///|
 fn requires_replay_context(version : String) -> Bool {
   version == tool_version ||
+  version == "0.6.2-dev.4" ||
   version == "0.6.2-dev.3" ||
   version == "0.6.2-dev.2"
 }

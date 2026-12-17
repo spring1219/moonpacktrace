@@ -1244,8 +1244,8 @@ test "native main-package warning normalizes only the quoted consumer root" {
 }
 
 ///|
-test "replay context remains required for both previous bound report versions" {
-  for version in ["0.6.2-dev.2", "0.6.2-dev.3", tool_version] {
+test "replay context remains required for previous bound report versions" {
+  for version in ["0.6.2-dev.2", "0.6.2-dev.3", "0.6.2-dev.4", tool_version] {
     assert_true(requires_replay_context(version))
   }
 }

@@ -2,6 +2,19 @@
 
 > 每次收工在**顶部**追加一节。
 
+## 2026-12-17 — T-054，GitHub v0.6.2 发行源码
+
+- 从已合并的 F 升级模块及 CLI 版本。重放仍要求 0.6.2-dev.4 写出的报告提供上下文摘要，核心回归覆盖 dev.2 至 dev.4 和本版。
+- 更新 GitHub 源码构建说明。此次范围仅含 GitHub，Mooncakes 0.6.1 的安装命令不会取得本版。
+- T-053 交接记录随本次版本变更纳入仓库。发行状态见 [GitHub Releases](https://github.com/spring1219/moonpacktrace/releases)。
+
+## 2026-12-17 — T-053，冻结 F 并合并 main
+
+- 用户授权评审通过后合并。确认 972fda3 是 1a18d81 的祖先，核查 6 个提交的累计差异。使用预期的旧 SHA 快进远端 main，再同步本地 main。未改验证分支或发布标签。
+- 从冻结提交独立构建，native 74 项，wasm-gc 与 JS 各 41 项，CLI 回归 34 项、演示、注册表和分发审计通过。合并前核对 3 份历史失败报告，合并后按 Moon 0.1.20261126 重放 16 模块的 65 份 Windows E 报告，均通过。
+- [验证分支](https://github.com/spring1219/moonpacktrace/actions/runs/50019977934) 与 [main](https://github.com/spring1219/moonpacktrace/actions/runs/50023065714) 四项 CI 分别通过。main 的 CI 分发包与冻结 F 的 48 个文件逐一匹配。
+- 本条交接单独留在本地分支，main 与 F 保持相同提交。未执行 12 小时长稳，Windows 未用 F 重建全套生态报告。
+
 ## 2026-12-17 — T-052，F 版原生主包导入警告
 
 - 从 E 的公开验证提交 67e97c5 开始，F 使用 0.6.2-dev.4。复用已有临时路径处理、下载顺序和完整错误摘要逻辑。保留 E 的上下文检查。
