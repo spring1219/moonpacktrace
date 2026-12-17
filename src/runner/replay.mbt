@@ -2,6 +2,7 @@
 fn matches_replay_failure(
   record : @core.TargetReport,
   trial : TrialOutcome,
+  legacy_replay : Bool,
 ) -> Bool {
   let original = record.original_error_signature
   @core.rollback_matches(
@@ -9,6 +10,17 @@ fn matches_replay_failure(
     original,
     trial.exit_code,
     trial.signature,
+  ) ||
+  (
+    legacy_replay &&
+    record.target == "native" &&
+    is_standard_moon_cmd(record.consumer_cmd) &&
+    @core.legacy_stub_matches(
+      record.original_exit_code,
+      original,
+      trial.exit_code,
+      trial.signature,
+    )
   ) ||
   trial.legacy_signatures.any(signature => {
     @core.rollback_matches(
@@ -672,7 +684,7 @@ pub async fn run_replay(
         let legacy_workspace = report.schema_version == "1.1" &&
           report.tool_version == "0.4.0" &&
           t.original_error_signature.contains(
-            "\nWarning: `MOON_NO_WORKSPACE` is deprecated and ignored because `MOON_WORK` is set. Use `MOON_WORK=off` to disable workspace mode.\n",
+            "\n" + @core.workspace_deprecation,
           )
         if legacy_workspace {
           details.push(t.target + ": reproducing legacy Moon workspace warning")
@@ -699,7 +711,7 @@ pub async fn run_replay(
         )
         if !o1.infra_error.is_empty() ||
           o1.passed ||
-          (!changed_consumer && !matches_replay_failure(t, o1)) {
+          (!changed_consumer && !matches_replay_failure(t, o1, legacy_replay)) {
           all_ok = false
           details.push(
             t.target +
@@ -778,7 +790,7 @@ pub async fn run_replay(
             rb.signature,
           )
         } else {
-          matches_replay_failure(t, rb)
+          matches_replay_failure(t, rb, legacy_replay)
         }
         if !rb.infra_error.is_empty() || rb.passed || !rollback_same {
           all_ok = false

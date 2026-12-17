@@ -139,3 +139,4 @@ with TemporaryDirectory(prefix="mpt-") as tmp:
 
 # Exercise the real host's process cancellation and filesystem behavior too.
 subprocess.run([sys.executable, ROOT / "tests/ds_regression.py", CLI], check=True)
+subprocess.run([sys.executable, ROOT / "tests/legacy_native.py", CLI], check=True)

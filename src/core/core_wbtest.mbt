@@ -1132,3 +1132,62 @@ test "simple Unicode case collisions in ZIPs and patched entries" {
   assert_not_eq(archive_path_key("ß"), archive_path_key("ss"))
   assert_not_eq(archive_path_key("月"), archive_path_key("日"))
 }
+
+///|
+test "legacy native n2 stub diagnostics compare all lines, path and exit" {
+  let prefix = "Error: Failed to run n2 graph\nCaused by:\nexample/probe@BuildCStub_0:0: input "
+  let tail = "<TMP>/.mooncakes/example/probe/data.c missing"
+  let unix = render_error_signature(255, prefix + tail)
+  let win = render_error_signature(-1, prefix + "\\\\?\\" + tail)
+  assert_true(legacy_stub_matches(255, unix, -1, win))
+  assert_true(legacy_stub_matches(-1, win, 255, unix))
+  assert_false(rollback_matches(255, unix, -1, win))
+  assert_false(legacy_stub_matches(255, unix, 1, win))
+  assert_false(legacy_stub_matches(255, unix, -1, win + "x"))
+  for
+    text in [
+      prefix + tail + "\nother",
+      prefix + "changed" + tail,
+      prefix + "<TMP>/.mooncakes/example/probe/other.c missing",
+    ] {
+    assert_false(
+      legacy_stub_matches(255, unix, -1, render_error_signature(-1, text)),
+    )
+  }
+  let msg = "Error: failure"
+  assert_false(
+    legacy_stub_matches(
+      255,
+      render_error_signature(255, msg),
+      -1,
+      render_error_signature(-1, msg),
+    ),
+  )
+}
+
+///|
+test "legacy workspace warning adjustment is limited to one duplicate" {
+  let warning = workspace_deprecation
+  let body = "Error: [4015]\n" + "same\n".repeat(25) + "final error"
+  let once = warning + body
+  let twice = warning + once
+  let recorded = render_error_signature(1, twice)
+  fn matches(text : String) -> Bool {
+    legacy_error_signatures(
+      1,
+      "",
+      text,
+      [],
+      recorded~,
+      legacy_paths=false,
+      native_workspace=true,
+    ).contains(recorded)
+  }
+  assert_true(matches(once))
+  assert_false(matches(body))
+  assert_false(matches(once + " changed"))
+  assert_false(matches(warning + twice))
+  assert_false(
+    legacy_error_signatures(1, "", once, [], recorded~).contains(recorded),
+  )
+}

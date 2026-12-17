@@ -347,6 +347,60 @@ fn combine_diagnostic(stdout : String, stderr : String) -> String {
 }
 
 ///|
+// A missing native C stub is reported as -1 on Windows and 255 on Unix.
+// Only the complete three-line n2 diagnostic can use this compatibility rule.
+// Re-render both sides so a truncated preview can never stand in for its hash.
+pub fn legacy_stub_matches(
+  recorded_exit : Int32,
+  recorded : String,
+  live_exit : Int32,
+  live : String,
+) -> Bool {
+  guard (live_exit == -1 || live_exit == 255) &&
+    (recorded_exit == -1 || recorded_exit == 255) else {
+    return false
+  }
+  let lines = live.split("\n").collect()
+  guard lines.length() == 4 &&
+    lines[1] == "Error: Failed to run n2 graph" &&
+    lines[2] == "Caused by:" &&
+    lines[3].contains("@BuildCStub_") &&
+    lines[3].has_suffix(".c missing") else {
+    return false
+  }
+  let body = [lines[1].to_owned(), lines[2].to_owned(), lines[3].to_owned()].join(
+    "\n",
+  )
+  guard render_error_signature(live_exit, body) == live else { return false }
+  let short = ": input <TMP>/.mooncakes/"
+  let long = ": input \\\\?\\<TMP>/.mooncakes/"
+  guard body.contains(short) || body.contains(long) else { return false }
+  let plain = replace_all_str(body, long, short)
+  recorded == render_error_signature(recorded_exit, plain) ||
+  recorded ==
+  render_error_signature(recorded_exit, replace_all_str(plain, short, long))
+}
+
+///|
+pub let workspace_deprecation : String = "Warning: `MOON_NO_WORKSPACE` is deprecated and ignored because `MOON_WORK` is set. Use `MOON_WORK=off` to disable workspace mode.\n"
+
+///|
+// Native builds of Moon can emit the same workspace warning once or twice.
+// Permit just that leading multiplicity difference, never a missing warning.
+fn alternate_warning(text : String) -> String? {
+  let warning = workspace_deprecation
+  guard text.has_prefix(warning) else { return None }
+  let tail = text[warning.length():].to_owned()
+  if tail.has_prefix("Error: [") {
+    Some(warning + text)
+  } else if tail.has_prefix(warning + "Error: [") {
+    Some(tail)
+  } else {
+    None
+  }
+}
+
+///|
 /// Older reports stored the full-output hash before Windows path normalization.
 pub fn legacy_error_signatures(
   exit_code : Int32,
@@ -355,11 +409,17 @@ pub fn legacy_error_signatures(
   strip_paths : Array[String],
   recorded? : String,
   legacy_paths~ : Bool = true,
+  native_workspace~ : Bool = false,
 ) -> Array[String] {
   let text = combine_diagnostic(stdout, stderr)
   let alternatives : Array[String] = []
   if recorded is Some(old) {
     let live = normalize_diagnostic(text, strip_paths)
+    if native_workspace &&
+      exit_code == 1 &&
+      alternate_warning(live) is Some(alt) {
+      alternatives.push(render_error_signature(exit_code, alt))
+    }
     if live.contains("Downloading ") {
       alternatives.push(
         render_error_signature(exit_code, order_downloads(live, recorded=old)),

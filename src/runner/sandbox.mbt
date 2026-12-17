@@ -761,6 +761,9 @@ async fn run_isolated_trial(
             strip_paths,
             recorded?=replay_signature,
             legacy_paths=legacy_replay,
+            native_workspace=legacy_workspace &&
+              target == "native" &&
+              is_standard_moon_cmd(consumer_cmd),
           )
         } else {
           []
