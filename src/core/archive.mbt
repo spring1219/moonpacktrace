@@ -23,7 +23,20 @@ fn zip_entry_count(bytes : Bytes) -> Int32? {
   let start = (bytes.length() - 65557).max(0)
   for i = bytes.length() - 22; i >= start; i = i - 1 {
     if bytes[i:]
-      is [0x50, 0x4b, 0x05, 0x06, u32le(_), u16le(_), u16le(count), ..] {
+      is [
+        0x50,
+        0x4b,
+        0x05,
+        0x06,
+        u32le(_),
+        u16le(_),
+        u16le(count),
+        u32le(_),
+        u32le(_),
+        u16le(comment_len),
+        .. rest,
+      ] &&
+      comment_len.reinterpret_as_int() == rest.length() {
       return Some(count.reinterpret_as_int())
     }
   }

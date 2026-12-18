@@ -215,11 +215,86 @@ fn target_report_to_json(r : TargetReport, adaptive~ : Bool) -> Json {
 }
 
 ///|
+fn parse_semver_uint(text : StringView) -> Int32? {
+  if text.is_empty() {
+    return None
+  }
+  let mut value = 0
+  let max_value = 2147483647
+  for c in text {
+    if c < '0' || c > '9' {
+      return None
+    }
+    let digit = c.to_int() - '0'.to_int()
+    if value > (max_value - digit) / 10 {
+      return None
+    }
+    value = value * 10 + digit
+  }
+  Some(value)
+}
+
+///|
+fn compare_prerelease(actual : Array[String], floor : Array[String]) -> Int32 {
+  let count = actual.length().min(floor.length())
+  for i = 0; i < count; i = i + 1 {
+    let a = actual[i]
+    let b = floor[i]
+    if a == b {
+      continue
+    }
+    let cmp = match (parse_semver_uint(a[:]), parse_semver_uint(b[:])) {
+      (Some(x), Some(y)) => x.compare(y)
+      (Some(_), None) => -1
+      (None, Some(_)) => 1
+      (None, None) => lex_compare(a, b)
+    }
+    if cmp != 0 {
+      return cmp
+    }
+  }
+  actual.length().compare(floor.length())
+}
+
+///|
+// Replay context binding began in 0.6.2-dev.2. Compare semantic versions so
+// future tool_version bumps continue to enforce 0.6.2+ reports automatically.
 fn requires_replay_context(version : String) -> Bool {
-  version == tool_version ||
-  version == "0.6.2-dev.4" ||
-  version == "0.6.2-dev.3" ||
-  version == "0.6.2-dev.2"
+  let no_build = version.split("+").next().unwrap_or(version[:]).to_owned()
+  let (core, prerelease) = match no_build.find("-") {
+    Some(idx) =>
+      (no_build[:idx].to_owned(), Some(no_build[idx + 1:].to_owned()))
+    None => (no_build, None)
+  }
+  let parts = core.split(".").collect()
+  guard parts.length() == 3 else { return false }
+  guard parse_semver_uint(parts[0]) is Some(major) &&
+    parse_semver_uint(parts[1]) is Some(minor) &&
+    parse_semver_uint(parts[2]) is Some(patch) else {
+    return false
+  }
+  if major != 0 {
+    return major > 0
+  }
+  if minor != 6 {
+    return minor > 6
+  }
+  if patch != 2 {
+    return patch > 2
+  }
+  match prerelease {
+    None => true
+    Some(pre) => {
+      if pre.is_empty() {
+        return false
+      }
+      let ids = pre.split(".").map(s => s.to_owned()).collect()
+      if ids.any(id => id.is_empty()) {
+        return false
+      }
+      compare_prerelease(ids, ["dev", "2"]) >= 0
+    }
+  }
 }
 
 ///|

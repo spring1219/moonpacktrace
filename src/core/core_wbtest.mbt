@@ -1245,7 +1245,48 @@ test "native main-package warning normalizes only the quoted consumer root" {
 
 ///|
 test "replay context remains required for previous bound report versions" {
-  for version in ["0.6.2-dev.2", "0.6.2-dev.3", "0.6.2-dev.4", tool_version] {
+  for
+    version in [
+      "0.6.2-dev.2", "0.6.2-dev.3", "0.6.2-dev.4", "0.6.2-dev.10", "0.6.2-rc.1",
+      "0.6.2", "0.6.3-dev.1", "0.6.3", "0.7.0", "1.0.0", tool_version,
+    ] {
     assert_true(requires_replay_context(version))
   }
+  for
+    version in [
+      "", "invalid", "0.6", "0.5.0", "0.6.0", "0.6.1", "0.6.2-alpha.1", "0.6.2-dev",
+      "0.6.2-dev.1", "0.6.2-", "0.6.2-dev..2",
+    ] {
+    assert_false(requires_replay_context(version))
+  }
+}
+
+///|
+test "zip_entry_count validates EOCD comment length" {
+  let (base, _) = build_zip_from_entries([
+    ("moon.mod", b"name = \"demo/a\"\nversion = \"0.1.0\"\n"),
+    ("lib.mbt", b"pub fn x() -> Int { 1 }\n"),
+  ]).unwrap()
+  fn append_comment(zip : Bytes, comment : Bytes) -> Bytes {
+    let bytes : Array[Byte] = []
+    for i = 0; i < zip.length() - 2; i = i + 1 {
+      bytes.push(zip[i])
+    }
+    bytes.push(comment.length().to_byte())
+    bytes.push(b'\x00')
+    for b in comment {
+      bytes.push(b)
+    }
+    Bytes::from_array(bytes)
+  }
+  let normal = append_comment(base, b"normal zip comment")
+  assert_eq(zip_entry_count(normal), Some(2))
+  assert_true(inspect_zip_bytes(normal).unwrap().unsafe_paths.is_empty())
+  // A comment embedding a fake EOCD signature with bogus entry count 99 must
+  // not fool zip_entry_count because its comment_len does not match the tail.
+  let fake_eocd : Bytes = [
+    0x50, 0x4b, 0x05, 0x06, 0x00, 0x00, 0x00, 0x00, 0x63, 0x00, 0x63, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x21,
+  ]
+  assert_eq(zip_entry_count(append_comment(base, fake_eocd)), Some(2))
 }
