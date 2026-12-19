@@ -24,6 +24,10 @@ jobs:
         with:
           node-version: '22'
 
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
       - name: Set up MSVC
         if: runner.os == 'Windows'
         uses: ilammy/msvc-dev-cmd@v1
@@ -54,6 +58,9 @@ jobs:
       - name: Run core tests on Wasm GC
         run: moon test src/core --target wasm-gc --deny-warn
 
+      - name: Run core tests on JavaScript
+        run: moon test src/core --target js --deny-warn
+
       - name: Run Native acceptance tests
         run: moon test --target native --deny-warn
 
@@ -62,6 +69,19 @@ jobs:
 
       - name: Compare direct packaging with the gate and check CLI input protection
         run: python tests/release_audit.py
+
+      - name: Verify path and manifest exit codes
+        run: python -B tests/december_paths.py _build/native/release/build/cmd/moonpacktrace/moonpacktrace.exe
+
+      - name: Verify offline recovery, rollback and replay
+        run: python -B tests/december_acceptance.py _build/native/release/build/cmd/moonpacktrace/moonpacktrace.exe
+
+      - name: Reproduce the pinned Typst releases on Linux
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          python3 -B tests/december_typst.py _build/native/release/build/cmd/moonpacktrace/moonpacktrace.exe \
+            --fetch --cache "$RUNNER_TEMP/mpt-cache" --out "$RUNNER_TEMP/mpt-typst"
 
       - name: Smoke-test the release CLI across three targets
         env:
@@ -134,6 +154,10 @@ jobs:
           node examples/cross-target-demo/demo.mjs
           cli="$PWD/_build/native/release/build/cmd/moonpacktrace/moonpacktrace.exe"
           cd "$GITHUB_WORKSPACE"
+          # API-mode package downloads alone do not populate the file index.
+          if [ ! -f "${MOON_HOME:-$HOME/.moon}/registry/index/user/bobzhang/zip.index" ]; then
+            MOON_REGISTRY_API=0 moon update
+          fi
           python3 tests/registry_audit.py "$cli"
           python3 tests/distribution_audit.py "$cli" _build/publish/*.zip
 

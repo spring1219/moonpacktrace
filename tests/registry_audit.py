@@ -47,6 +47,8 @@ def main(root):
 
     index = Path("index/user/bobzhang/zip.index")
     archive = Path("cache/bobzhang/zip/0.1.4.zip")
+    if not (REGISTRY / index).is_file():
+        raise SystemExit(f"Missing {REGISTRY / index}. Run moon update with MOON_REGISTRY_API=0 first.")
     cache = root / "registry"
     for rel in (index, archive):
         (cache / rel).parent.mkdir(parents=True)
