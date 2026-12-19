@@ -5,7 +5,7 @@
 
 [Mooncakes 0.6.2](https://mooncakes.io/docs/spring1219/moonpacktrace) · [GitHub v0.6.2（03482cf）](https://github.com/spring1219/moonpacktrace/releases/tag/v0.6.2) · [公开主干 a773cd99](https://github.com/spring1219/moonpacktrace/tree/a773cd99cc0b5b60b102caf580feb07965b389db)
 
-已公开发布版本为 **0.6.2**（2026-12-17，提交 `03482cf`，Mooncakes 公开 ZIP SHA-256 `8b842f9d…a6c5` 与 GitHub Release 附件 `29b69747…78bc` 全部 48 个文件逐字节一致；未登录匿名环境 `moon add @0.6.2` 导入 `core` 在 `wasm-gc`、`native`、`js` 三后端 `--deny-warn` 均通过，且 `moon install` 返回 `moonpacktrace 0.6.2`；早期 0.6.1 发布记录保留于 [`docs/acceptance-20261214.md`](docs/acceptance-20261214.md)）。当前公开主干 `a773cd99` 在 Windows 与 Linux 双平台均通过 Wasm GC/JS 核心测试 **42/42**、Native 全量测试 **75/75**、34 项离线 CLI 回归、三目标演示以及模板/分发/注册表审计（另有本地候选补丁待复验整合，尚未发布）。
+已公开发布版本为 **0.6.2**（2026-12-17，提交 `03482cf`，Mooncakes 公开 ZIP SHA-256 `8b842f9d…a6c5` 与 GitHub Release 附件 `29b69747…78bc` 全部 48 个文件逐字节一致；未登录匿名环境 `moon add spring1219/moonpacktrace@0.6.2` 导入 `core` 在 `wasm-gc`、`native`、`js` 三后端 `--deny-warn` 均通过，且 `moon install spring1219/moonpacktrace/cmd/moonpacktrace@0.6.2` 返回 `moonpacktrace 0.6.2`；早期 0.6.1 发布记录保留于 [`docs/acceptance-20261214.md`](docs/acceptance-20261214.md)）。当前公开主干 `a773cd99` 在 Windows 与 Linux 双平台均通过 Wasm GC 与 JS 核心测试各 **42/42**、Native 全量测试 **75/75**、34 项离线 CLI 回归、三目标演示以及分发/注册表/发布审计，Linux 另实跑通过 GitHub Actions 模板审计（另有本地候选补丁待复验整合，尚未发布）。
 
 ```bash
 moon install spring1219/moonpacktrace/cmd/moonpacktrace@0.6.2
@@ -88,7 +88,7 @@ MoonBit 构建系统在安装注册表依赖时**不会执行依赖包的 `pre-b
 - **历史版本（`v0.4.0`）**：增加跨 OS 完整诊断签名、可选引导搜索、只读上游缓存、工作区隔离和真实归档验证。补审完善发布门禁的实际目标校验及消费树摘要，换用例须显式再验证。
 - **历史版本（`v0.5.0`，`42e80f0d`）**：补齐配置规则 1-based 行号与结构化 `remediation_hints`、六类声明词法线索、`--github-annotations` 与可复用 GitHub Actions 门禁工作流模板、POSIX 执行位快照绑定与 Windows 短工作路径加固。
 - **公开已发布版（`v0.6.2`，`03482cf`，同步发布 GitHub 与 Mooncakes）**：补齐 `--strategy adaptive` 自适应搜索与 `removal_checks` 逐件撤销证据（详见 [`docs/adaptive-search.md`](docs/adaptive-search.md)）、Unicode 17.0 简单大小写折叠碰撞与符号链接拦截、`replay_context_sha256` 报告上下文绑定、全量回填包与中间搜索包重建摘要校验、门禁禁止过滤测试范围与目标依赖 `.mi` 编译实证、以及历史 native 跨机重放兼容（同版工具链 16 模块 65 份跨机重放全部通过）。
-- **公开主干（`main` @ `a773cd99`）**：新增 ZIP EOCD 注释长度校验与语义版本 `replay_context_sha256` 校验，并将主干工作流模板固定至 `03482cf`（Linux 与 Windows 均通过 42/42 核心、75/75 Native、34 项离线 CLI 回归、模板/分发/注册表审计及三目标演示）。
+- **公开主干（`main` @ `a773cd99`）**：新增 ZIP EOCD 注释长度校验与语义版本 `replay_context_sha256` 校验，并将主干工作流模板固定至 `03482cf`（Windows 与 Linux 均通过 Wasm GC/JS 核心各 42/42、Native 75/75、34 项离线 CLI 回归、分发/注册表/发布审计及三目标演示，Linux 另实跑通过模板审计）。
 - **演示**：构建 CLI 后执行 `node examples/cross-target-demo/demo.mjs`。JS 能消费原包，`wasm-gc` 与 `native` 各漏一个不同文件，修正打包后所有目标通过。
 - **一键复现命令**：
   ```bash

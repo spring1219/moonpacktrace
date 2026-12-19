@@ -2,7 +2,7 @@
 
 [Mooncakes 0.6.2](https://mooncakes.io/docs/spring1219/moonpacktrace) · [GitHub v0.6.2（03482cf）](https://github.com/spring1219/moonpacktrace/releases/tag/v0.6.2) · [公开主干 a773cd99](https://github.com/spring1219/moonpacktrace/tree/a773cd99cc0b5b60b102caf580feb07965b389db)
 
-已公开发布版本为 **0.6.2**（2026-12-17，提交 `03482cf`；Mooncakes 公开包与 GitHub Release 附件 48 个文件逐字节一致，未登录独立环境通过 `moon add @0.6.2` 在 `wasm-gc`/`native`/`js` 三后端断言及 `moon install` 验证）。当前公开主干 `a773cd99` 在 Windows 与 Linux 双平台通过核心测试 **42/42**、Native 全量测试 **75/75**、34 项离线 CLI 回归与模板/分发/注册表审计（另有本地验收候选补丁待复验整合，暂未发布）。
+已公开发布版本为 **0.6.2**（2026-12-17，提交 `03482cf`；Mooncakes 公开包与 GitHub Release 附件 48 个文件逐字节一致，未登录独立环境通过 `moon add spring1219/moonpacktrace@0.6.2` 导入 `core` 在 `wasm-gc`/`native`/`js` 三后端断言及 `moon install spring1219/moonpacktrace/cmd/moonpacktrace@0.6.2` 验证）。当前公开主干 `a773cd99` 在 Windows 与 Linux 双平台均通过 Wasm GC 与 JS 核心测试各 **42/42**、Native 全量测试 **75/75**、34 项离线 CLI 回归与分发/注册表/发布审计，Linux 另实跑通过 GitHub Actions 模板审计（另有本地验收候选补丁待复验整合，暂未发布）。
 
 ```bash
 moon install spring1219/moonpacktrace/cmd/moonpacktrace@0.6.2
@@ -55,5 +55,5 @@ moonpacktrace --version
 - **历史验证记录**：
   - **已公开基线（`origin/main` @ `0a058d6a`，`v0.1.0`）**：GitHub Actions `ubuntu-latest` CI（[Run #47734538315](https://github.com/spring1219/moonpacktrace/actions/runs/47734538315)）全绿通过，覆盖 `--deny-warn`、`src/core` `wasm-gc` 10/10、全仓 Native 19/19 与 Release CLI 构建。
   - **公开二期增量（`origin/main` @ `aa229e10`，`v0.2.0`）**：新增 `MOON_REGISTRY_API=0`/`NO_PROXY` 环境隔离、ZIP STORE 大文件重打包修复、`packaging_clues` 只读线索与可选 `--mode missing-or-drifted` 漂移诊断；Linux WSL Native（`moon 0.1.20261126`）与 Windows Native（`moon 0.1.20261119`）在宿主 `MOON_REGISTRY_API=1` 下均通过 **24/24** 全量测试（12 核心 + 12 端到端集成）与 Release CLI 构建。
-  - **公开已发布版（`v0.6.2`，`03482cf`）与公开主干（`a773cd99`）**：`v0.6.2` 已同步公开发布至 GitHub Releases 与 Mooncakes（两处 48 文件逐字节一致，匿名三后端消费与 `moon install` 通过）；主干 `a773cd99` 双平台通过 42/42 核心、75/75 Native、34 项离线 CLI 回归、三目标演示及模板/分发/注册表审计，详见 [`acceptance-20261214.md`](acceptance-20261214.md)。
+  - **公开已发布版（`v0.6.2`，`03482cf`）与公开主干（`a773cd99`）**：`v0.6.2` 已同步公开发布至 GitHub Releases 与 Mooncakes（两处 48 文件逐字节一致，匿名三后端消费与 `moon install spring1219/moonpacktrace/cmd/moonpacktrace@0.6.2` 通过）；主干 `a773cd99` 在 Windows 与 Linux 双平台均通过 Wasm GC/JS 核心各 42/42、Native 75/75、34 项离线 CLI 回归、三目标演示及分发/注册表/发布审计，Linux 另实跑通过模板审计，详见 [`acceptance-20261214.md`](acceptance-20261214.md)。
   - **安全与边界提醒**：`check-pack`、`diagnose` 与 `replay` 会执行消费端命令，`check-pack` 还会运行打包命令，请仅运行可信消费代码与可信报告；诊断结论仅针对固定下游用例与显式目标，不宣称全局最小解或上游代码根因。
