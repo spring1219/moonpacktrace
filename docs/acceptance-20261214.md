@@ -1,5 +1,12 @@
 ﻿# MoonPackTrace 九项验收审查
 
+## 0.6.2 公开复核与主干基线对齐（2026-12-19）
+
+- **公开已发布包核验**：[GitHub v0.6.2](https://github.com/spring1219/moonpacktrace/releases/tag/v0.6.2)（提交 `03482cf5df4b258b121f8f66dd2f29e8cec23c60`）官方附件 `spring1219-moonpacktrace-0.6.2.zip` SHA-256 为 `29b6974783b3a91fa2f8d6c39cf2a06d3cf589adb6935d0c002308b3c37178bc`；[Mooncakes 0.6.2 ZIP](https://download.mooncakes.io/user/spring1219/moonpacktrace/0.6.2.zip) 实测公开下载 SHA-256 为 `8b842f9d41a38c7fa2811d79b1c74202ba72318e042af14cd1ba84ff37b2a6c5`（外层 ZIP 封装不同）。**两包所含全部 48 个文件路径与字节内容逐项一致，且与 `git 03482cf` 源码树零缺失、零字节差异**。
+- **匿名独立消费与安装复验（第 8 项）**：在未登录（`moon whoami` 返回 `Not logged in`）的全新隔离 `HOME` 与 `MOON_HOME` 中，执行 `moon add spring1219/moonpacktrace@0.6.2` 拉取缓存 ZIP（同 SHA `8b842f9d…a6c5`），独立下游导入 `spring1219/moonpacktrace/core` 在 `wasm-gc`、`native`、`js` 三后端运行 `--deny-warn` SHA-256 断言全部通过（各 1/1）；执行 `moon install spring1219/moonpacktrace/cmd/moonpacktrace@0.6.2` 安装 CLI 后输出 `moonpacktrace 0.6.2`。
+- **已发布 `0.6.2` 与公开主干 `a773cd99` 的差异**：48 个分发文件中有 5 个发生变化（`README.md`、`examples/github-action/release-pack-gate.yml`、`src/core/{archive,core_wbtest,report}.mbt`），整个 Git diff 另有 `.agent/STATE.md` 与 `docs/05-handoff.md` 共 7 个文件；其中已发布的 `0.6.2` 分发包内工作流模板仍固定早期提交 `bd92716e`，而主干 `a773cd99` 已改为固定 `03482cf`。
+- **公开主干 `a773cd99` 隔离审计**：Linux（`moon 0.1.20261126`）干净检出 `a773cd99` 通过 `tests/template_audit.py`（实测构建 `03482cf` 并确认三目标 `healthy=0` / `missing=20` / `unimported=2`）、`moon package` + `tests/distribution_audit.py`（48 文件与门禁包一致、手动自适应双目标恢复与撤回通过）、`tests/registry_audit.py`（5/5）及 `tests/release_audit.py`（含 34/34 离线 CLI 回归与历史 native 重放）。两平台基线核心各 42/42（Wasm GC/JS）、Native 75/75；Linux 复现最早申报三套 `ddmin`，Windows 复现其中 Typst。另有本地验收候选修复（`da3e5ff`，POSIX 路径边界与 C0/DEL/C1 控制字符拦截）及批量离线重放待汇总复验，暂未发布。
+
 ## 0.6.1 发布复核
 
 [GitHub v0.6.1](https://github.com/spring1219/moonpacktrace/releases/tag/v0.6.1) 对应 `ae6f95c`，[四项 CI](https://github.com/spring1219/moonpacktrace/actions/runs/49282930325) 均通过。[Mooncakes 源码 ZIP](https://download.mooncakes.io/user/spring1219/moonpacktrace/0.6.1.zip) 的 SHA-256 为 `8a86445d276d6589da52f83c282234ebbc476b1d11687974277ad514cc1c2e78`。44 个文件与对应源码逐项相符。独立下游导入 core 后，在 wasm-gc、native 和 js 上通过 SHA-256 断言。解压该版本后请使用一键演示，手动演示需要的完整源树可从标签检出。

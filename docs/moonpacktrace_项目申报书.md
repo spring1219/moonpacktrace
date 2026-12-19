@@ -1,11 +1,11 @@
 ﻿# `MoonPackTrace` 项目申报书
 
-[Mooncakes 0.6.1](https://mooncakes.io/docs/spring1219/moonpacktrace) · [发布源码 ae6f95c](https://github.com/spring1219/moonpacktrace/tree/ae6f95ca302fb2aa919adc357424c2d78524aee6) · [GitHub Actions 验收](https://github.com/spring1219/moonpacktrace/actions/runs/49282930325)
+[Mooncakes 0.6.2](https://mooncakes.io/docs/spring1219/moonpacktrace) · [GitHub v0.6.2（03482cf）](https://github.com/spring1219/moonpacktrace/releases/tag/v0.6.2) · [公开主干 a773cd99](https://github.com/spring1219/moonpacktrace/tree/a773cd99cc0b5b60b102caf580feb07965b389db)
 
-2026 年 12 月 14 日公开发布。Windows 与 Ubuntu 均通过 Wasm GC 核心测试 34/34、Native 全量测试 65/65 和 Release 构建。Native 已包含核心测试。独立下游通过 Mooncakes 安装 0.6.1 并导入 core，在 Wasm GC、Native 和 JS 上均通过 SHA-256 断言。
+已公开发布版本为 **0.6.2**（2026-12-17，提交 `03482cf`；Mooncakes 公开包与 GitHub Release 附件 48 个文件逐字节一致，未登录独立环境通过 `moon add spring1219/moonpacktrace@0.6.2` 导入 `core` 在 `wasm-gc`/`native`/`js` 三后端断言及 `moon install spring1219/moonpacktrace/cmd/moonpacktrace@0.6.2` 验证）。当前公开主干 `a773cd99` 在 Windows 与 Linux 双平台均通过 Wasm GC 与 JS 核心测试各 **42/42**、Native 全量测试 **75/75**、34 项离线 CLI 回归与分发/注册表/发布审计，Linux 另实跑通过 GitHub Actions 模板审计（另有本地验收候选补丁待复验整合，暂未发布）。
 
 ```bash
-moon install spring1219/moonpacktrace/cmd/moonpacktrace@0.6.1
+moon install spring1219/moonpacktrace/cmd/moonpacktrace@0.6.2
 moonpacktrace --version
 ```
 
@@ -36,7 +36,8 @@ moonpacktrace --version
 
 - **公开第一轮（`v0.3.0`）**：加入发布门禁 `check-pack`，真实打包后分别做 `wasm-gc`、`native` 与 `js` 冷安装。全通过返回 `0`，诊断出缺陷仍阻止发布（返回 `20`），报告可独立重放。附原创一键示例、异地重放和双平台 CI 配置，Linux/Windows 双平台均已通过公开 CI。
 
-- **历史版本（ `v0.4.0`）**：支持跨 OS 诊断签名和可选引导搜索。`audit/frame` 两个目标分别减少 22 次冷安装，恢复文件和补包摘要一致。误导线索下，引导搜索从 24 增至 31 次冷安装，小预算时可先耗尽。默认继续使用字典序。发布门禁校验实际命令目标；重放按消费树字节摘要区分同用例和换用例。另加入只读上游缓存、工作区警告与 Moonspec 历史发布包对照。[验证记录](december-validation.md)
+- **历史版本（`v0.4.0`）**：支持跨 OS 诊断签名和可选引导搜索。`audit/frame` 两个目标分别减少 22 次冷安装，恢复文件和补包摘要一致。误导线索下，引导搜索从 24 增至 31 次冷安装，小预算时可先耗尽。默认继续使用字典序。发布门禁校验实际命令目标；重放按消费树字节摘要区分同用例和换用例。另加入只读上游缓存、工作区警告与 Moonspec 历史发布包对照。[验证记录](december-validation.md)
+- **已发布版本（`v0.5.0` 至 `v0.6.2`，`03482cf`）与公开主干（`a773cd99`）**：新增配置规则 1-based 行号与结构化 `remediation_hints`、`--github-annotations` 与 GitHub Actions 发布门禁工作流模板、`--strategy adaptive` 自适应搜索与 `removal_checks` 逐件撤销证据（[自适应实测](adaptive-search.md)）、Unicode 17.0 简单大小写折叠碰撞与符号链接拒绝、门禁目标依赖 `.mi` 编译验证与全量测试约束、`replay_context_sha256` 报告上下文校验与全量/搜索重建摘要核验，以及主干 `a773cd99` 的 EOCD 注释长度与语义版本重放上下文修复。
 
 ## 6. 原创 / 移植说明
 **原创项目**（Apache-2.0）。所有诊断核心逻辑（纯 MoonBit SHA-256、安全路径过滤、ZIP 差集与不覆盖/可选漂移重打包、只读打包规则线索引擎、ddmin 状态机、完整输出错误签名归一化、进程内回环注册表、隔离消费编排及可信 `replay` 复验）均为从零以 MoonBit 编写，非已有工具直接移植。
@@ -54,4 +55,5 @@ moonpacktrace --version
 - **历史验证记录**：
   - **已公开基线（`origin/main` @ `0a058d6a`，`v0.1.0`）**：GitHub Actions `ubuntu-latest` CI（[Run #47734538315](https://github.com/spring1219/moonpacktrace/actions/runs/47734538315)）全绿通过，覆盖 `--deny-warn`、`src/core` `wasm-gc` 10/10、全仓 Native 19/19 与 Release CLI 构建。
   - **公开二期增量（`origin/main` @ `aa229e10`，`v0.2.0`）**：新增 `MOON_REGISTRY_API=0`/`NO_PROXY` 环境隔离、ZIP STORE 大文件重打包修复、`packaging_clues` 只读线索与可选 `--mode missing-or-drifted` 漂移诊断；Linux WSL Native（`moon 0.1.20261126`）与 Windows Native（`moon 0.1.20261119`）在宿主 `MOON_REGISTRY_API=1` 下均通过 **24/24** 全量测试（12 核心 + 12 端到端集成）与 Release CLI 构建。
+  - **公开已发布版（`v0.6.2`，`03482cf`）与公开主干（`a773cd99`）**：`v0.6.2` 已同步公开发布至 GitHub Releases 与 Mooncakes（两处 48 文件逐字节一致，匿名三后端消费与 `moon install spring1219/moonpacktrace/cmd/moonpacktrace@0.6.2` 通过）；主干 `a773cd99` 在 Windows 与 Linux 双平台均通过 Wasm GC/JS 核心各 42/42、Native 75/75、34 项离线 CLI 回归、三目标演示及分发/注册表/发布审计，Linux 另实跑通过模板审计，详见 [`acceptance-20261214.md`](acceptance-20261214.md)。
   - **安全与边界提醒**：`check-pack`、`diagnose` 与 `replay` 会执行消费端命令，`check-pack` 还会运行打包命令，请仅运行可信消费代码与可信报告；诊断结论仅针对固定下游用例与显式目标，不宣称全局最小解或上游代码根因。
