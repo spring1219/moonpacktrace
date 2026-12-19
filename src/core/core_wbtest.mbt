@@ -1290,3 +1290,14 @@ test "zip_entry_count validates EOCD comment length" {
   ]
   assert_eq(zip_entry_count(append_comment(base, fake_eocd)), Some(2))
 }
+
+///|
+test "resolved POSIX paths preserve literal backslashes and root boundaries" {
+  assert_false(is_safe_tree_target("/tmp/tree", "/tmp/tree\\copy/file"))
+  assert_false(is_safe_tree_target("/tmp/tree\\", "/tmp/tree/file"))
+  assert_true(is_safe_tree_target("/tmp/tree\\", "/tmp/tree\\/file"))
+  assert_true(is_safe_tree_target("/", "/tmp/tree"))
+  assert_false(is_safe_tree_target("/", "relative"))
+  assert_true(is_safe_tree_target("/tmp/tree/", "/tmp/tree/child"))
+  assert_true(is_safe_tree_target("\\\\?\\C:\\tree", "c:/tree/child"))
+}

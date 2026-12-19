@@ -96,6 +96,9 @@ fn canonical_slash_path(p : String) -> String {
   let chars = p.to_array()
   let sb = StringBuilder()
   let mut i = 0
+  // A resolved POSIX path can contain literal backslashes in any component.
+  // Only Windows paths use them as separators.
+  let posix = p.has_prefix("/")
   // Strip Windows extended-length prefix \\?\ if present
   if chars.length() >= 4 &&
     chars[0] == '\\' &&
@@ -106,7 +109,7 @@ fn canonical_slash_path(p : String) -> String {
   }
   while i < chars.length() {
     let c = chars[i]
-    if c == '\\' {
+    if !posix && c == '\\' {
       sb.write_char('/')
     } else {
       sb.write_char(c)
@@ -142,7 +145,11 @@ pub fn is_safe_tree_target(root_real : String, target_real : String) -> Bool {
   if target == root {
     return true
   }
-  target.has_prefix(root + "/")
+  if root == "/" {
+    target.has_prefix("/")
+  } else {
+    target.has_prefix(root + "/")
+  }
 }
 
 ///|
