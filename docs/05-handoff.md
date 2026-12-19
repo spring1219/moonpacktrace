@@ -2,6 +2,12 @@
 
 > 每次收工在**顶部**追加一节。
 
+## 2026-12-19 — T-056，`v0.6.3` 联合审查整改与两阶段发布准备
+
+- **文档口径澄清**：更新 `README.md`、`HACKATHON_PROPOSAL.md`、`docs/moonpacktrace_项目申报书.md`、`docs/acceptance-20261214.md` 与 `examples/cross-target-demo/README.md`，统一升至 `0.6.3` 发布准备口径；明确路径穿越/控制字符/碰撞/规范化改名/逃逸符号链接返回 `15`，非法 `moon.mod` 清单在 `diagnose` 中拒收返回 `2`（`diff` 仅做文件差集不校验清单语义）；明确隔离为 `MOON_HOME` 与临时目录级工作环境隔离（非 OS/容器安全沙箱），跨机重放须携带对应原包、源树与消费树。
+- **附加压力佐证归档边界**：独立隔离 Windows 环境的收尾压测队列（旧主干对照、`1b978c3f` 5 轮连跑/70 路径/65/540、48 文件分发包 90 组零 panic、公开 `0.6.2` 匿名消费 + 15 真实生态包与 5 纯库三策略）已全部验真完结；因压力驱动未入仓且部分依赖在线包，严格作为外部附加佐证单列，不替代仓库内一键复现测试。
+- **两阶段 PR 计划**：阶段 1 PR 合入三端 `0.6.3` 源码、专项 CI 与文档整改并跑绿四项 CI；阶段 2 PR 将 `examples/github-action/release-pack-gate.yml` 固定至阶段 1 可达提交并补齐最终提交号，跑绿后同步发布 GitHub `v0.6.3` 与 Mooncakes `0.6.3` 并执行双平台匿名终验。
+
 ## 2026-12-19 — T-055，十二月终验前发行包、模板与申报口径对齐
 
 - **版本分层核对**：确认 `spring1219/moonpacktrace@0.6.2` 已同步公开至 Mooncakes（下载 ZIP SHA-256 `8b842f9d41a38c7fa2811d79b1c74202ba72318e042af14cd1ba84ff37b2a6c5`）与 GitHub Releases（`03482cf`，附件 SHA-256 `29b6974783b3a91fa2f8d6c39cf2a06d3cf589adb6935d0c002308b3c37178bc`），两包 48 个文件路径与内容逐字节一致，且与 `git 03482cf` 零差异。在未登录独立 `MOON_HOME` 中通过 `moon add spring1219/moonpacktrace@0.6.2` 导入 `core` 的 `wasm-gc`/`native`/`js` 三后端 `--deny-warn` 断言及 `moon install`（输出 `moonpacktrace 0.6.2`）。
