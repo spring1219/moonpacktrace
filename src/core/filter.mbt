@@ -19,7 +19,7 @@ pub fn normalize_rel_path(raw : String) -> Result[String, String] {
   }
   let chars = raw.to_array()
   for c in chars {
-    if c == '\u{0000}' || c == '\n' || c == '\r' {
+    if c < ' ' || (c >= '\u{007F}' && c <= '\u{009F}') {
       return Err("control character in path")
     }
   }
