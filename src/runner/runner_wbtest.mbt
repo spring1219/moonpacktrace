@@ -2440,3 +2440,37 @@ test "moon test Node launch failure uses a wrapped command" {
     node_spawn_failed("Assertion failed: Command { std: \"node.exe\" }"),
   )
 }
+
+///|
+async test "POSIX tree snapshots preserve root names and reject ambiguous entries" {
+  if @async.platform is Windows {
+    return
+  }
+  let base = make_test_root("mpt posix-")
+  let origin = join_path(base, "tree")
+  let sibling = join_path(base, "tree\\copy")
+  let literal = join_path(base, "tree\\")
+  for dir in [origin, sibling, literal] {
+    @fs.mkdir(dir)
+    write_text(dir + "/item", "sample")
+  }
+  @fs.symlink(target=origin + "/item", join_path(origin, "inside"))
+  let valid = scan_source_tree(origin).unwrap()
+  assert_true(valid.unsafe_paths.is_empty())
+  assert_eq(valid.files["inside"], b"sample")
+  @fs.symlink(target=sibling + "/item", join_path(origin, "alias"))
+  let scan = scan_source_tree(origin).unwrap()
+  assert_true(
+    scan.unsafe_paths.any(p => p.contains("symlink escapes tree root")),
+  )
+  assert_false(scan.files.contains("alias"))
+  assert_true(read_consumer_tree(origin) is Err((15, _)))
+  let exact = scan_source_tree(literal).unwrap()
+  assert_true(exact.unsafe_paths.is_empty())
+  assert_true(exact.files.contains("item"))
+  write_text(literal + "/part\\name", "another")
+  let ambiguous = scan_source_tree(literal).unwrap()
+  assert_false(ambiguous.unsafe_paths.is_empty())
+  assert_false(ambiguous.files.contains("part/name"))
+  safe_rmdir(base)
+}

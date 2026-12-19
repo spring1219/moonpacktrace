@@ -74,6 +74,8 @@ def main(root):
     check_layout(direct)
     manual_demo(root, direct)
     version = re.search(r'^version = "([^"]+)"', (ROOT / "moon.mod").read_text(), re.M)[1]
+    cli_version = subprocess.check_output([CLI, "--version"], text=True).strip()
+    assert cli_version == f"moonpacktrace {version}", (cli_version, version)
     consumer = root / "client"
     consumer.mkdir()
     (consumer / "moon.mod").write_text(
@@ -93,6 +95,7 @@ def main(root):
         run = subprocess.run(args, capture_output=True, text=True)
         assert run.returncode == code, (run.stdout, run.stderr)
         report = json.loads((out / "report.json").read_bytes())
+        assert report["tool_version"] == report["module_version"] == version, report
         assert report["original_zip_sha256"] == hashlib.sha256(archive.read_bytes()).hexdigest()
         assert [t["target"] for t in report["targets"]] == TARGETS
         assert all(t["status"] == "ORIGINAL_ALREADY_PASSES" for t in report["targets"])

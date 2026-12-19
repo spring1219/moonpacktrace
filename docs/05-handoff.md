@@ -2,6 +2,21 @@
 
 > 每次收工在**顶部**追加一节。
 
+## 2026-12-19 — T-056，`v0.6.3` 联合审查整改与两阶段发布准备
+
+- **文档口径澄清**：更新 `README.md`、`HACKATHON_PROPOSAL.md`、`docs/moonpacktrace_项目申报书.md`、`docs/acceptance-20261214.md` 与 `examples/cross-target-demo/README.md`，统一升至 `0.6.3` 发布准备口径；明确路径穿越/控制字符/碰撞/规范化改名/逃逸符号链接返回 `15`，非法 `moon.mod` 清单在 `diagnose` 中拒收返回 `2`（`diff` 仅做文件差集不校验清单语义）；明确隔离为 `MOON_HOME` 与临时目录级工作环境隔离（非 OS/容器安全沙箱），跨机重放须携带对应原包、源树与消费树。
+- **附加压力佐证归档边界**：独立隔离 Windows 环境的收尾压测队列（旧主干对照、`1b978c3f` 5 轮连跑/70 路径/65/540、48 文件分发包 90 组零 panic、公开 `0.6.2` 匿名消费 + 15 真实生态包与 5 纯库三策略）已全部验真完结；因压力驱动未入仓且部分依赖在线包，严格作为外部附加佐证单列，不替代仓库内一键复现测试。
+- **两阶段 PR 计划**：阶段 1 PR 合入三端 `0.6.3` 源码、专项 CI 与文档整改并跑绿四项 CI；阶段 2 PR 将 `examples/github-action/release-pack-gate.yml` 固定至阶段 1 可达提交并补齐最终提交号，跑绿后同步发布 GitHub `v0.6.3` 与 Mooncakes `0.6.3` 并执行双平台匿名终验。
+
+## 2026-12-19 — T-055，十二月终验前发行包、模板与申报口径对齐
+
+- **版本分层核对**：确认 `spring1219/moonpacktrace@0.6.2` 已同步公开至 Mooncakes（下载 ZIP SHA-256 `8b842f9d41a38c7fa2811d79b1c74202ba72318e042af14cd1ba84ff37b2a6c5`）与 GitHub Releases（`03482cf`，附件 SHA-256 `29b6974783b3a91fa2f8d6c39cf2a06d3cf589adb6935d0c002308b3c37178bc`），两包 48 个文件路径与内容逐字节一致，且与 `git 03482cf` 零差异。在未登录独立 `MOON_HOME` 中通过 `moon add spring1219/moonpacktrace@0.6.2` 导入 `core` 的 `wasm-gc`/`native`/`js` 三后端 `--deny-warn` 断言及 `moon install`（输出 `moonpacktrace 0.6.2`）。
+- **公开主干 `a773cd99` 独立审计**：Linux（Moon `0.1.20261126`、Node `v22.23.5`）干净检出 `a773cd99`（补齐 EOCD 注释长度校验、语义版本重放上下文比对及模板 pin 升级至 `03482cf`），独立通过 `tests/template_audit.py`（三目标 `healthy=0` / `missing=20` / `unimported=2`）、`moon package` + `tests/distribution_audit.py`（48 文件与门禁包一致、手动自适应演示恢复并撤回通过）、`tests/registry_audit.py`（5/5）与 `tests/release_audit.py`（含 34/34 离线 CLI 回归与历史 native 重放）。
+- **文档与口径同步**：更新 `README.md`、`HACKATHON_PROPOSAL.md`、`docs/moonpacktrace_项目申报书.md`、`docs/acceptance-20261214.md`、`.agent/STATE.md`、`docs/04-tasks.md` 与本交接记录，同步 Mooncakes `0.6.2` 公开状态、明确 `0.6.2` 包内自带模板（仍固定 `bd92716e`）与主干 `a773cd99`（固定 `03482cf`）的差异，并保留全部早期申报承诺与历史验证快照。
+- **集成冻结候选 `0fb916ce` 终验通过（未推送、未发布）**：仓库已合入核心修复 `da3e5ff`、文档对齐 `34488d23` 及三份独立验收脚本 `tests/december_{acceptance,typst,paths}.py` 并冻结（48 文件分发包不含 `tests/`），完整逐项验收记录见 [`docs/december-acceptance.md`](december-acceptance.md)（`923f935`）。双平台均通过严格检查、Wasm GC/JS 核心各 44/44、Native 78/78、34 项离线 CLI 回归、三目标演示、分发 48 文件（Linux 从分发 ZIP 解包重建 CLI 后通过 `distribution_audit.py`）、注册表 5 项、`tests/december_paths.py` 70/70（64 个非 NUL 控制字符拒收退出 15、6 个合法名通过退出 0）、`tests/december_typst.py`（`2/9` 与 `1/8` 复现原摘要并双端重放）及 `tests/december_acceptance.py` 9/9（三策略双端共享恢复 ZIP `c8dc7b8b…c907`）。Linux 另通过模板审计 3/3、CP08 离线重放 65/65（`wasm-gc 41`、`native 18`、`js 6`，逐行核对原报告摘要）及 11 组 22 目标 261 次冷装对照；Windows 另复现两套原始 22 候选盲排及 540/540（`180 × 3`，`--repeat 1`）独立矩阵全匹配（283 恢复、180 全补失败、77 预算不足，共 5,165 次冷装）。
+- **已验证路径修复经验（`da3e5ff`）**：① 便携相对路径校验（`src/core/filter.mbt`）需拦截完整 C0/DEL/C1 控制字符（`c < ' ' || (c >= '\u{007F}' && c <= '\u{009F}')`），仅过滤 NUL/CR/LF 会放过 62 个控制字符，补全后空格与合法 Unicode 文件名正常通过；② POSIX 真实路径允许目录/文件名包含字面反斜杠，仅 Windows 路径将 `\` 视作分隔符（`canonical_slash_path` 与 `join_path` 区分平台），根目录 `/` 边界须单独判断，且源树与消费树扫描一律拒绝因规范化导致的路径静默改名。
+- **独立隔离 Windows 基线附加对照（不计入 `0fb916ce` 候选验证数）**：针对公开主干基线 `a773cd99` 的隔离 Windows 附加对照已完成输入包校验、Release 构建（109 tasks）与三目标 `demo.mjs`（`stderr` 0 B）；因该隔离环境未安装 Python（退出 9009），跳过 `ds_regression.py`（宿主机双平台已 34/34 覆盖）；其基线 65 份重放与 540 组矩阵附加对照尚未交卷，后续结果继续单列留档，不混入 `da3e5ff` / `0fb916ce` 修复版统计。
+
 ## 2026-12-17 — T-054，GitHub v0.6.2 发行源码
 
 - 从已合并的 F 升级模块及 CLI 版本。重放仍要求 0.6.2-dev.4 写出的报告提供上下文摘要，核心回归覆盖 dev.2 至 dev.4 和本版。

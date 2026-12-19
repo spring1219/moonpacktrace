@@ -1,11 +1,11 @@
 ﻿# `MoonPackTrace` 项目申报书
 
-[Mooncakes 0.6.1](https://mooncakes.io/docs/spring1219/moonpacktrace) · [发布源码 ae6f95c](https://github.com/spring1219/moonpacktrace/tree/ae6f95ca302fb2aa919adc357424c2d78524aee6) · [GitHub Actions 验收](https://github.com/spring1219/moonpacktrace/actions/runs/49282930325)
+[Mooncakes 0.6.3](https://mooncakes.io/docs/spring1219/moonpacktrace) · [GitHub v0.6.3](https://github.com/spring1219/moonpacktrace/releases/tag/v0.6.3) · [十二月验收记录](december-acceptance.md)
 
-2026 年 12 月 14 日公开发布。Windows 与 Ubuntu 均通过 Wasm GC 核心测试 34/34、Native 全量测试 65/65 和 Release 构建。Native 已包含核心测试。独立下游通过 Mooncakes 安装 0.6.1 并导入 core，在 Wasm GC、Native 和 JS 上均通过 SHA-256 断言。
+当前发布源码版本为 **0.6.3**（同步目标为 GitHub Releases `v0.6.3` 与 Mooncakes `0.6.3`），在已公开 `0.6.2`（`03482cf`）与 `a773cd99` 基础上补齐完整 C0/DEL/C1 控制字符拦截、POSIX 路径边界修复与十二月专项验收脚本，完整实测与发布回执见 [`december-acceptance.md`](december-acceptance.md) 与 [`acceptance-20261214.md`](acceptance-20261214.md)（前序 `0.6.2` 已于 2026-12-17 公开并通过未登录匿名三后端消费与 `moon install` 验证）。
 
 ```bash
-moon install spring1219/moonpacktrace/cmd/moonpacktrace@0.6.1
+moon install spring1219/moonpacktrace/cmd/moonpacktrace@0.6.3
 moonpacktrace --version
 ```
 
@@ -26,17 +26,18 @@ moonpacktrace --version
 1. **跨目标历史发布故障定位（真实案例：`moonbitlang/typst@0.1.2`）**：当发布包在 `wasm-gc` 下仅报未绑定符号（`Error [4021]`，不泄露文件名）、在 `native` 下缺失不同生成文件时，维护者无需手写文件清单或自建本地注册表。在独立 Linux 实测（基于 `0a058d6a` 叠加 `MOON_REGISTRY_API=0` 与 ZIP STORE 修正，已合入 `v0.2.0`）中，`MoonPackTrace` 零提示自动为 `typst@0.1.2`（原包 `b80667e1…d892`，离线加载 4 个真实上游传递依赖）定位出 `wasm-gc` 缺件 `typst_assets/fonts/fonts_wasm_gen.mbt`（2 搜索 / 9 冷装，补包 `195bdbac…be12`）与 `native` 缺件 `typst_assets/fonts/fonts_gen.c`（1 搜索 / 8 冷装，补包 `e3a0d4c4…62b0`），双目标撤回校验与 `replay --repeat 2` 均 `PASS`。
 2. **无文件名泄露的多漏件盲排（独立构造对照）**：在 22 候选（含 20 个干扰项或全 `.mbt` 分散排列）且仅报未绑定符号的两套独立样例中，按报错路径逐条补件均停在 `0/2`；`MoonPackTrace` 无需任何项目适配器，在 `wasm-gc` 与 `native` 双目标均准确找回 2 个必需文件（样例 1：8 搜索/15 冷装；`audit/frame`：28 搜索/35 冷装）并通过 `replay` 复验（与专用适配后的 `MoonReduce` 结论一致）。
 3. **发布前同路径过期生成物排查与只读线索核查**：默认 `missing-only` 模式将同路径字节漂移文件列为 `content_drifted_paths` 负对照且绝不误覆盖；需要排查过期生成物时可显式启用 `--mode missing-or-drifted` 同步定位并在 `replay` 中强校验；同时输出命中 `.gitignore`/`.moonignore`、`moon.pkg` `pre-build`/`native-stub` 及目标后缀的只读线索，辅助维护者审视打包配置。
-4. **CI 与开源审查独立复验**：审查者无需重跑搜索，只需执行 `moonpacktrace replay --report report.json` 即可在全新隔离沙箱中独立核验原/补包 SHA-256 与「原错 → 补通 → 撤回重现原错」闭环。
+4. **CI 与开源审查独立复验**：审查者无需重跑搜索，只需携带对应原包、源树与消费树执行 `moonpacktrace replay --report report.json`（异机搬迁可配合 `--zip`/`--tree`/`--consumer`），在确认输入与报告可信的前提下，即可在独立 `MOON_HOME` 与临时目录中独立核验原/补包 SHA-256 与「原错 → 补通 → 撤回重现原错」闭环。
 
 ## 5. 已实现的核心功能
 - **纯 MoonBit 归档差集与确定性重打包（`src/core`）**：内置纯 MoonBit FIPS 180-4 SHA-256、基于 `bobzhang/zip` 以 ZIP STORE（`File::stored_of_bytes`）确定性重打包（消除大文件重压损坏风险）、严格区分缺失集与同路径内容漂移集，支持默认 `missing-only` 与可选 `--mode missing-or-drifted` 双模式。
-- **全链路安全路径过滤与恶意输入拒收**：拦截 ZIP/树中 `..` 穿越、绝对路径、控制字符、ZIP 重复与规范化重名碰撞（`src/x.mbt` vs `src/./x.mbt`）、非法 `moon.mod` 模块名/版本/依赖及 HTTP 注册表路径、以及真实 POSIX 逃逸符号链接（退出码 `15`）。
-- **进程内回环 HTTP 注册表与全隔离沙箱（`src/runner`）**：基于 `moonbitlang/async/http` 绑定 `127.0.0.1:0`，支持传递依赖本地缓存与上游转发、刷新 `.index` SHA-256 供 `moon` 强校验；每轮隔离绝对路径 `MOON_HOME`、独立 `TEMP`/`TMP`/`TMPDIR` 并强制 `MOON_REGISTRY_API=0` 与 `NO_PROXY=127.0.0.1,localhost`；精确计量目标包拉取次数以区分「基础设施/未实际消费目标包」与「用例失败」。
+- **全链路安全路径过滤与恶意输入拒收**：拦截 ZIP/树中 `..` 穿越、绝对路径、完整 C0/DEL/C1 控制字符、ZIP 重复与规范化/大小写折叠重名碰撞（`src/x.mbt` vs `src/./x.mbt`）、POSIX 路径规范化静默改名以及源树/消费树逃逸符号链接（退出码 `15`）；非法 `moon.mod` 模块名/版本/依赖在 `diagnose` 中明确拒收（退出码 `2`，`diff` 仅做文件差集不校验清单语义），回环 HTTP 注册表亦拒收非法路径请求。
+- **进程内回环 HTTP 注册表与工具链工作环境隔离（`src/runner`）**：基于 `moonbitlang/async/http` 绑定 `127.0.0.1:0`，支持传递依赖本地缓存与上游转发、刷新 `.index` SHA-256 供 `moon` 强校验；每轮隔离绝对路径 `MOON_HOME`、独立 `TEMP`/`TMP`/`TMPDIR` 并强制 `MOON_REGISTRY_API=0` 与 `NO_PROXY=127.0.0.1,localhost`（工具链工作环境级隔离，继承宿主进程权限，非操作系统/容器级安全沙箱，请仅运行可信输入）；精确计量目标包拉取次数以区分「基础设施/未实际消费目标包」与「用例失败」。
 - **带诚实守卫的 ddmin 诊断、只读规则线索与可信 `replay`（`src/cmd/moonpacktrace`）**：提供 `diff`、`diagnose`、`replay` 三子命令；完整输出归一化（去除临时路径、端口、行内耗时与 MSVC 并行 `.c` 噪声，不截断长输出）计算撤回签名；预算耗尽（`12`）、抖动（`13`）、撤回失败（`14`）、全补未恢复（`11`）、正常包（`10`）均诚实返回对应非零状态；`replay` 强校验原/补包摘要并对含自定义非 `moon` 命令的外部报告默认拒绝自动执行（须显式 `--trust-report-cmd`）。
 
 - **公开第一轮（`v0.3.0`）**：加入发布门禁 `check-pack`，真实打包后分别做 `wasm-gc`、`native` 与 `js` 冷安装。全通过返回 `0`，诊断出缺陷仍阻止发布（返回 `20`），报告可独立重放。附原创一键示例、异地重放和双平台 CI 配置，Linux/Windows 双平台均已通过公开 CI。
 
-- **历史版本（ `v0.4.0`）**：支持跨 OS 诊断签名和可选引导搜索。`audit/frame` 两个目标分别减少 22 次冷安装，恢复文件和补包摘要一致。误导线索下，引导搜索从 24 增至 31 次冷安装，小预算时可先耗尽。默认继续使用字典序。发布门禁校验实际命令目标；重放按消费树字节摘要区分同用例和换用例。另加入只读上游缓存、工作区警告与 Moonspec 历史发布包对照。[验证记录](december-validation.md)
+- **历史版本（`v0.4.0`）**：支持跨 OS 诊断签名和可选引导搜索。`audit/frame` 两个目标分别减少 22 次冷安装，恢复文件和补包摘要一致。误导线索下，引导搜索从 24 增至 31 次冷安装，小预算时可先耗尽。默认继续使用字典序。发布门禁校验实际命令目标；重放按消费树字节摘要区分同用例和换用例。另加入只读上游缓存、工作区警告与 Moonspec 历史发布包对照。[验证记录](december-validation.md)
+- **已发布版本（`v0.5.0` 至 `v0.6.2`，`03482cf`）与 `v0.6.3` 修订**：`v0.5.0`–`v0.6.2` 新增配置规则 1-based 行号与结构化 `remediation_hints`、`--github-annotations` 与 GitHub Actions 发布门禁工作流模板、`--strategy adaptive` 自适应搜索与 `removal_checks` 逐件撤销证据（[自适应实测](adaptive-search.md)）、Unicode 17.0 简单大小写折叠碰撞与符号链接拒绝、门禁目标依赖 `.mi` 编译验证与全量测试约束、`replay_context_sha256` 报告上下文校验与全量/搜索重建摘要核验；`a773cd99` 及 `v0.6.3` 进一步补齐 EOCD 注释长度校验、语义版本重放上下文比对、完整 C0/DEL/C1 控制字符拦截与 POSIX 路径边界修复。
 
 ## 6. 原创 / 移植说明
 **原创项目**（Apache-2.0）。所有诊断核心逻辑（纯 MoonBit SHA-256、安全路径过滤、ZIP 差集与不覆盖/可选漂移重打包、只读打包规则线索引擎、ddmin 状态机、完整输出错误签名归一化、进程内回环注册表、隔离消费编排及可信 `replay` 复验）均为从零以 MoonBit 编写，非已有工具直接移植。
@@ -54,4 +55,5 @@ moonpacktrace --version
 - **历史验证记录**：
   - **已公开基线（`origin/main` @ `0a058d6a`，`v0.1.0`）**：GitHub Actions `ubuntu-latest` CI（[Run #47734538315](https://github.com/spring1219/moonpacktrace/actions/runs/47734538315)）全绿通过，覆盖 `--deny-warn`、`src/core` `wasm-gc` 10/10、全仓 Native 19/19 与 Release CLI 构建。
   - **公开二期增量（`origin/main` @ `aa229e10`，`v0.2.0`）**：新增 `MOON_REGISTRY_API=0`/`NO_PROXY` 环境隔离、ZIP STORE 大文件重打包修复、`packaging_clues` 只读线索与可选 `--mode missing-or-drifted` 漂移诊断；Linux WSL Native（`moon 0.1.20261126`）与 Windows Native（`moon 0.1.20261119`）在宿主 `MOON_REGISTRY_API=1` 下均通过 **24/24** 全量测试（12 核心 + 12 端到端集成）与 Release CLI 构建。
+  - **公开版本（`v0.6.2`、`a773cd99` 及 `v0.6.3` 修订）**：`v0.6.2`（`03482cf`）已同步公开发布至 GitHub Releases 与 Mooncakes（48 文件一致，匿名三后端消费与 `moon install` 通过）；`v0.6.3` 整合 `a773cd99` 与路径/控制字符修复及十二月专项验收脚本，详见 [`december-acceptance.md`](december-acceptance.md) 与 [`acceptance-20261214.md`](acceptance-20261214.md)。
   - **安全与边界提醒**：`check-pack`、`diagnose` 与 `replay` 会执行消费端命令，`check-pack` 还会运行打包命令，请仅运行可信消费代码与可信报告；诊断结论仅针对固定下游用例与显式目标，不宣称全局最小解或上游代码根因。
