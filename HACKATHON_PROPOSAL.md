@@ -5,7 +5,7 @@
 
 [Mooncakes 0.6.3](https://mooncakes.io/docs/spring1219/moonpacktrace) · [GitHub v0.6.3](https://github.com/spring1219/moonpacktrace/releases/tag/v0.6.3) · [十二月验收记录](docs/december-acceptance.md)
 
-当前发布源码版本为 **0.6.3**（同步目标为 GitHub Releases `v0.6.3` 与 Mooncakes `0.6.3`），在已公开 `0.6.2`（`03482cf`）与 `a773cd99` 的基础上补齐完整 C0/DEL/C1 控制字符拦截、POSIX 路径边界修复与专项验收测试（最新实测与发布回执见 [`docs/december-acceptance.md`](docs/december-acceptance.md) 与 [`docs/acceptance-20261214.md`](docs/acceptance-20261214.md)；前序 `0.6.2` 在未登录匿名环境下通过 `moon add spring1219/moonpacktrace@0.6.2` 三后端消费与 `moon install` 复验）。
+当前发布源码版本为 **0.6.3**（同步目标为 GitHub Releases `v0.6.3` 与 Mooncakes `0.6.3`），在已公开 `0.6.2`（`03482cf`）与 `a773cd99` 的基础上补齐完整 C0/DEL/C1 控制字符拦截、POSIX 路径边界修复与专项验收测试（工程复现记录见 [`docs/december-acceptance.md`](docs/december-acceptance.md) 与 [`docs/acceptance-20261214.md`](docs/acceptance-20261214.md)；发布后的双端 ZIP 摘要核对与匿名安装回执见 [GitHub Release v0.6.3](https://github.com/spring1219/moonpacktrace/releases/tag/v0.6.3) 发布说明及主干终验补录；前序 `0.6.2` 在未登录匿名环境下通过 `moon add spring1219/moonpacktrace@0.6.2` 三后端消费与 `moon install` 复验）。
 
 ```bash
 moon install spring1219/moonpacktrace/cmd/moonpacktrace@0.6.3

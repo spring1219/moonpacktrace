@@ -4,6 +4,12 @@
 
 **评审版本**　以 [GitHub v0.6.3 标签](https://github.com/spring1219/moonpacktrace/tree/v0.6.3) 的完整源码为准。用 `git rev-parse HEAD` 记录检出提交，和 [Release](https://github.com/spring1219/moonpacktrace/releases/tag/v0.6.3) 及对应提交的 CI 核对。Mooncakes 模块和 Release 的模块附件提供 48 个分发文件，运行下列专项脚本需检出完整仓库。0.6.2、旧主干和发布前候选的实测数据在下文分列。
 
+### 0.6.3 的源码与回执
+
+- [第一阶段 PR #6](https://github.com/spring1219/moonpacktrace/pull/6) 合入 [`62aa2edd`](https://github.com/spring1219/moonpacktrace/commit/62aa2eddc2627d1138264cec3ca3c9116c2d0c61)。[PR 检查](https://github.com/spring1219/moonpacktrace/actions/runs/50481814888) 覆盖 Windows 和 Linux、分发契约及 Windows 报告在 Linux 重放。两端执行路径与清单 77 例、独立恢复场景 9 例，Linux 另下载六个固定摘要的 ZIP 复验 Typst。
+- [工作流模板](../examples/github-action/release-pack-gate.yml) 固定上述核心提交，对应[合入后的 CI](https://github.com/spring1219/moonpacktrace/actions/runs/50482951577)。最终标签还包括模板与文档更新。在含完整历史和标签的仓库中运行 `git diff --exit-code 62aa2eddc2627d1138264cec3ca3c9116c2d0c61 v0.6.3 -- src moon.mod` 检查源码与模块声明。
+- 发布后的 GitHub 和 Mooncakes 包摘要、安装及独立验包结果见 [v0.6.3 Release 说明](https://github.com/spring1219/moonpacktrace/releases/tag/v0.6.3)。比对时按文件路径和内容核对 48 项，两个 ZIP 容器的时间戳、顺序和压缩方式可不同。
+
 ## 评审从哪里开始
 
 在完整仓库根目录运行。需要 MoonBit、C 编译器（Windows 用 MSVC 开发者终端）、Node.js 22+ 和 Python 3.10+。以下命令使用 `python3`，Windows 可换成 `python` 或 `py -3`。首次构建按 [README](../README.md) 更新索引。另跑 `tests/registry_audit.py` 时需要文件索引，先执行 `MOON_REGISTRY_API=0 moon update`，PowerShell 可先设置 `$env:MOON_REGISTRY_API = '0'` 再执行 `moon update`。请仅对可信输入运行演示和测试。

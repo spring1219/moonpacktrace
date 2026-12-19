@@ -7,11 +7,11 @@
 
 - T-054 已完成 `v0.6.2`（`03482cf`）在 GitHub 与 Mooncakes 的公开发布；公开主干 `a773cd99` 补充了 EOCD 注释长度校验、语义版本重放上下文比对与示例模板固定至 `03482cf`。
 - T-055 已完成十二月验收前全量复核与本地集成冻结（`0fb916ce` / 报告修订 `1b978c3f`），三端联合审查确认无本地 P0 阻断。
-- T-056 正在推进 `v0.6.3` 全量整改与双端发布：已更新 `README.md`、两份申报稿、`docs/acceptance-20261214.md`、`examples/cross-target-demo/README.md` 与交接文档至 `0.6.3` 发布准备口径，澄清退出码（路径安全 `15` vs 非法 `moon.mod` 清单 `2`）、工具链工作环境隔离及跨机重放原材料边界。
+- T-056 阶段 1（PR #6）已合入 `main` @ `62aa2eddc2627d1138264cec3ca3c9116c2d0c61`（CI `50481814888` 四项全绿，含双端 `december_paths.py` 77/77、`december_acceptance.py` 9/9、Ubuntu `december_typst.py` 与跨机重放）；现正推进阶段 2 PR，将 `examples/github-action/release-pack-gate.yml` 固定至 `62aa2ed` 并将发布后回执指针明确指向 GitHub Release `v0.6.3` 说明与主干终验补录。
 
 ## 下一步
 
-- 阶段 1 PR 合入全部 `0.6.3` 源码、专项 CI 与文档整改并跑绿公开四项 CI；阶段 2 PR 将 `examples/github-action/release-pack-gate.yml` 固定至阶段 1 可达提交并更新最终提交锚点，跑绿后同步发布 GitHub Release `v0.6.3` 与 Mooncakes `0.6.3` 并执行双平台匿名终验。
+- 阶段 2 PR 跑绿四项 CI 并合入 `main` 后，以该提交同步打标/发布 GitHub Release `v0.6.3` 与 Mooncakes `0.6.3`，再执行双平台未登录匿名终验并在 Release 说明及主干补录最终回执。
 
 ## 边界
 

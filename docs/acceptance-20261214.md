@@ -2,7 +2,7 @@
 
 ## 0.6.3 整改与双端发布对齐（2026-12-19）
 
-- **版本整改范围**：面向 `v0.6.3` 正式发布，统一合并公开主干 `a773cd99`（EOCD 注释长度、语义版本 `replay_context_sha256`）与路径安全修复（完整 C0/DEL/C1 控制字符拦截、POSIX 字面反斜杠/根目录/禁止静默改名），接入十二月专项验收脚本，并澄清仓内申报文档中的退出码（`15` 路径安全 vs `2` 非法清单）与工具链工作环境隔离/跨机重放原材料边界。详细复现矩阵与发布后双端核验回执见 [`december-acceptance.md`](december-acceptance.md)。
+- **版本整改范围**：面向 `v0.6.3` 正式发布，统一合并公开主干 `a773cd99`（EOCD 注释长度、语义版本 `replay_context_sha256`）与路径安全修复（完整 C0/DEL/C1 控制字符拦截、POSIX 字面反斜杠/根目录/禁止静默改名），接入十二月专项验收脚本（PR #6 合入 `62aa2ed`，四项 CI `50481814888` 全绿），并澄清仓内申报文档中的退出码（`15` 路径安全 vs `2` 非法清单）与工具链工作环境隔离/跨机重放原材料边界。工程复现矩阵见 [`december-acceptance.md`](december-acceptance.md)，发布后的 GitHub/Mooncakes 双端包摘要与匿名安装回执见 [GitHub Release v0.6.3](https://github.com/spring1219/moonpacktrace/releases/tag/v0.6.3) 发布说明及主干终验补录。
 
 ## 0.6.2 公开复核与主干基线对齐（2026-12-19）
 
