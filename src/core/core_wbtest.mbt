@@ -1290,3 +1290,31 @@ test "zip_entry_count validates EOCD comment length" {
   ]
   assert_eq(zip_entry_count(append_comment(base, fake_eocd)), Some(2))
 }
+
+///|
+test "resolved POSIX paths preserve literal backslashes and root boundaries" {
+  assert_false(is_safe_tree_target("/tmp/tree", "/tmp/tree\\copy/file"))
+  assert_false(is_safe_tree_target("/tmp/tree\\", "/tmp/tree/file"))
+  assert_true(is_safe_tree_target("/tmp/tree\\", "/tmp/tree\\/file"))
+  assert_true(is_safe_tree_target("/", "/tmp/tree"))
+  assert_false(is_safe_tree_target("/", "relative"))
+  assert_true(is_safe_tree_target("/tmp/tree/", "/tmp/tree/child"))
+  assert_true(is_safe_tree_target("\\\\?\\C:\\tree", "c:/tree/child"))
+}
+
+///|
+test "portable paths reject C0, DEL and C1 while preserving printable names" {
+  for code = 0; code <= 0x9F; code = code + 1 {
+    let path = StringBuilder()
+    path.write_string("src/part")
+    path.write_char(Int32::unsafe_to_char(code))
+    path.write_string("a.txt")
+    let name = path.to_string()
+    if code < 0x20 || code >= 0x7F {
+      assert_eq(normalize_rel_path(name), Err("control character in path"))
+    }
+  }
+  for name in ["src/中文 名称.mbt", "part ~.txt", "a\u{00A0}b"] {
+    assert_eq(normalize_rel_path(name), Ok(name))
+  }
+}

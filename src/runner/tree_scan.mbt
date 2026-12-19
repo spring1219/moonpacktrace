@@ -40,7 +40,7 @@ pub fn join_path(a : String, b : String) -> String {
   if b.is_empty() {
     return a
   }
-  if a.has_suffix("/") || a.has_suffix("\\") {
+  if a.has_suffix("/") || (@async.platform is Windows && a.has_suffix("\\")) {
     a + b
   } else {
     a + "/" + b
@@ -89,10 +89,10 @@ async fn scan_dir_rec(
         continue
       }
     }
-    if for_package && norm != rel {
-      unsafe_paths.push(
-        "tree:" + rel + " (cannot preserve path in packaging snapshot)",
-      )
+    // A normalized alias would change the file layout in a consumer copy
+    // or a recovered ZIP. Never silently move a file into a subdirectory.
+    if norm != rel {
+      unsafe_paths.push("tree:" + rel + " (cannot preserve path in snapshot)")
       continue
     }
     if files.contains(norm) || directories.contains(norm) {
