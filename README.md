@@ -151,7 +151,7 @@ moonpacktrace check-pack --tree path/to/source-tree --consumer path/to/consumer 
 
 ### GitHub Actions 接入
 
-将[发布门禁工作流](examples/github-action/release-pack-gate.yml)复制到库仓库的 `.github/workflows/`。把 `CONSUMER_FIXTURE` 指向独立下游 MoonBit 模块，并在其中依赖本次打包的同名同版本库。按库支持的后端改 `CONSUMER_TARGETS`，按用例改消费命令。模板通过 `MOONPACKTRACE_REF` 固定经审计的完整 40 位提交号并在 CI 中校验后构建工具（`v0.6.3` 分发包内模板随发布流程同步更新至对应的 `0.6.3` 源码提交）。已复制的旧模板请同步更新构建和验证两个步骤。消费模块要在 `moon.pkg` 中实际导入库并断言关键 API。用忽略规则将下游样例排除在库的发布包之外。
+将[发布门禁工作流](examples/github-action/release-pack-gate.yml)复制到库仓库的 `.github/workflows/`。把 `CONSUMER_FIXTURE` 指向独立下游 MoonBit 模块，并在其中依赖本次打包的同名同版本库。按库支持的后端改 `CONSUMER_TARGETS`，按用例改消费命令。模板通过 `MOONPACKTRACE_REF` 固定经审计的 [v0.6.3 源码提交 62aa2ed](https://github.com/spring1219/moonpacktrace/commit/62aa2eddc2627d1138264cec3ca3c9116c2d0c61) 并在 CI 中校验完整提交号后构建工具。已复制的旧模板请同步更新构建和验证两个步骤。消费模块要在 `moon.pkg` 中实际导入库并断言关键 API。用忽略规则将下游样例排除在库的发布包之外。
 
 工作流在仓库外创建新的消费和报告目录，逐项核对请求目标、报告目标、门禁退出码和 `packed.zip` 摘要。非零退出会使检查失败，已生成的报告仍会上传。发布时使用本次通过检查的同一份 ZIP。若另行打包，应再核对实际交付的文件。请仅对可信代码运行工作流。
 
