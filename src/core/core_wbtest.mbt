@@ -183,7 +183,7 @@ test "diagnostic signature strips temp paths and matches rollback" {
 }
 
 ///|
-test "regression WIN-GPT-61: 45 shared prefix lines + different failure after line 45 must not match" {
+test "regression: 45 shared prefix lines + different failure after line 45 must not match" {
   let prefix = StringBuilder()
   for i = 0; i < 45; i = i + 1 {
     prefix.write_string("info: building module step " + i.to_string() + "\n")
@@ -247,7 +247,7 @@ test "regression WIN-GPT-61: 45 shared prefix lines + different failure after li
 }
 
 ///|
-test "regression WIN-GPT-60/61: reject traversal in module name, version, imports, and registry path" {
+test "regression: reject traversal in module name, version, imports, and registry path" {
   assert_true(split_module_name("../bad") is Err(_))
   assert_true(split_module_name("good/..") is Err(_))
   assert_true(split_module_name("./bad/pkg") is Err(_))
@@ -272,7 +272,7 @@ test "regression WIN-GPT-60/61: reject traversal in module name, version, import
 }
 
 ///|
-test "regression WIN-GPT-60/61: reject duplicate or normalized-colliding ZIP entries" {
+test "regression: reject duplicate or normalized-colliding ZIP entries" {
   let a = @zip.Archive::empty()
   let f_mod = @file.File::deflate_of_bytes(
     b"name = \"demo/dup\"\nversion = \"0.1.0\"\n", 0, 36,
@@ -514,7 +514,7 @@ test "packaging clues detect gitignore, moonignore negation, pre-build, native-s
 }
 
 ///|
-test "regression LNX-GPT-76: large 400KB binary/source payload roundtrips cleanly via ZIP STORE" {
+test "regression: large 400KB binary/source payload roundtrips cleanly via ZIP STORE" {
   let big_len = 400000
   let big = Bytes::makei(big_len, fn(i) {
     ((i * 31 + (i >> 7)) & 0xff).to_byte()
