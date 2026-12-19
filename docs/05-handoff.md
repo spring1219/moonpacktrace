@@ -2,6 +2,13 @@
 
 > 每次收工在**顶部**追加一节。
 
+## 2026-12-19 — T-055，十二月终验前发行包、模板与申报口径对齐
+
+- **版本分层核对**：确认 `spring1219/moonpacktrace@0.6.2` 已同步公开至 Mooncakes（下载 ZIP SHA-256 `8b842f9d41a38c7fa2811d79b1c74202ba72318e042af14cd1ba84ff37b2a6c5`）与 GitHub Releases（`03482cf`，附件 SHA-256 `29b6974783b3a91fa2f8d6c39cf2a06d3cf589adb6935d0c002308b3c37178bc`），两包 48 个文件路径与内容逐字节一致，且与 `git 03482cf` 零差异。在未登录独立 `MOON_HOME` 中通过 `moon add spring1219/moonpacktrace@0.6.2` 导入 `core` 的 `wasm-gc`/`native`/`js` 三后端 `--deny-warn` 断言及 `moon install`（输出 `moonpacktrace 0.6.2`）。
+- **公开主干 `a773cd99` 独立审计**：Linux（Moon `0.1.20261126`、Node `v22.23.5`）干净检出 `a773cd99`（补齐 EOCD 注释长度校验、语义版本重放上下文比对及模板 pin 升级至 `03482cf`），独立通过 `tests/template_audit.py`（三目标 `healthy=0` / `missing=20` / `unimported=2`）、`moon package` + `tests/distribution_audit.py`（48 文件与门禁包一致、手动自适应演示恢复并撤回通过）、`tests/registry_audit.py`（5/5）与 `tests/release_audit.py`（含 34/34 离线 CLI 回归与历史 native 重放）。
+- **文档与口径同步**：更新 `README.md`、`HACKATHON_PROPOSAL.md`、`docs/moonpacktrace_项目申报书.md`、`docs/acceptance-20261214.md`、`.agent/STATE.md`、`docs/04-tasks.md` 与本交接记录，同步 Mooncakes `0.6.2` 公开状态、明确 `0.6.2` 包内自带模板（仍固定 `bd92716e`）与主干 `a773cd99`（固定 `03482cf`）的差异，并保留全部早期申报承诺与历史验证快照。
+- **在途本地验收候选（未合并、未发布）**：Linux 与 Windows 双平台基线已复现 42/42 核心、75/75 Native 及最早申报三套 `ddmin` 实证（Typst `2/9` 与 `1/8`、`verify/sample` 各 `8/15`、`audit/frame` 各 `28/35`）；检出的 POSIX 反斜杠文件名/快照路径保真问题与 C0/DEL/C1 控制字符拦截补齐正在独立源码分支修复回归，离线 16 模块 65 份报告重放与 540 组矩阵在隔离 Windows 环境执行中。待全部增量收口并按同一集成提交复验后决定是否发布。
+
 ## 2026-12-17 — T-054，GitHub v0.6.2 发行源码
 
 - 从已合并的 F 升级模块及 CLI 版本。重放仍要求 0.6.2-dev.4 写出的报告提供上下文摘要，核心回归覆盖 dev.2 至 dev.4 和本版。

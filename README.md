@@ -8,7 +8,7 @@ MoonPackTrace（仓库：[spring1219/moonpacktrace](https://github.com/spring121
 
 ## 核心能力（当前源码）
 
-[GitHub v0.6.2](https://github.com/spring1219/moonpacktrace/releases/tag/v0.6.2) 包含完整演示源树、全量回填包重建校验和门禁测试范围限制。旧版 0.6.1 可能放行仅运行部分测试的消费命令，建议升级后重新执行完整门禁。
+[GitHub v0.6.2](https://github.com/spring1219/moonpacktrace/releases/tag/v0.6.2) 与 [Mooncakes 0.6.2](https://mooncakes.io/docs/spring1219/moonpacktrace)（源码提交 `03482cf`）均已公开发布，包含完整演示源树、全量回填包重建校验和门禁测试范围限制。当前公开主干 `main`（`a773cd99`）在此基础上补充了 EOCD 注释长度校验、语义版本重放上下文比对，并将示例工作流模板更新为固定 `03482cf`。旧版 0.6.1 可能放行仅运行部分测试的消费命令，建议升级后重新执行完整门禁。
 
 
 - **纯 MoonBit Native 主导**：CLI、ZIP 解析/差集/ZIP STORE 确定性重打（基于 `bobzhang/zip`）、纯 MoonBit SHA-256、安全路径过滤、只读打包规则线索（`packaging_clues`）、候选集缩减搜索、进程内回环 HTTP 注册表（基于 `moonbitlang/async`）、隔离消费编排、JSON/Markdown 报告与独立 `replay` 复验全部由 MoonBit 实现（零 Python / Shell 主控胶水）。
@@ -17,7 +17,7 @@ MoonPackTrace（仓库：[spring1219/moonpacktrace](https://github.com/spring121
 - **逐目标独立证据**：`check-pack` 支持 `wasm-gc`、`native` 和 `js`。`diagnose` 还支持 `--target wasm`。可重复使用 `--target` 或用逗号分隔，同一目标只能声明一次。列表中空白项、连续逗号、首尾逗号均会被拒绝。仅 `--target` 可重复传入。每个目标独立执行「原包稳定失败 → 全量回填通过 → 缩减搜索 → 独立复跑通过 → 撤回至原包重现去除临时路径后的同特征故障」。
 - **只读打包规则线索（`packaging_clues`）**：对候选/恢复文件输出只读规则线索（旧清单 `include`、`exclude`、`source`，忽略规则、`moon.pkg` 的 `targets`、`pre-build`、`native-stub` 及目标后缀）。检测 `moon.work` 时显示警告，隔离试验禁用工作区依赖替换，配置规则提供 1-based `line`，后缀线索的 `line` 为 `null`。`remediation_hints` 列出可核查的打包配置与操作建议。
 - **可选引导搜索**：`--strategy guided` 使用打包线索、目标和原始错误中出现的路径或符号来重排候选。默认 `ddmin` 沿用字典序。各策略均受同一预算及复跑、撤回校验约束。实测中误导线索会增加冷安装，预算较小时也可能让 `guided` 无法收敛。见[策略对照](https://github.com/spring1219/moonpacktrace/blob/v0.6.2/docs/december-validation.md)。
-- **自适应搜索（新）**：从当前源码构建后，在 `diagnose` 或 `check-pack` 加上 `--strategy adaptive`。适用于大量候选中只有少数文件影响下游的情况。可在报告中逐件核对撤去某个改动后的失败记录。已发布的 `v0.5.0` 不含此选项。
+- **自适应搜索**：在 `diagnose` 或 `check-pack` 加上 `--strategy adaptive`（`0.6.1`、`0.6.2` 及当前主干均已包含；早期 `v0.5.0` 不含此选项）。适用于大量候选中只有少数文件影响下游的情况。可在报告中逐件核对撤去某个改动后的失败记录。
 - **双模式与诚实边界**：
   - 默认 `--mode missing-only` 仅回填缺失文件，同路径字节漂移仅记录于 `content_drifted_paths` 作为负对照绝不覆盖；可选 `--mode missing-or-drifted` 支持诊断并恢复 ZIP 内同路径字节过期的生成物（并在报告与 `replay` 中显式区分 `recovered_files` 与 `replaced_drifted_files`）；
   - 结论严格限定于固定下游用例与指定目标下经复验足够恢复的文件组，**不宣称全局最小解或上游代码根因**；
@@ -26,9 +26,17 @@ MoonPackTrace（仓库：[spring1219/moonpacktrace](https://github.com/spring121
 
 ## 获取 0.6.2
 
-下载 [GitHub v0.6.2 源码](https://github.com/spring1219/moonpacktrace/archive/refs/tags/v0.6.2.zip) 并解压，或执行以下命令。进入源码目录后按下一节构建。Mooncakes 上的 `@0.6.1` 对应旧版。
+`spring1219/moonpacktrace@0.6.2`（对应 GitHub 标签 `v0.6.2` / 提交 `03482cf`）已发布至 Mooncakes 与 GitHub Releases，可直接通过 MoonBit 工具链安装，或拉取源码构建（如需包含主干 `a773cd99` 的后续修复，请直接检出 `main` 分支）：
 
 ```bash
+# 直接安装公开 CLI（Mooncakes 0.6.2）
+moon install spring1219/moonpacktrace/cmd/moonpacktrace@0.6.2
+moonpacktrace --version
+
+# 或在下游模块中作为库依赖引入
+moon add spring1219/moonpacktrace@0.6.2
+
+# 或下载 GitHub v0.6.2 源码自行构建
 git clone --branch v0.6.2 --depth 1 https://github.com/spring1219/moonpacktrace.git
 cd moonpacktrace
 ```
@@ -143,7 +151,7 @@ moonpacktrace check-pack --tree path/to/source-tree --consumer path/to/consumer 
 
 ### GitHub Actions 接入
 
-将[发布门禁工作流](examples/github-action/release-pack-gate.yml)复制到库仓库的 `.github/workflows/`。把 `CONSUMER_FIXTURE` 指向独立下游 MoonBit 模块，并在其中依赖本次打包的同名同版本库。按库支持的后端改 `CONSUMER_TARGETS`，按用例改消费命令。工作流从 [v0.6.2 提交 03482cf](https://github.com/spring1219/moonpacktrace/commit/03482cf5df4b258b121f8f66dd2f29e8cec23c60) 构建工具并校验完整提交号。已复制的旧模板请同步更新构建和验证两个步骤。消费模块要在 `moon.pkg` 中实际导入库并断言关键 API。用忽略规则将下游样例排除在库的发布包之外。
+将[发布门禁工作流](examples/github-action/release-pack-gate.yml)复制到库仓库的 `.github/workflows/`。把 `CONSUMER_FIXTURE` 指向独立下游 MoonBit 模块，并在其中依赖本次打包的同名同版本库。按库支持的后端改 `CONSUMER_TARGETS`，按用例改消费命令。当前主干模板从 [v0.6.2 提交 03482cf](https://github.com/spring1219/moonpacktrace/commit/03482cf5df4b258b121f8f66dd2f29e8cec23c60) 构建工具并校验完整提交号（注意：已打包的 `0.6.2` 分发包内自带模板仍固定于早期提交 `bd92716e`，请优先复制仓库主干最新版本）。已复制的旧模板请同步更新构建和验证两个步骤。消费模块要在 `moon.pkg` 中实际导入库并断言关键 API。用忽略规则将下游样例排除在库的发布包之外。
 
 工作流在仓库外创建新的消费和报告目录，逐项核对请求目标、报告目标、门禁退出码和 `packed.zip` 摘要。非零退出会使检查失败，已生成的报告仍会上传。发布时使用本次通过检查的同一份 ZIP。若另行打包，应再核对实际交付的文件。请仅对可信代码运行工作流。
 
