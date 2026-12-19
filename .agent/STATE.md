@@ -1,17 +1,17 @@
 # 项目状态 STATE — MoonPackTrace
 
-- 2026-12-19。前序公开版本为 **0.6.2**（GitHub 标签 `v0.6.2` 与 Mooncakes `0.6.2`，提交 `03482cf`，48 文件逐字节一致），公开主干 `main` 位于 `a773cd99`，本地终审基线 `1b978c3f`。现执行 T-056 `v0.6.3` 全量整改与两阶段发布准备。
+- 2026-12-19。当前公开已发布版本为 **0.6.3**（GitHub 标签 `v0.6.3` 与 Mooncakes `0.6.3` 均已公开上线，标签提交 `186f98230fd39197f1cd8fd53b81cbbd104779e3`，核心提交 `62aa2edd`，48 个分发文件与标签源码逐字节一致）。前序版本为 `v0.6.2`（`03482cf`）与 `v0.6.1`（`ae6f95c`）。
 - 历史交接见 [docs/05-handoff.md](../docs/05-handoff.md)，任务见 [docs/04-tasks.md](../docs/04-tasks.md)。
 
 ## 当前
 
-- T-054 已完成 `v0.6.2`（`03482cf`）在 GitHub 与 Mooncakes 的公开发布；公开主干 `a773cd99` 补充了 EOCD 注释长度校验、语义版本重放上下文比对与示例模板固定至 `03482cf`。
-- T-055 已完成十二月验收前全量复核与本地集成冻结（`0fb916ce` / 报告修订 `1b978c3f`），三端联合审查确认无本地 P0 阻断。
-- T-056 阶段 1（PR #6）已合入 `main` @ `62aa2eddc2627d1138264cec3ca3c9116c2d0c61`（CI `50481814888` 四项全绿，含双端 `december_paths.py` 77/77、`december_acceptance.py` 9/9、Ubuntu `december_typst.py` 与跨机重放）；现正推进阶段 2 PR，将 `examples/github-action/release-pack-gate.yml` 固定至 `62aa2ed` 并将发布后回执指针明确指向 GitHub Release `v0.6.3` 说明与主干终验补录。
+- T-056 已完成 **`v0.6.3`** 全量整改、两阶段 PR（PR #6 合入 `62aa2edd`，CI `50481814888` / `50482951577`；PR #7 合入 `186f9823`，CI `50483278389` / `50484594917` 均四项全绿）、GitHub Release `v0.6.3` 与 Mooncakes `0.6.3` 同步发布及双平台未登录匿名终验：
+  - GitHub Release 附件 `spring1219-moonpacktrace-0.6.3.zip`（SHA-256 `422ca69f…aff6`）、Mooncakes 公开 ZIP（SHA-256 `5c4c1d29…00e9`）与 `git v0.6.3` 全部 48 个文件路径与字节逐项一致，包内工作流模板固定 `62aa2edd`；
+  - Windows 与 Linux（Ubuntu/WSL2）均在未登录（`Not logged in`）空环境中通过 `moon add spring1219/moonpacktrace@0.6.3` 三后端 `--deny-warn` 断言、`moon install`（`moonpacktrace 0.6.3`）、77 项路径/清单对照、9 项恢复重放、Typst 复验、5 项注册表、48 项分发契约、原包解压重建（78/44/44 + 演示 `20→0`）及模板实跑（`0/20/2`）。完整发布回执已登记于 GitHub Release `v0.6.3` 说明。
 
 ## 下一步
 
-- 阶段 2 PR 跑绿四项 CI 并合入 `main` 后，以该提交同步打标/发布 GitHub Release `v0.6.3` 与 Mooncakes `0.6.3`，再执行双平台未登录匿名终验并在 Release 说明及主干补录最终回执。
+- `v0.6.3` 已完成公开发布与发布后匿名终验，当前无未决阻塞；保留标签 `v0.6.3`（`186f9823`）与双端实发包原样。
 
 ## 边界
 

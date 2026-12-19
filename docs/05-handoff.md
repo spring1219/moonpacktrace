@@ -2,11 +2,12 @@
 
 > 每次收工在**顶部**追加一节。
 
-## 2026-12-19 — T-056，`v0.6.3` 联合审查整改与两阶段发布准备
+## 2026-12-19 — T-056，`v0.6.3` 双端正式发布与发布后匿名终验完成
 
-- **文档口径澄清**：更新 `README.md`、`HACKATHON_PROPOSAL.md`、`docs/moonpacktrace_项目申报书.md`、`docs/acceptance-20261214.md` 与 `examples/cross-target-demo/README.md`，统一升至 `0.6.3` 发布准备口径；明确路径穿越/控制字符/碰撞/规范化改名/逃逸符号链接返回 `15`，非法 `moon.mod` 清单在 `diagnose` 中拒收返回 `2`（`diff` 仅做文件差集不校验清单语义）；明确隔离为 `MOON_HOME` 与临时目录级工作环境隔离（非 OS/容器安全沙箱），跨机重放须携带对应原包、源树与消费树。
+- **文档与版本整改**：完成 `0.6.3` 版本升级、分发包 4 处历史回归测试名清理（48 分发文件零内部代号）、十二月专项验收脚本接入双平台 CI，并在 `README.md`、两份申报稿与 `docs/december-acceptance.md` 澄清退出码（路径安全 `15` vs 非法 `moon.mod` 清单 `diagnose` `2` / `diff` `0`）、工具链 `MOON_HOME`/临时目录隔离边界与跨机重放原材料要求。
+- **两阶段 PR 与公开四项 CI 全绿**：阶段 1 PR #6 合入 `main` @ `62aa2eddc2627d1138264cec3ca3c9116c2d0c61`（PR CI `50481814888`、主干 CI `50482951577` 四项全绿）；阶段 2 PR #7 将 `examples/github-action/release-pack-gate.yml` 固定至 `62aa2edd` 并合入 `main` @ `186f98230fd39197f1cd8fd53b81cbbd104779e3`（PR CI `50483278389`、主干 CI `50484594917` 四项全绿，`src/` 与 `moon.mod` 较 `62aa2edd` 零差异）。
+- **同源双发与发布后未登录匿名终验**：以不可变标签 `v0.6.3`（`186f9823`）同步发布 GitHub Release（`spring1219-moonpacktrace-0.6.3.zip` SHA-256 `422ca69f2e3cdcf6dbddac0482e78a460e3699d3137ef9744b3937cddbe4aff6`）与 Mooncakes `spring1219/moonpacktrace@0.6.3`（公开 ZIP SHA-256 `5c4c1d29f985554f7b03a904dc2023c9f607c46ddc1e0221d5cd369130fb00e9`），三源 48/48 文件路径与字节逐项一致。Windows 与 Linux（Ubuntu/WSL2）未登录（`Not logged in`）空环境均通过 `moon add @0.6.3` 三后端 `--deny-warn`、`moon install @0.6.3`（`moonpacktrace 0.6.3`）、77 项路径/清单对照、9 项场景、Typst 复验、5 项注册表、48 项分发契约、原包解压重建（78/44/44 + 演示 `20→0` + 迁移重放）及模板实跑（`0/20/2`）。完整终验回执已写入 GitHub Release `v0.6.3` 说明；本交接补录仅更新三份非分发交接文件，不改动标签与实发包。
 - **附加压力佐证归档边界**：独立隔离 Windows 环境的收尾压测队列（旧主干对照、`1b978c3f` 5 轮连跑/70 路径/65/540、48 文件分发包 90 组零 panic、公开 `0.6.2` 匿名消费 + 15 真实生态包与 5 纯库三策略）已全部验真完结；因压力驱动未入仓且部分依赖在线包，严格作为外部附加佐证单列，不替代仓库内一键复现测试。
-- **两阶段 PR 推进**：阶段 1 PR #6 已合入 `main` @ `62aa2eddc2627d1138264cec3ca3c9116c2d0c61`（四项公开 CI `50481814888` 全绿）；阶段 2 PR 将 `examples/github-action/release-pack-gate.yml` 固定至 `62aa2ed` 并明确发布后双包摘要与匿名终验回执随 GitHub Release `v0.6.3` 说明及主干终验补录公开，跑绿合入后即同步发布 GitHub `v0.6.3` 与 Mooncakes `0.6.3`。
 
 ## 2026-12-19 — T-055，十二月终验前发行包、模板与申报口径对齐
 
