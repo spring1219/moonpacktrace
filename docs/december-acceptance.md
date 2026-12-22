@@ -2,11 +2,26 @@
 
 2026-12-22 复核 · 以 [12 月 7 日的申报书](https://github.com/spring1219/moonpacktrace/blob/aa229e1/docs/moonpacktrace_项目申报书.md) 和[同期技术说明](https://github.com/spring1219/moonpacktrace/blob/aa229e1/HACKATHON_PROPOSAL.md)为准。当前文档记录工程自验，最终结论由赛事组给出。
 
+## 0.6.5 发布核验
+
+[正式源码](https://github.com/spring1219/moonpacktrace/tree/v0.6.5) · [GitHub 发布说明](https://github.com/spring1219/moonpacktrace/releases/tag/v0.6.5) · [Mooncakes ZIP](https://download.mooncakes.io/user/spring1219/moonpacktrace/0.6.5.zip)
+
+`0.6.4` 通过三轮远端 CI，公开附件与 Mooncakes 模块各 48 个文件，与标签对应源码逐字节相同。Windows 和 Ubuntu WSL 均在空缓存下安装成功。Windows 解压公开附件后，Native 首跑 83/84。复查发现，文件已按预期安装或撤回，但 `.mpt-publish` 有时未能及时清理，后续写入同一目录可能被拦截。
+
+`0.6.5` 仅删除本轮记录的备份并尝试移除空锁目录。Windows 对清理失败最多再试 5 次。锁获取、安装、撤回均只执行一次，持续失败仍然报错。示例模板固定到 [`447ee35e`](https://github.com/spring1219/moonpacktrace/commit/447ee35e2cde521f03e503f42d3ac74b491bc825)，可用 `git diff --exit-code 447ee35e2cde521f03e503f42d3ac74b491bc825 v0.6.5 -- src moon.mod` 核对源码。
+
+在完整检出或解压后的模块根目录执行下列命令。专项用例覆盖持久失败、未知文件保护、锁冲突和连续替换。Windows 发布前已单独执行 20 轮，每轮 16 次失败撤回与成功替换，随后完整 Native 86/86、Wasm GC 和 JS 核心各 46/46 通过。正式包摘要和复验以发布说明为准。
+
+```sh
+moon test src/runner --target native --deny-warn -f "*publication*"
+moon test --target native --deny-warn
+```
+
 **0.6.4 发布核验**　检出 [v0.6.4 标签](https://github.com/spring1219/moonpacktrace/tree/v0.6.4) 运行仓库专项脚本。使用 [GitHub Release](https://github.com/spring1219/moonpacktrace/releases/tag/v0.6.4) 的模块附件和 [Mooncakes 公开包](https://download.mooncakes.io/user/spring1219/moonpacktrace/0.6.4.zip) 核对分发内容。两者均应含 48 个文件，按相对路径和逐文件字节比对。最终提交、远端 CI、公开包摘要和匿名安装结果以 Release 说明为准。
 
 ## 0.6.4 兼容性回归
 
-模板固定 [核心提交 `3bfe7e0a`](https://github.com/spring1219/moonpacktrace/commit/3bfe7e0a1516a72aa90923dcb0f76c027c144b95)，对应 [PR #8](https://github.com/spring1219/moonpacktrace/pull/8) 的[首轮 CI](https://github.com/spring1219/moonpacktrace/actions/runs/51075583847)。执行 `git diff --exit-code 3bfe7e0a1516a72aa90923dcb0f76c027c144b95 v0.6.4 -- src moon.mod` 核对模板与发布源码。在完整仓库根目录执行以下命令。
+0.6.4 的模板固定 [核心提交 `3bfe7e0a`](https://github.com/spring1219/moonpacktrace/commit/3bfe7e0a1516a72aa90923dcb0f76c027c144b95)，对应 [PR #8](https://github.com/spring1219/moonpacktrace/pull/8) 的[首轮 CI](https://github.com/spring1219/moonpacktrace/actions/runs/51075583847)。执行 `git diff --exit-code 3bfe7e0a1516a72aa90923dcb0f76c027c144b95 v0.6.4 -- src moon.mod` 核对模板与发布源码。在完整仓库根目录执行以下命令。
 
 ```sh
 git rev-parse HEAD

@@ -16,8 +16,8 @@ jobs:
   check-pack:
     runs-on: ubuntu-latest
     env:
-      # Pin the audited v0.6.4 core commit (PR #8, CI 51075583847).
-      MOONPACKTRACE_REF: 3bfe7e0a1516a72aa90923dcb0f76c027c144b95
+      # Pin the 0.6.5 release core. The template audit fetches this exact revision.
+      MOONPACKTRACE_REF: 447ee35e2cde521f03e503f42d3ac74b491bc825
       MOON_REGISTRY_API: '1'
       CONSUMER_FIXTURE: examples/release-consumer
       CONSUMER_TARGETS: wasm-gc,native,js

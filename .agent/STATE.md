@@ -4,13 +4,13 @@
 
 ## 当前
 
-- T-058 发布源码 `0.6.4`，基于 T-057 的 `8258f418`。`moon.mod` 和 CLI 版本一致。示例工作流固定到 `3bfe7e0a1516a72aa90923dcb0f76c027c144b95`，对应 [PR #8 核心 CI](https://github.com/spring1219/moonpacktrace/actions/runs/51075583847)。
-- 本地 moonc 1.0.0-rc2 Native 84/84、Wasm GC 和 JS 核心各 46/46、兼容性 10/10、路径与清单 77 项、CLI 34 项。Windows 创建三处符号链接受权限限制，Linux 已覆盖。`0.6.3` 和 `0.6.4-dev.1` 报告中已恢复的双目标复验通过。
-- [v0.6.4 发布说明](https://github.com/spring1219/moonpacktrace/releases/tag/v0.6.4) 记录实际发布提交、远端 CI、两处公开包摘要与匿名安装结果。仅当该页已公开并记录双端复验时，才将本版视为已完成发布复验。
+- T-059，`0.6.5` 发布源码。基线 `v0.6.4`（`e74b266b`），模板固定到 `447ee35e2cde521f03e503f42d3ac74b491bc825`。修复 Windows 反复替换输出后偶发的锁清理错误，保留锁冲突拦截。
+- Windows moonc 1.0.0-rc2 共 320 次回滚与替换，随后 Native 86/86、Wasm GC 和 JS 核心各 46/46 通过。未跟踪申报材料保留原状。
+- T-058 的 [0.6.4 发布回执](https://github.com/spring1219/moonpacktrace/releases/tag/v0.6.4) 含两份 48 文件比对、双平台安装及 Windows 异常复现记录。
 
 ## 下一步与阻塞
 
-- 复核时以 `v0.6.4` 标签和上述公开回执为准，按相对路径与内容比对 48 个文件。旧版本及实测数据保留在交接簿中。已有未跟踪申报材料保持原状。
+- 以 [0.6.5 发布回执](https://github.com/spring1219/moonpacktrace/releases/tag/v0.6.5) 的标签、主干 CI、双端公开包摘要和安装结果为准。发布后应从实发包复跑锁清理专项及完整 Native 测试。
 
 ## 边界
 
