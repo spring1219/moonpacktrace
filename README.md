@@ -6,7 +6,12 @@ MoonPackTrace（仓库：[spring1219/moonpacktrace](https://github.com/spring121
 
 > **安全提醒（重要）**：`check-pack`、`diagnose` 与 `replay` 会在隔离的临时工作目录中执行消费端命令（`--consumer-cmd` 或报告中记录的 `consumer_cmd`）。`check-pack` 还会在临时源树副本中运行 `moon package` 及其构建命令。请使用可信的源树、消费端和报告。对于包含非标准 `moon` 命令或 Shell 操作符的外部报告，`replay` 默认拒绝自动执行，除非调用方在确认可信后显式传入 `--trust-report-cmd`。
 
-## 核心能力（当前源码）
+## 选择版本
+
+- **本地开发版 `0.6.4-dev.1`**　从当前源码构建。这个版本修正了全量回填失败时的抖动识别，支持带构建元数据的版本号、多段模块名，以及未发布消费端省略版本号或使用单段名时的额外依赖。可执行文件应显示 `moonpacktrace 0.6.4-dev.1`。
+- **公开版 `0.6.3`**　以下安装命令和 GitHub Actions 示例固定到已发布的版本。公开版遇到上述兼容性场景可能退出 `2`，全量回填连续失败且错误签名不同时可能返回 `11`。验证这些修复请使用本地构建的可执行文件。
+
+## 核心能力
 
 [GitHub v0.6.3](https://github.com/spring1219/moonpacktrace/releases/tag/v0.6.3) 与 [Mooncakes 0.6.3](https://mooncakes.io/docs/spring1219/moonpacktrace)（对应发布标签 `v0.6.3`）在 `0.6.2`（`03482cf`）的基础上补充了 EOCD 注释长度校验、语义版本重放上下文比对、完整 C0/DEL/C1 控制字符拦截与 POSIX 字面反斜杠/根目录/禁止静默改名路径修复，并将发布门禁工作流模板更新至 `0.6.3` 源码树。旧版 0.6.1 可能放行仅运行部分测试的消费命令，旧版 0.6.2 缺少上述 EOCD、语义版本与路径修复，建议升级至 `0.6.3` 后重新执行完整门禁。
 
@@ -24,7 +29,13 @@ MoonPackTrace（仓库：[spring1219/moonpacktrace](https://github.com/spring121
   - 0.6.3 拒绝 ZIP 中的同名条目、规范化后重名、经 Unicode 17.0 简单大小写折叠后同名的路径、全部 C0/DEL/C1 控制字符和带符号链接属性的条目。为使压缩包能在不同文件系统间搬迁，大小写碰撞在 Linux 上也会被拒绝。路径穿越、绝对路径、POSIX 路径规范化静默改名和源树或消费树中逃逸的符号链接均返回 `15`（`UNSAFE_PATH_REJECTED`）；非法 `moon.mod` 清单（如模块名、版本或依赖格式非法）在 `diagnose` 中明确拒收并返回 `2`（`diff` 仅比较文件差集，不校验清单语义）。
   - 预算耗尽、非确定性抖动或撤回未重现原错均明确返回非零失败状态，**严禁报 `RECOVERED`**。
 
-## 获取 0.6.3
+## 安装与快速试用
+
+先按 [MoonBit 官方下载指南](https://www.moonbitlang.com/download/) 安装工具链，用 `moon version --all` 核对 **moonc 1.0.0-rc1 或更高版本**。本次验证使用 Moon 0.1.20261207 和 moonc 1.0.0-rc2。构建 Native CLI 时 Linux 需要 C 编译器，Windows 请在已配置 MSVC 和 Windows SDK 的 x64 开发者终端运行。JS 和跨目标演示需要 Node.js 22 或更高版本。
+
+首次使用请先运行 `moon update` 更新依赖索引。如果默认方式无法访问索引，可以按下文的构建步骤切换到 API 模式。
+
+### 安装公开版或检出标签
 
 `spring1219/moonpacktrace@0.6.3`（对应 GitHub 标签 `v0.6.3`）同步发布至 Mooncakes 与 GitHub Releases，可直接通过 MoonBit 工具链安装，或拉取源码构建：
 
@@ -33,25 +44,51 @@ MoonPackTrace（仓库：[spring1219/moonpacktrace](https://github.com/spring121
 moon install spring1219/moonpacktrace/cmd/moonpacktrace@0.6.3
 moonpacktrace --version
 
-# 或在下游模块中作为库依赖引入
-moon add spring1219/moonpacktrace@0.6.3
-
 # 或下载 GitHub v0.6.3 源码自行构建
 git clone --branch v0.6.3 --depth 1 https://github.com/spring1219/moonpacktrace.git
 cd moonpacktrace
 ```
 
+安装命令完成后若找不到 `moonpacktrace`，请将安装输出中显示的可执行文件目录加入当前终端的 PATH。
+
+### 作为库使用
+
+在空目录创建 `moon.mod`，写入下面两行。
+
+```toml
+name = "example/consumer"
+version = "0.1.0"
+```
+
+在该目录运行 `moon add spring1219/moonpacktrace@0.6.3`。创建 `moon.pkg`，只在黑盒测试中导入核心包。
+
+```moonbit
+import { "spring1219/moonpacktrace/core" } for "test"
+```
+
+将下面的测试保存为 `paths_test.mbt`。
+
+```moonbit
+test "archive paths" {
+  assert_true(@core.normalize_rel_path("pkg/./lib.mbt") == Ok("pkg/lib.mbt"))
+  assert_true(@core.normalize_rel_path("../outside") is Err(_))
+}
+```
+
+运行 `moon test --target wasm-gc --deny-warn`，预期 1 项通过。此例只调用纯逻辑包，无需构建 CLI。
+
 ## 构建与测试
 
-先按 [MoonBit 安装说明](https://docs.moonbitlang.com/en/latest/tutorial/setup.html) 安装工具链。以下命令从仓库根目录运行，验证环境使用 Moon 0.1.20261207。Linux 需要 C 编译器，Windows 需要 MSVC 和 Windows SDK，运行 JS 和演示需要 Node.js 22 或更新版本。首次构建先更新依赖索引，避免空缓存下找不到 `bobzhang/zip` 或 `moonbitlang/async`。
+以下命令从源码根目录运行。首次构建先更新依赖索引，以便解析 `bobzhang/zip` 和 `moonbitlang/async`。
 
 ```bash
 # Bash。PowerShell 中先执行 $env:MOON_REGISTRY_API = '1'，再执行 moon update
 export MOON_REGISTRY_API=1
 moon update
 
-# 纯逻辑包双后端单测（无需系统 C 编译器也可在 wasm-gc 上运行）
+# 纯逻辑包双后端测试
 moon test src/core --target wasm-gc --deny-warn
+moon test src/core --target js --deny-warn
 
 # 全量 Native 检查、单测与端到端验收测试（含核心和运行器）
 moon check --target native --deny-warn
@@ -59,17 +96,20 @@ moon test --target native --deny-warn
 
 # 构建 Native Release 可执行文件
 moon build src/cmd/moonpacktrace --target native --release --deny-warn
+_build/native/release/build/cmd/moonpacktrace/moonpacktrace.exe --version
 ```
 
 产物位于 `_build/native/release/build/cmd/moonpacktrace/moonpacktrace.exe`（Windows 与 Linux 均可用该路径或通过 `moon run --target native src/cmd/moonpacktrace -- ...` 调用）。
 
-下文的 `moonpacktrace` 指该可执行文件。Linux 可执行 `install -Dm755 _build/native/release/build/cmd/moonpacktrace/moonpacktrace.exe "$HOME/.local/bin/moonpacktrace"`，再将 `$HOME/.local/bin` 加入 PATH 并用 `moonpacktrace --version` 核对。纯编译检查可用 `--consumer-cmd "moon check --target {target}"`。
+下文的 `moonpacktrace` 指该可执行文件。系统中若同时装有公开版，请用构建产物的完整路径运行，避免误用 PATH 中的版本。Linux 可执行 `install -Dm755 _build/native/release/build/cmd/moonpacktrace/moonpacktrace.exe "$HOME/.local/bin/moonpacktrace"`，再将 `$HOME/.local/bin` 加入 PATH 并用 `moonpacktrace --version` 核对。纯编译检查可用 `--consumer-cmd "moon check --target {target}"`。
 
 **消费测试的依赖索引**　若库或下游另有注册表依赖，隔离试验需要文件索引。请在首次运行前执行 `MOON_REGISTRY_API=0 moon update`（PowerShell 中先设置 `$env:MOON_REGISTRY_API = '0'`）。未设置 `MOON_HOME` 时使用用户目录中的 `.moon`。以 `bobzhang/zip@0.1.4` 为例，检查 `$MOON_HOME/registry/index/user/bobzhang/zip.index`，或用 `--upstream-cache` 指向包含该索引的注册表根目录。API 模式下载的 ZIP 不能代替索引。离线运行还需要 `cache/<作者>/<模块>/<版本>.zip`。打包阶段遵循宿主配置。
 
 构建后运行 `node examples/cross-target-demo/demo.mjs`，可验证同一个 ZIP 在三个目标上的消费差异、诊断与发布门禁。示例不需要联网安装依赖。见[跨目标演示](examples/cross-target-demo/README.md)。
 
 固定版本的公开发行包验证可使用[生态对照脚本](https://github.com/spring1219/moonpacktrace/blob/v0.6.3/examples/ecosystem-audit/README.md)。它分别记录原包消费、单文件删件、恢复与搬迁重放，并保留一个编译兼容性负例。
+
+比较三种缩减策略时，可在完整仓库中运行 [benchmark.py](https://github.com/spring1219/moonpacktrace/blob/v0.6.3/examples/strategy-benchmark/benchmark.py)，将已构建的 CLI 路径作为第一个参数。
 
 ## CLI 用法
 
@@ -110,6 +150,7 @@ moonpacktrace diagnose \
 - `--upstream <url|offline>`：传递依赖上游注册表基地址（默认 `https://download.mooncakes.io`，传 `offline` 强制纯离线）。
 - `--upstream-cache <dir>`：本地注册表缓存/索引根目录（默认自动探测 `$MOON_HOME/registry` 或 `~/.moon/registry`）。
 - `--work-dir <dir>`：隔离试验工作根目录（默认系统临时目录，不可写时自动回退至 `<out>/.mpt_work`）。
+- `--keep-work`：在 `diagnose` 和 `check-pack` 结束后保留临时工作目录，方便检查消费副本和构建产物。目录可能包含源码和依赖，排查结束后请自行清理。
 - `--timeout-ms <ms>`：单次试验超时毫秒数（默认 `120000`）。`0.6.2` 及以上版本超时后立即强制终止直接启动的打包或消费进程，清理和报告写入另需时间。自定义脚本请自行管理其派生进程。
 - `--github-annotations`：输出 GitHub Actions 的错误和警告注解，可用于 `diagnose` 与 `check-pack`。默认关闭。命令的退出码和报告仍按既有约定生成。
 
@@ -117,7 +158,7 @@ moonpacktrace diagnose \
 
 #### 试用自适应搜索
 
-在仓库根目录或 0.6.3 分发包解压目录，用已构建的 CLI 诊断演示包。输出目录放在示例源树之外。已发布的 0.6.1 ZIP 缺少两份恢复用的源码文件，请在该版本解压目录改用 `node examples/cross-target-demo/demo.mjs`，脚本会在临时副本补齐输入。
+在仓库根目录或分发包解压目录运行。下面第一行使用源码构建产物。如果已通过 `moon install` 安装 CLI 且未在此目录构建，请把第一行的可执行文件路径替换为 `moonpacktrace`。输出目录放在示例源树之外。
 
 ```bash
 _build/native/release/build/cmd/moonpacktrace/moonpacktrace.exe diagnose \
@@ -194,15 +235,15 @@ moonpacktrace replay --report path/to/report-dir/report.json --repeat 2
 | `20` | `PACK_DEFECT_DIAGNOSED` | 门禁阻止发布，所有失败目标的原包缺陷已通过恢复与撤回验证 |
 | `2` | `ERROR` / `INFRA_ERROR` | 参数或 `moon.mod` 清单非法、报告摘要不符、未信任自定义命令、基础设施故障或目标包未被实际消费 |
 
-## 文档与申报材料
+## 公开版文档与申报材料
 
 申报材料和验收记录在 GitHub 阅读，分发包保留源码、许可证、使用说明、跨目标示例和工作流模板。
 
 - [十二月验收记录](https://github.com/spring1219/moonpacktrace/blob/v0.6.3/docs/december-acceptance.md) · [九项验收与 Mooncakes 发布回执](https://github.com/spring1219/moonpacktrace/blob/v0.6.3/docs/acceptance-20261214.md)
 - [黑客松十二月赛项目申报书（详版）](https://github.com/spring1219/moonpacktrace/blob/v0.6.3/HACKATHON_PROPOSAL.md) · [飞书申报表对应版（8 栏目）](https://github.com/spring1219/moonpacktrace/blob/v0.6.3/docs/moonpacktrace_%E9%A1%B9%E7%9B%AE%E7%94%B3%E6%8A%A5%E4%B9%A6.md)
 - [策略对照与两个额外生态包试验](https://github.com/spring1219/moonpacktrace/blob/v0.6.3/docs/december-validation.md)
-- [完整验收清单](https://github.com/spring1219/moonpacktrace/blob/v0.6.3/checklists/acceptance.md) · [项目踩坑笔记](https://github.com/spring1219/moonpacktrace/blob/v0.6.3/playbooks/troubleshooting.md)
+- [0.6.3 历史验收清单](https://github.com/spring1219/moonpacktrace/blob/v0.6.3/checklists/acceptance.md) · [项目踩坑笔记](https://github.com/spring1219/moonpacktrace/blob/v0.6.3/playbooks/troubleshooting.md)
 
 ## 许可证
 
-本项目采用 [Apache-2.0](LICENSE) 开源许可证。
+本项目采用 [Apache-2.0](LICENSE) 开源许可证。归档路径比较用到 Unicode 17.0 简单大小写折叠数据，来源、摘要及 Unicode License v3 全文见 [path_case.mbt](src/core/path_case.mbt)。

@@ -4,7 +4,7 @@
 - [x] **正常包基线**：原 ZIP 本身通过消费，立即返回 `ORIGINAL_ALREADY_PASSES`（退出码 `10`），0 次搜索探测 —— `runner_wbtest.mbt` `acceptance 2`
 - [x] **全补仍失败**：缺失文件全量回填后仍失败，返回 `FULL_BACKFILL_FAILED`（退出码 `11`），不宣称非漏件根因 —— `runner_wbtest.mbt` `acceptance 3`
 - [x] **同路径漂移不替换**：ZIP 内同路径内容过期时仅在 `content_drifted_paths` 列出，不覆盖原 ZIP 成员 —— `core_wbtest.mbt` + `runner_wbtest.mbt` `acceptance 4`
-- [x] **越界路径拦截**：ZIP 中 `../` 穿越与规范化重名碰撞（`src/x.mbt` vs `src/./x.mbt`）、模块名/版本/HTTP 路径穿越、以及树中真实逃逸符号链接均被安全拒绝（退出码 `15`） —— `core_wbtest.mbt` + `runner_wbtest.mbt` `acceptance 5`
+- [x] **路径与清单拒收**　ZIP 路径穿越、规范化后重名和树中逃逸符号链接返回 `15`。仅清单中的模块名、版本或依赖含非法路径时，`diagnose` 返回 `2`，`diff` 只比较文件、返回 `0`。回环服务对无效请求路径返回 HTTP 404。见 `tests/december_paths.py`、`src/core/core_wbtest.mbt` 和 `src/runner/runner_wbtest.mbt`。
 - [x] **预算耗尽诚实返回**：极小 `--budget 1` 中止时返回 `BUDGET_EXHAUSTED`（退出码 `12`），`recovered_files` 为空，绝不报 `RECOVERED` —— `core_wbtest.mbt` + `runner_wbtest.mbt` `acceptance 6`
 - [x] **非确定性抖动拦截**：同一包多次运行结果不一致时返回 `FLAKY_ORACLE`（退出码 `13`），绝不报 `RECOVERED` —— `runner_wbtest.mbt` `acceptance 7`
 - [x] **撤回校验失败拦截与特征归一化**：撤回至原包后未重现原错返回 `ROLLBACK_CHECK_FAILED`（退出码 `14`）；完整输出哈希覆盖 45+ 行后差异、保留含耗时错误行、自动去除临时路径与 MSVC 并行 `.c` 噪声 —— `core_wbtest.mbt` + `runner_wbtest.mbt` `acceptance 7`
