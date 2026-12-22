@@ -1,16 +1,61 @@
 # MoonPackTrace 十二月验收记录
 
-2026-12-19 · 以 [12 月 7 日的申报书](https://github.com/spring1219/moonpacktrace/blob/aa229e1/docs/moonpacktrace_项目申报书.md) 和[同期技术说明](https://github.com/spring1219/moonpacktrace/blob/aa229e1/HACKATHON_PROPOSAL.md)为准。当前文档记录工程自验，最终结论由赛事组给出。
+2026-12-22 复核 · 以 [12 月 7 日的申报书](https://github.com/spring1219/moonpacktrace/blob/aa229e1/docs/moonpacktrace_项目申报书.md) 和[同期技术说明](https://github.com/spring1219/moonpacktrace/blob/aa229e1/HACKATHON_PROPOSAL.md)为准。当前文档记录工程自验，最终结论由赛事组给出。
 
-**评审版本**　以 [GitHub v0.6.3 标签](https://github.com/spring1219/moonpacktrace/tree/v0.6.3) 的完整源码为准。用 `git rev-parse HEAD` 记录检出提交，和 [Release](https://github.com/spring1219/moonpacktrace/releases/tag/v0.6.3) 及对应提交的 CI 核对。Mooncakes 模块和 Release 的模块附件提供 48 个分发文件，运行下列专项脚本需检出完整仓库。0.6.2、旧主干和发布前候选的实测数据在下文分列。
+**0.6.4 发布核验**　检出 [v0.6.4 标签](https://github.com/spring1219/moonpacktrace/tree/v0.6.4) 运行仓库专项脚本。使用 [GitHub Release](https://github.com/spring1219/moonpacktrace/releases/tag/v0.6.4) 的模块附件和 [Mooncakes 公开包](https://download.mooncakes.io/user/spring1219/moonpacktrace/0.6.4.zip) 核对分发内容。两者均应含 48 个文件，按相对路径和逐文件字节比对。最终提交、远端 CI、公开包摘要和匿名安装结果以 Release 说明为准。
+
+## 0.6.4 兼容性回归
+
+模板固定 [核心提交 `3bfe7e0a`](https://github.com/spring1219/moonpacktrace/commit/3bfe7e0a1516a72aa90923dcb0f76c027c144b95)，对应 [PR #8](https://github.com/spring1219/moonpacktrace/pull/8) 的[首轮 CI](https://github.com/spring1219/moonpacktrace/actions/runs/51075583847)。执行 `git diff --exit-code 3bfe7e0a1516a72aa90923dcb0f76c027c144b95 v0.6.4 -- src moon.mod` 核对模板与发布源码。在完整仓库根目录执行以下命令。
+
+```sh
+git rev-parse HEAD
+moon version --all
+moon build src/cmd/moonpacktrace --target native --release --deny-warn
+cli=_build/native/release/build/cmd/moonpacktrace/moonpacktrace.exe
+"$cli" --version
+python3 -B tests/december_compat.py "$cli"
+```
+
+Windows 的 MSVC 开发者 PowerShell 可把最后三行换为以下命令。
+
+```powershell
+$cli = "_build/native/release/build/cmd/moonpacktrace/moonpacktrace.exe"
+& $cli --version
+python -B tests/december_compat.py $cli
+```
+
+[兼容性回归](../tests/december_compat.py) 在临时目录生成库、未发布的消费端和额外依赖。先用 Moon 直接消费同一份打包结果，再由工具独立安装。两个入口都须返回约定的状态并提供拉包证据。初次构建工具需要下载依赖，脚本中的下游测试使用本地索引和离线包。
+
+| 场景 | 0.6.3 复现 | 0.6.4 验收条件 |
+| --- | --- | --- |
+| 普通版本、预发布版本、含额外依赖的双段消费端 | 直接消费通过，诊断 `10`、门禁 `0` | 三组对照维持原结果 |
+| `0.1.0+build.1`、`audit/math/calc` | 直接消费通过，诊断和门禁均返回 `2` | JS 与 Wasm GC 均拉取并编译目标包，诊断 `10`、门禁 `0` |
+| 下游另有依赖，且省略版本或使用单段模块名 | 直接消费通过，隔离消费误报索引缺失 | 两组均使用提供的索引和缓存，诊断 `10`、门禁 `0` |
+| 全量回填后稳定失败、原包错误签名变化 | 分别返回 `11`、`13` | 两组对照维持原结果 |
+| 同一全量回填包两次失败但错误签名不同 | 两条命令都返回 `11` | 两条命令都返回 `13`，未恢复且门禁不放行 |
+
+### 2026-12-22 发布前的本地集成结果
+
+验收对象为 `ebd1b469`（基线 `b1ca9d89`，版本 `0.6.4-dev.1`）。Windows 在合并前已暂存的同一棵源码树运行全套测试。Linux 独立检出集成提交，确认 `src/`、`moon.mod`、工作流及发布审计脚本与 `f4b6fdb7` 一致，复用了该提交的 Release 构建。两端使用 moonc 1.0.0-rc2。
+
+| 范围 | 观察结果 |
+| --- | --- |
+| 编译与回归 | 两端 Native 84/84，Wasm GC 和 JS 的核心测试各 46/46。新脚本在公开版复现五组偏差，每组影响两个命令。候选两端 10/10。Windows 使用 `MOON_REGISTRY_API=0` 和 CI 使用的 `1` 分别通过，Linux 另用 rc1 工具链配合 Debug 版通过 10/10。 |
+| 包身份 | 两端只导入 `audit/math/calc` 时核验 `audit/math` 返回 2，两者均导入返回 0。Windows 叠加三段模块名、版本含 `+`、未标版本的下游、额外依赖和真实漏件。JS 与 Wasm GC 均恢复 `b.mbt`，原包被门禁拦截（20），重放成功（0）。 |
+| 负例和路径 | 两端均通过 77 项路径及清单对照和 34 项 CLI 回归。Windows 无创建符号链接权限（1314），跳过输出目录、包目录和源文件三项。Linux 在 `tests/release_audit.py` 全部执行并通过。 |
+| 恢复与重放 | Windows 通过 5 种注册表组合、9 行独立场景、三后端演示和固定摘要的 Typst 样本。旧版 Windows 报告在两端分别重放 Wasm GC 与 Native，各重复两次。JS 原本已通过，未作为恢复项重放。 |
+| 分发与示例 | 两端执行 `moon package` 与 `tests/distribution_audit.py`，48 个分发文件路径和字节一致。按 README 取公开 `0.6.3` 运行库例，Windows 与 Linux 三后端各 1/1。Linux 另用空缓存逐字复现，README 17 条外链和 4 条包内链接均有效。 |
+
+上述数据对应发布前的 `0.6.4-dev.1`，未发布该开发版本。下节记录上一正式版的公开证据。
 
 ### 0.6.3 的源码与回执
 
 - [第一阶段 PR #6](https://github.com/spring1219/moonpacktrace/pull/6) 合入 [`62aa2edd`](https://github.com/spring1219/moonpacktrace/commit/62aa2eddc2627d1138264cec3ca3c9116c2d0c61)。[PR 检查](https://github.com/spring1219/moonpacktrace/actions/runs/50481814888) 覆盖 Windows 和 Linux、分发契约及 Windows 报告在 Linux 重放。两端执行路径与清单 77 例、独立恢复场景 9 例，Linux 另下载六个固定摘要的 ZIP 复验 Typst。
-- [工作流模板](../examples/github-action/release-pack-gate.yml) 固定上述核心提交，对应[合入后的 CI](https://github.com/spring1219/moonpacktrace/actions/runs/50482951577)。最终标签还包括模板与文档更新。在含完整历史和标签的仓库中运行 `git diff --exit-code 62aa2eddc2627d1138264cec3ca3c9116c2d0c61 v0.6.3 -- src moon.mod` 检查源码与模块声明。
+- [0.6.3 工作流模板](https://github.com/spring1219/moonpacktrace/blob/v0.6.3/examples/github-action/release-pack-gate.yml) 固定上述核心提交，对应[合入后的 CI](https://github.com/spring1219/moonpacktrace/actions/runs/50482951577)。最终标签还包括模板与文档更新。在含完整历史和标签的仓库中运行 `git diff --exit-code 62aa2eddc2627d1138264cec3ca3c9116c2d0c61 v0.6.3 -- src moon.mod` 检查源码与模块声明。
 - 发布后的 GitHub 和 Mooncakes 包摘要、安装及独立验包结果见 [v0.6.3 Release 说明](https://github.com/spring1219/moonpacktrace/releases/tag/v0.6.3)。比对时按文件路径和内容核对 48 项，两个 ZIP 容器的时间戳、顺序和压缩方式可不同。
 
-## 评审从哪里开始
+## 公开版复现步骤
 
 在完整仓库根目录运行。需要 MoonBit、C 编译器（Windows 用 MSVC 开发者终端）、Node.js 22+ 和 Python 3.10+。以下命令使用 `python3`，Windows 可换成 `python` 或 `py -3`。首次构建按 [README](../README.md) 更新索引。另跑 `tests/registry_audit.py` 时需要文件索引，先执行 `MOON_REGISTRY_API=0 moon update`，PowerShell 可先设置 `$env:MOON_REGISTRY_API = '0'` 再执行 `moon update`。请仅对可信输入运行演示和测试。
 
@@ -24,17 +69,17 @@ python3 tests/december_paths.py _build/native/release/build/cmd/moonpacktrace/mo
 
 演示中要看三件事。故障包让两个后端分别缺失不同文件，JS 原包通过。门禁用退出码 `20` 拒绝故障包，即使工具找到了恢复文件。修复发布源后重打，三后端均通过才返回 `0`。仅凭 `replay` 成功不能签发健康发布包。
 
-## 九项月度核查
+## 九项月度核查（0.6.3 基线）
 
 依据[赛事章程「阶段三」](https://bxup9uklfcb.feishu.cn/wiki/Dx4Bwd6D1i3GfHkajQCcF7SznEd)及[十二月官网](https://moonbitlang.github.io/Hackathon2026/events/2026-12/)。公开版、主干和候选的测试数分开统计，Native 全仓已包含核心测试。
 
 | 要求 | 可核查证据 |
 | --- | --- |
-| 1. MoonBit 主实现 | 本项目的 `src/` 含 27 个 MoonBit 文件。差集、缩减、注册表、安装和重放均在本机 CLI 内执行。Python 与 Node 用于测试和演示。 |
-| 2. 公开开发记录 | [仓库](https://github.com/spring1219/moonpacktrace) 从 `01632b3` 至 `a773cd9` 共 86 个可达提交。可查 [PR 3](https://github.com/spring1219/moonpacktrace/pull/3) 至 [PR 5](https://github.com/spring1219/moonpacktrace/pull/5) 的演进。 |
+| 1. MoonBit 主实现与编译器 | CLI、核心和运行器用 MoonBit 编写。用 `moon version --all` 核对 `moonc` 至少为 `1.0.0-rc1`。公开版另在 rc1 安装并消费，在 rc2 完成 Windows 与 Linux 全量测试。 |
+| 2. 公开开发记录 | [公开仓库](https://github.com/spring1219/moonpacktrace) 的发布提交 `186f9823` 有 111 个可达提交。[主干快照](https://github.com/spring1219/moonpacktrace/commit/b1ca9d89b098f3b0e06266812c745ac35d99f476) 共 112 个，只多一笔交接记录。版本发布过程见上方 PR 6 和 PR 7。 |
 | 3. 声明的功能 | [核心](../src/core)、[执行器](../src/runner)、[命令入口](../src/cmd/moonpacktrace) 分层。下文列出申报场景、验收证据及清单错误与路径拒收的区别。 |
 | 4. 使用说明 | [README](../README.md) 提供构建、四个子命令、依赖索引、退出码与执行边界。独立下载的公开 ZIP 已从源码构建并演示。 |
-| 5. 持续集成 | [工作流](../.github/workflows/ci.yml) 覆盖检查、构建、测试、发行契约和跨平台重放。按检出提交查 [运行记录](https://github.com/spring1219/moonpacktrace/actions/workflows/ci.yml)。[历史四项通过记录](https://github.com/spring1219/moonpacktrace/actions/runs/50333254914) 仅对应 `a773cd99`。 |
+| 5. 持续集成 | [发布提交的四项 CI](https://github.com/spring1219/moonpacktrace/actions/runs/50484594917) 覆盖 Windows、Ubuntu、发行契约和跨平台重放。交接提交 `b1ca9d89` 标记了跳过 CI。[当前工作流](../.github/workflows/ci.yml) 加入兼容性测试。 |
 | 6. 可运行示例 | [三后端示例](../examples/cross-target-demo/demo.mjs) 在公开包和主干均通过，覆盖健康与缺件对照、迁移和重放。 |
 | 7. 核心测试 | 严格检查、三后端、34 项 [CLI 回归](../tests/ds_regression.py)、5 种[索引及缓存组合](../tests/registry_audit.py)、48 文件[分发一致性](../tests/distribution_audit.py)。受限环境的跳过项见下。 |
 | 8. Mooncakes | 对照 [0.6.3 模块](https://mooncakes.io/docs/spring1219/moonpacktrace) 与 [公开 ZIP](https://download.mooncakes.io/user/spring1219/moonpacktrace/0.6.3.zip)。用 `moon add spring1219/moonpacktrace@0.6.3` 验证下游导入，或执行 `moon install spring1219/moonpacktrace/cmd/moonpacktrace@0.6.3` 并核对 `moonpacktrace --version`。 |

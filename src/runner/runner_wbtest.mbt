@@ -2474,3 +2474,126 @@ async test "POSIX tree snapshots preserve root names and reject ambiguous entrie
   assert_false(ambiguous.files.contains("part/name"))
   safe_rmdir(base)
 }
+
+///|
+test "registry request decoding is confined to package separators and build metadata" {
+  for
+    path in [
+      "/user/demo/math%2Fcalc/1.0.0%2Bbuild.1.zip", "/user/demo/math%2fcalc/1.0.0%2bbuild.1.zip",
+      "/user/demo/math/calc/1.0.0+build.1.zip",
+    ] {
+    assert_eq(strip_user_prefix(path), Some("demo/math/calc/1.0.0+build.1.zip"))
+  }
+  for
+    path in [
+      "/user/demo%2Fmath/calc/1.zip", "/user/demo/math%2F..%2Fcalc/1.zip", "/user/demo/math%252Fcalc/1.zip",
+      "/user/demo/math%2F/1.zip", "/user/demo/math/1%2F2.zip", "/user/demo/math/1%252B2.zip",
+      "/user/demo/math%5Ccalc/1.zip",
+    ] {
+    assert_eq(strip_user_prefix(path), None)
+  }
+}
+
+///|
+async test "unversioned local consumer seeds nested dependency indices" {
+  let root = make_test_root("nested-indices-")
+  defer @async.protect_from_cancel(() => safe_rmdir(root))
+  let dir = join_path(root, "index/user/demo/util")
+  @fs.mkdir(dir, recursive=true, allow_exist=true)
+  let text = "{\"name\":\"demo/util/lib\",\"version\":\"0.1.0\",\"deps\":{}}\n"
+  write_text(join_path(dir, "lib.index"), text)
+  let manifest = @core.parse_moon_mod(
+    "name = \"demo/math/calc\"\nversion = \"1.0.0\"",
+  ).unwrap()
+  let files = Map([
+    (
+      "moon.mod",
+      str_to_bytes(
+        "name = \"local\"\nimport { \"demo/math/calc@1.0.0\", \"demo/util/lib@0.1.0\" }",
+      ),
+    ),
+  ])
+  let snapshot = prepare_registry_index(
+    Some(root),
+    files,
+    manifest,
+    "demo",
+    "math/calc",
+  )
+  let output = join_path(root, "trial")
+  seed_transitive_indices(output, snapshot)
+  assert_eq(
+    @fs.read_file(join_path(output, "demo/util/lib.index")).text(),
+    text,
+  )
+}
+
+///|
+async test "compiled evidence for a nested module does not satisfy its parent" {
+  let root = make_test_root("nested-interface-")
+  defer @async.protect_from_cancel(() => safe_rmdir(root))
+  let dir = join_path(root, "_build/js/debug/test")
+  let child = join_path(dir, ".mooncakes/demo/math/calc")
+  @fs.mkdir(child, recursive=true, allow_exist=true)
+  let artifact = join_path(child, "calc.mi")
+  let plan : Json = {
+    "packages": [{ "root": "demo/math/calc", "rel": "", "artifact": artifact }],
+  }
+  write_text(join_path(dir, "all_pkgs.json"), plan.stringify())
+  assert_false(compiled_dependency(root, "js", "test", "demo/math/calc"))
+  write_text(artifact, "compiled")
+  assert_true(compiled_dependency(root, "js", "test", "demo/math/calc"))
+  assert_false(compiled_dependency(root, "js", "test", "demo/math"))
+}
+
+///|
+async test "repeated full backfill failures with different signatures are flaky" {
+  let root = make_test_root("backfill-signature-")
+  defer @async.protect_from_cancel(() => safe_rmdir(root))
+  let (zip_path, tree, consumer) = setup_dual_missing_fixture(
+    root, false, false, false,
+  )
+  // The original always fails to compile. Once restored, emit only the
+  // numeric trial ID so path normalization does not erase the difference.
+  write_text(
+    join_path(consumer, "main.mbt"),
+    (
+      #|extern "js" fn trial() -> Int =
+      #|  #| () => Number(process.env.MOON_HOME.match(/trial_(\d+)/g).pop().slice(6))
+      #|
+      #|fn main {
+      #|  println(@alpha.compute())
+      #|  abort("failure-" + trial().to_string())
+      #|}
+    ),
+  )
+  let cfg : RunConfig = {
+    zip_path,
+    tree_path: tree,
+    consumer_path: consumer,
+    targets: ["js"],
+    consumer_cmd_template: "moon run . --target {target}",
+    budget: 20,
+    repeat: 2,
+    upstream_url: "offline",
+    upstream_cache_dir: None,
+    work_dir: None,
+    out_dir: join_path(root, "out"),
+    timeout_ms: 120000,
+    strict_unsafe_paths: true,
+    keep_work: false,
+    allow_drift_replace: false,
+  }
+  let report = run_diagnose(cfg).unwrap()
+  assert_eq(report.overall_exit_code(), 13)
+  let target = report.targets[0]
+  assert_true(target.recovered_files.is_empty())
+  assert_eq(target.trial_log.length(), 4)
+  let a = target.trial_log[2]
+  let b = target.trial_log[3]
+  assert_eq(a.phase, "full_backfill")
+  assert_eq(b.phase, "full_backfill")
+  assert_eq(a.zip_sha256, b.zip_sha256)
+  assert_eq(a.exit_code, b.exit_code)
+  assert_true(a.signature_preview != b.signature_preview)
+}

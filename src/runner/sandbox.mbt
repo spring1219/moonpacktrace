@@ -255,14 +255,16 @@ async fn seed_transitive_indices(
   snapshot : RegistryIndexSnapshot,
 ) -> Unit {
   for entry in snapshot.dependencies {
-    let owner = join_path(trial_index_user_dir, entry.0)
-    @fs.mkdir(owner, recursive=true, allow_exist=true)
-    @fs.write_file(
-      join_path(owner, entry.1 + ".index"),
-      entry.2,
-      create_mode=CreateOrTruncate,
-      sync=NoSync,
+    let index = join_path(
+      join_path(trial_index_user_dir, entry.0),
+      entry.1 + ".index",
     )
+    @fs.mkdir(
+      @path.Path(index).dirname().to_string(),
+      recursive=true,
+      allow_exist=true,
+    )
+    @fs.write_file(index, entry.2, create_mode=CreateOrTruncate, sync=NoSync)
   }
 }
 
@@ -273,8 +275,8 @@ fn read_consumer_imports(consumer_files : Map[String, Bytes]) -> Array[String] {
     None => consumer_files.get("moon.mod.json")
   }
   guard manifest is Some(bytes) else { return [] }
-  match @core.parse_moon_mod(@utf8.decode_lossy(bytes[:])) {
-    Ok(m) => m.imports.map(pair => pair.0)
+  match @core.parse_consumer_imports(@utf8.decode_lossy(bytes[:])) {
+    Ok(names) => names
     Err(_) => []
   }
 }
@@ -416,29 +418,37 @@ async fn compiled_dependency(
   }
   let build = join_path(consumer, "_build/" + target)
   for profile in ["debug", "release"] {
-    let root = join_path(
-      build,
-      profile + "/" + mode + "/.mooncakes/" + module_name,
-    )
-    let mut found = false
-    @fs.walk(
-      root,
-      (dir, files) => {
-        for file in files {
-          if file.has_suffix(".mi") &&
-            @fs.kind(join_path(dir, file), follow_symlink=false)
-            is @fs.FileKind::Regular {
-            found = true
-            break
-          }
-        }
-      },
-      max_concurrency=1,
+    let dir = join_path(build, profile + "/" + mode)
+    let root = join_path(dir, ".mooncakes/" + module_name)
+    // A nested module can share the directory prefix with its parent.
+    // Bind each materialized interface to its exact module in Moon's build plan.
+    let plan = @json.parse(
+      @fs.read_file(join_path(dir, "all_pkgs.json")).text(),
     ) catch {
       _ => continue
     }
-    if found {
-      return true
+    guard plan is Object(obj) && obj.get("packages") is Some(Array(packages)) else {
+      continue
+    }
+    for entry in packages {
+      guard entry is Object(item) &&
+        item.get("root") is Some(String(name)) &&
+        name == module_name &&
+        item.get("artifact") is Some(String(file)) &&
+        file.has_suffix(".mi") else {
+        continue
+      }
+      let exists = (@fs.kind(file, follow_symlink=false)
+      is @fs.FileKind::Regular) catch {
+        _ => false
+      }
+      if exists &&
+        @core.is_safe_tree_target(
+          strip_win_extended_prefix(root),
+          strip_win_extended_prefix(file),
+        ) {
+        return true
+      }
     }
   }
   false
@@ -502,8 +512,15 @@ async fn run_isolated_trial(
     join_path(join_path(trial_moon_home, "registry"), "index"),
     "user",
   )
-  let target_owner_dir = join_path(trial_index_user, owner)
-  @fs.mkdir(target_owner_dir, recursive=true, allow_exist=true) catch {
+  let target_idx_path = join_path(
+    join_path(trial_index_user, owner),
+    pkg + ".index",
+  )
+  @fs.mkdir(
+    @path.Path(target_idx_path).dirname().to_string(),
+    recursive=true,
+    allow_exist=true,
+  ) catch {
     e =>
       return {
         exit_code: 2,
@@ -522,7 +539,6 @@ async fn run_isolated_trial(
     manifest,
     trial_zip_sha256,
   )
-  let target_idx_path = join_path(target_owner_dir, pkg + ".index")
   try {
     seed_transitive_indices(trial_index_user, index_snapshot)
     @fs.write_file(

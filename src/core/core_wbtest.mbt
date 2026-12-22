@@ -1318,3 +1318,42 @@ test "portable paths reject C0, DEL and C1 while preserving printable names" {
     assert_eq(normalize_rel_path(name), Ok(name))
   }
 }
+
+///|
+test "nested registry names preserve owner and validate every segment" {
+  assert_eq(
+    split_module_name("demo/math/ops/calc"),
+    Ok(("demo", "math/ops/calc")),
+  )
+  assert_eq(
+    validate_registry_zip_rel_path("demo/math/ops/calc/1.0.0+local.1.zip"),
+    Ok(("demo", "math/ops/calc", "1.0.0+local.1")),
+  )
+  for
+    name in [
+      "demo", "/demo/math", "demo//calc", "demo/math/", "demo/math/../calc", "demo/math/./calc",
+      "demo/math/.hidden", "demo/math/a b", "demo/math/%2F",
+    ] {
+    assert_true(split_module_name(name) is Err(_))
+    assert_true(validate_registry_zip_rel_path(name + "/1.0.0.zip") is Err(_))
+  }
+}
+
+///|
+test "local client imports do not relax the published module contract" {
+  for
+    text in [
+      "name = \"local\"\nimport { \"demo/math/calc@1.0.0+build.1\" }", "name = \"demo/local\"\nimport { \"demo/math/calc@1.0.0+build.1\" }",
+      "{\"name\":\"local\",\"version\":\"1.0.0\",\"deps\":{\"demo/math/calc\":\"1.0.0+build.1\"}}",
+      "{\"name\":\"demo/local\",\"deps\":{\"demo/math/calc\":\"1.0.0+build.1\"}}",
+    ] {
+    assert_eq(parse_consumer_imports(text), Ok(["demo/math/calc"]))
+    assert_true(parse_moon_mod(text) is Err(_))
+  }
+  assert_true(
+    parse_consumer_imports(
+      "name = \"local\"\nimport { \"demo/../calc@1.0.0\" }",
+    )
+    is Err(_),
+  )
+}
