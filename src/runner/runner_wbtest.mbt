@@ -2545,3 +2545,55 @@ async test "compiled evidence for a nested module does not satisfy its parent" {
   assert_true(compiled_dependency(root, "js", "test", "demo/math/calc"))
   assert_false(compiled_dependency(root, "js", "test", "demo/math"))
 }
+
+///|
+async test "repeated full backfill failures with different signatures are flaky" {
+  let root = make_test_root("backfill-signature-")
+  defer @async.protect_from_cancel(() => safe_rmdir(root))
+  let (zip_path, tree, consumer) = setup_dual_missing_fixture(
+    root, false, false, false,
+  )
+  // The original always fails to compile. Once restored, emit only the
+  // numeric trial ID so path normalization does not erase the difference.
+  write_text(
+    join_path(consumer, "main.mbt"),
+    (
+      #|extern "js" fn trial() -> Int =
+      #|  #| () => Number(process.env.MOON_HOME.match(/trial_(\d+)/g).pop().slice(6))
+      #|
+      #|fn main {
+      #|  println(@alpha.compute())
+      #|  abort("failure-" + trial().to_string())
+      #|}
+    ),
+  )
+  let cfg : RunConfig = {
+    zip_path,
+    tree_path: tree,
+    consumer_path: consumer,
+    targets: ["js"],
+    consumer_cmd_template: "moon run . --target {target}",
+    budget: 20,
+    repeat: 2,
+    upstream_url: "offline",
+    upstream_cache_dir: None,
+    work_dir: None,
+    out_dir: join_path(root, "out"),
+    timeout_ms: 120000,
+    strict_unsafe_paths: true,
+    keep_work: false,
+    allow_drift_replace: false,
+  }
+  let report = run_diagnose(cfg).unwrap()
+  assert_eq(report.overall_exit_code(), 13)
+  let target = report.targets[0]
+  assert_true(target.recovered_files.is_empty())
+  assert_eq(target.trial_log.length(), 4)
+  let a = target.trial_log[2]
+  let b = target.trial_log[3]
+  assert_eq(a.phase, "full_backfill")
+  assert_eq(b.phase, "full_backfill")
+  assert_eq(a.zip_sha256, b.zip_sha256)
+  assert_eq(a.exit_code, b.exit_code)
+  assert_true(a.signature_preview != b.signature_preview)
+}

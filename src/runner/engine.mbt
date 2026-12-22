@@ -337,7 +337,8 @@ async fn diagnose_single_target(
       )
   }
   let mut full_pass_count = 0
-  let mut full_fail_count = 0
+  let mut full_failure : (Int32, String)? = None
+  let mut inconsistent_failure = false
   for _r = 0; _r < repeat; _r = _r + 1 {
     next_trial_id.val = next_trial_id.val + 1
     cold_installs = cold_installs + 1
@@ -376,13 +377,29 @@ async fn diagnose_single_target(
     if res.passed {
       full_pass_count = full_pass_count + 1
     } else {
-      full_fail_count = full_fail_count + 1
+      match full_failure {
+        None => full_failure = Some((res.exit_code, res.signature))
+        Some((code, signature)) =>
+          if !@core.rollback_matches(
+              code,
+              signature,
+              res.exit_code,
+              res.signature,
+            ) {
+            inconsistent_failure = true
+            break
+          }
+      }
     }
   }
-  if full_pass_count > 0 && full_fail_count > 0 {
+  if inconsistent_failure || (full_pass_count > 0 && full_failure is Some(_)) {
     return make_report(
       @core.TargetStatus::FlakyOracle,
-      "full backfill returned mixed pass/fail results across repeated runs",
+      if inconsistent_failure {
+        "full backfill produced inconsistent failure signatures across repeated runs"
+      } else {
+        "full backfill returned mixed pass/fail results across repeated runs"
+      },
       [],
       [],
       [],
