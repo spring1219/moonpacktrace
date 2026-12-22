@@ -1,5 +1,9 @@
 ﻿# MoonPackTrace 九项验收审查
 
+## 0.6.5 发布复验入口（2026-12-22）
+
+Windows 报告锁清理、回滚和连续替换的复验命令见[十二月验收记录](december-acceptance.md)。实际安装结果、包摘要与对应提交见 [v0.6.5 发布说明](https://github.com/spring1219/moonpacktrace/releases/tag/v0.6.5)。
+
 ## 0.6.4 发布复验入口（2026-12-22）
 
 [十二月验收记录](december-acceptance.md) 列出兼容性场景与复现命令。[发布说明](https://github.com/spring1219/moonpacktrace/releases/tag/v0.6.4) 记录本版 CI、包摘要和匿名安装复验。以下各节保留原版本及实测结果。

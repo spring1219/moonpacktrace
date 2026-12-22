@@ -2597,3 +2597,69 @@ async test "repeated full backfill failures with different signatures are flaky"
   assert_eq(a.exit_code, b.exit_code)
   assert_true(a.signature_preview != b.signature_preview)
 }
+
+///|
+async test "publication cleanup releases only an empty lock and bounds Windows retries" {
+  let root = make_test_root("cleanup-retry")
+  defer @async.protect_from_cancel(() => safe_rmdir(root))
+  let lock = join_path(root, ".mpt-publish")
+  @fs.mkdir(lock)
+  let marker = join_path(lock, "pending")
+  write_text(marker, "keep")
+  let attempts : Array[Unit] = []
+  let failed = try {
+    retry_publication_cleanup(() => {
+      attempts.push(())
+      @fs.rmdir(lock)
+    })
+    false
+  } catch {
+    _ => true
+  }
+  assert_true(failed)
+  assert_eq(attempts.length(), if @async.platform is Windows { 6 } else { 1 })
+  assert_eq(@fs.read_file(marker).text(), "keep")
+  let retries : Array[Unit] = []
+  retry_publication_cleanup(() => {
+    retries.push(())
+    // Make the first Windows attempt see a pending entry without a timing race.
+    if !(@async.platform is Windows) || retries.length() == 2 {
+      @fs.remove(marker)
+    }
+    @fs.rmdir(lock)
+  })
+  assert_eq(retries.length(), if @async.platform is Windows { 2 } else { 1 })
+  assert_false(@fs.exists(lock))
+}
+
+///|
+async test "publication releases the lock after every rollback and replacement" {
+  let root = make_test_root("publish-cycle")
+  defer @async.protect_from_cancel(() => safe_rmdir(root))
+  let stage = fresh_work_root(root, "stage-")
+  let lock = join_path(root, ".mpt-publish")
+  let files = ["packed.zip", "report.md", "report.json"]
+  for file in files {
+    write_text(join_path(root, file), file + "0")
+  }
+  for i = 0; i < 16; i = i + 1 {
+    let next = (i + 1).to_string()
+    write_text(join_path(stage, "packed.zip"), "packed.zip" + next)
+    assert_true(publish_files(stage, root, files) is Err(_))
+    assert_false(@fs.exists(lock))
+    for file in files {
+      assert_eq(
+        @fs.read_file(join_path(root, file)).text(),
+        file + i.to_string(),
+      )
+    }
+    for file in ["report.md", "report.json"] {
+      write_text(join_path(stage, file), file + next)
+    }
+    assert_eq(publish_files(stage, root, files), Ok(()))
+    assert_false(@fs.exists(lock))
+    for file in files {
+      assert_eq(@fs.read_file(join_path(root, file)).text(), file + next)
+    }
+  }
+}

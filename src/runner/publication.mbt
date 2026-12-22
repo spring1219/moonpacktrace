@@ -36,6 +36,25 @@ async fn check_diagnosis_outputs(out_dir : String, zip_path : String) -> Unit {
 }
 
 ///|
+// Windows can briefly retain a directory entry after a successful rename or
+// unlink. Retry only cleanup operations on entries we own, never acquisition,
+// installation or rollback. A persistent error must still reach the caller.
+async fn retry_publication_cleanup(op : async () -> Unit) -> Unit {
+  for attempt = 0; ; attempt = attempt + 1 {
+    op() catch {
+      e => {
+        if !(@async.platform is Windows) || attempt >= 5 {
+          raise e
+        }
+        @async.sleep(10 * (attempt + 1))
+        continue
+      }
+    }
+    return
+  }
+}
+
+///|
 async fn publish_files(
   stage : String,
   out_dir : String,
@@ -93,7 +112,7 @@ async fn publish_files(
             lock,
           )
       }
-      @fs.rmdir(lock) catch {
+      retry_publication_cleanup(() => @fs.rmdir(lock)) catch {
         e =>
           return Err(
             "publication failed: " +
@@ -107,7 +126,14 @@ async fn publish_files(
       return Err("publication failed: " + publish_error.to_string())
     }
   }
-  @fs.rmdir(lock, recursive=true) catch {
+  // Drop only our recorded backups. Never recursively remove an unknown
+  // entry that appeared in the shared lock directory.
+  try {
+    for file in backups {
+      retry_publication_cleanup(() => @fs.remove(join_path(lock, file)))
+    }
+    retry_publication_cleanup(() => @fs.rmdir(lock))
+  } catch {
     e =>
       return Err(
         "outputs published, but could not remove " + lock + ": " + e.to_string(),

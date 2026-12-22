@@ -2,6 +2,12 @@
 
 > 每次收工在**顶部**追加一节。
 
+## 2026-12-22 — T-059，`0.6.5` 输出锁修复
+
+- **复现**　`v0.6.4`（`e74b266b`）已公开发布并验证两处 ZIP 及 Windows 和 Ubuntu WSL 的匿名安装。Windows 从公开附件跑 Native，首次 83/84。输出已更新但锁目录删除失败。专项重复测试另复现撤回后无法再次获取锁。记录见 [0.6.4 发布说明](https://github.com/spring1219/moonpacktrace/releases/tag/v0.6.4)。
+- **修复**　`447ee35e` 只清理自己记录的备份，非递归释放锁。Windows 对暂时性清理失败作有限重试。新增测试覆盖陌生文件保留、持续失败上报、撤回和覆盖。20 轮 320 次循环及 Native 86/86、双后端核心各 46/46 通过。
+- **交付**　[0.6.5 发布说明](https://github.com/spring1219/moonpacktrace/releases/tag/v0.6.5) 记录正式版的远端检查、双端 ZIP、空缓存安装及公开附件重测。历史 `0.6.4` 标签和附件保留原样。
+
 ## 2026-12-22 — T-058，`0.6.4` 正式发布源码和验收入口
 
 - **版本**　[PR #8](https://github.com/spring1219/moonpacktrace/pull/8) 在 `8258f418` 基础上统一版本号。模板使用 [核心提交 `3bfe7e0a`](https://github.com/spring1219/moonpacktrace/commit/3bfe7e0a1516a72aa90923dcb0f76c027c144b95)，与标签的 `src/` 和 `moon.mod` 应逐字节相同。README 和申报文档更新安装入口，保留前序历史。
