@@ -2474,3 +2474,74 @@ async test "POSIX tree snapshots preserve root names and reject ambiguous entrie
   assert_false(ambiguous.files.contains("part/name"))
   safe_rmdir(base)
 }
+
+///|
+test "registry request decoding is confined to package separators and build metadata" {
+  for
+    path in [
+      "/user/demo/math%2Fcalc/1.0.0%2Bbuild.1.zip", "/user/demo/math%2fcalc/1.0.0%2bbuild.1.zip",
+      "/user/demo/math/calc/1.0.0+build.1.zip",
+    ] {
+    assert_eq(strip_user_prefix(path), Some("demo/math/calc/1.0.0+build.1.zip"))
+  }
+  for
+    path in [
+      "/user/demo%2Fmath/calc/1.zip", "/user/demo/math%2F..%2Fcalc/1.zip", "/user/demo/math%252Fcalc/1.zip",
+      "/user/demo/math%2F/1.zip", "/user/demo/math/1%2F2.zip", "/user/demo/math/1%252B2.zip",
+      "/user/demo/math%5Ccalc/1.zip",
+    ] {
+    assert_eq(strip_user_prefix(path), None)
+  }
+}
+
+///|
+async test "unversioned local consumer seeds nested dependency indices" {
+  let root = make_test_root("nested-indices-")
+  defer @async.protect_from_cancel(() => safe_rmdir(root))
+  let dir = join_path(root, "index/user/demo/util")
+  @fs.mkdir(dir, recursive=true, allow_exist=true)
+  let text = "{\"name\":\"demo/util/lib\",\"version\":\"0.1.0\",\"deps\":{}}\n"
+  write_text(join_path(dir, "lib.index"), text)
+  let manifest = @core.parse_moon_mod(
+    "name = \"demo/math/calc\"\nversion = \"1.0.0\"",
+  ).unwrap()
+  let files = Map([
+    (
+      "moon.mod",
+      str_to_bytes(
+        "name = \"local\"\nimport { \"demo/math/calc@1.0.0\", \"demo/util/lib@0.1.0\" }",
+      ),
+    ),
+  ])
+  let snapshot = prepare_registry_index(
+    Some(root),
+    files,
+    manifest,
+    "demo",
+    "math/calc",
+  )
+  let output = join_path(root, "trial")
+  seed_transitive_indices(output, snapshot)
+  assert_eq(
+    @fs.read_file(join_path(output, "demo/util/lib.index")).text(),
+    text,
+  )
+}
+
+///|
+async test "compiled evidence for a nested module does not satisfy its parent" {
+  let root = make_test_root("nested-interface-")
+  defer @async.protect_from_cancel(() => safe_rmdir(root))
+  let dir = join_path(root, "_build/js/debug/test")
+  let child = join_path(dir, ".mooncakes/demo/math/calc")
+  @fs.mkdir(child, recursive=true, allow_exist=true)
+  let artifact = join_path(child, "calc.mi")
+  let plan : Json = {
+    "packages": [{ "root": "demo/math/calc", "rel": "", "artifact": artifact }],
+  }
+  write_text(join_path(dir, "all_pkgs.json"), plan.stringify())
+  assert_false(compiled_dependency(root, "js", "test", "demo/math/calc"))
+  write_text(artifact, "compiled")
+  assert_true(compiled_dependency(root, "js", "test", "demo/math/calc"))
+  assert_false(compiled_dependency(root, "js", "test", "demo/math"))
+}

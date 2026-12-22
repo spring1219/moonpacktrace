@@ -67,12 +67,23 @@ fn strip_user_prefix(path : String) -> String? {
   if !path.has_prefix("/user/") || !path.has_suffix(".zip") {
     return None
   }
-  let chars = path.to_array()
-  let sb = StringBuilder()
-  for i = 6; i < chars.length(); i = i + 1 {
-    sb.write_char(chars[i])
+  // Moon encodes the package (including any inner slashes) and the
+  // version separately. Decode only these two escapes, once, before validation.
+  let raw = path[6:].to_owned()
+  guard raw.find("/") is Some(first) &&
+    raw.rev_find("/") is Some(last) &&
+    first < last else {
+    return None
   }
-  let rel = sb.to_string()
+  let pkg = raw[first + 1:last]
+    .to_owned()
+    .replace_all(old="%2F", new="/")
+    .replace_all(old="%2f", new="/")
+  let file = raw[last + 1:]
+    .to_owned()
+    .replace_all(old="%2B", new="+")
+    .replace_all(old="%2b", new="+")
+  let rel = raw[:first].to_owned() + "/" + pkg + "/" + file
   match @core.validate_registry_zip_rel_path(rel) {
     Ok((owner, pkg, ver)) => Some(owner + "/" + pkg + "/" + ver + ".zip")
     Err(_) => None
@@ -187,29 +198,29 @@ pub async fn handle_registry_request(
     send_not_found(conn)
     return
   }
-  if clean_path == state.target_url_path {
+  guard strip_user_prefix(clean_path) is Some(rel_zip) else {
+    send_not_found(conn)
+    return
+  }
+  if "/user/" + rel_zip == state.target_url_path {
     state.target_zip_fetches = state.target_zip_fetches + 1
     state.last_served_sha256 = state.active_zip_sha256
     send_zip_response(conn, state.active_zip_bytes)
     return
   }
-  match strip_user_prefix(clean_path) {
-    Some(rel_zip) =>
-      match fetch_upstream_zip(state, clean_path, rel_zip) {
-        Some(bytes) => send_zip_response(conn, bytes)
-        None => {
-          if state.upstream_error.is_empty() {
-            let reason = if state.upstream_base.is_empty() ||
-              state.upstream_base == "offline" {
-              "offline registry cache miss for "
-            } else {
-              "failed to fetch upstream dependency "
-            }
-            state.upstream_error = reason + rel_zip
-          }
-          send_not_found(conn)
+  match fetch_upstream_zip(state, clean_path, rel_zip) {
+    Some(bytes) => send_zip_response(conn, bytes)
+    None => {
+      if state.upstream_error.is_empty() {
+        let reason = if state.upstream_base.is_empty() ||
+          state.upstream_base == "offline" {
+          "offline registry cache miss for "
+        } else {
+          "failed to fetch upstream dependency "
         }
+        state.upstream_error = reason + rel_zip
       }
-    None => send_not_found(conn)
+      send_not_found(conn)
+    }
   }
 }
