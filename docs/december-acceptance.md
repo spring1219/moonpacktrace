@@ -2,11 +2,11 @@
 
 2026-12-22 复核 · 以 [12 月 7 日的申报书](https://github.com/spring1219/moonpacktrace/blob/aa229e1/docs/moonpacktrace_项目申报书.md) 和[同期技术说明](https://github.com/spring1219/moonpacktrace/blob/aa229e1/HACKATHON_PROPOSAL.md)为准。当前文档记录工程自验，最终结论由赛事组给出。
 
-**公开版**　以 [GitHub v0.6.3 标签](https://github.com/spring1219/moonpacktrace/tree/v0.6.3) 的完整源码为准。用 `git rev-parse HEAD` 记录检出提交，和 [Release](https://github.com/spring1219/moonpacktrace/releases/tag/v0.6.3) 及对应提交的 CI 核对。Mooncakes 模块和 Release 的模块附件提供 48 个分发文件，运行下列专项脚本需检出完整仓库。0.6.2、旧主干和发布前候选的实测数据在下文分列。
+**0.6.4 发布核验**　检出 [v0.6.4 标签](https://github.com/spring1219/moonpacktrace/tree/v0.6.4) 运行仓库专项脚本。使用 [GitHub Release](https://github.com/spring1219/moonpacktrace/releases/tag/v0.6.4) 的模块附件和 [Mooncakes 公开包](https://download.mooncakes.io/user/spring1219/moonpacktrace/0.6.4.zip) 核对分发内容。两者均应含 48 个文件，按相对路径和逐文件字节比对。最终提交、远端 CI、公开包摘要和匿名安装结果以 Release 说明为准。
 
-## 开发版回归与公开版的区别
+## 0.6.4 兼容性回归
 
-当前分支的修复版本为 `0.6.4-dev.1`。下列公开 CI、安装命令和发行包摘要属于 `0.6.3`。验证本次变更时，请保留当前检出，在仓库根目录执行下面的命令。公开标签不含新增的测试脚本。
+模板固定 [核心提交 `3bfe7e0a`](https://github.com/spring1219/moonpacktrace/commit/3bfe7e0a1516a72aa90923dcb0f76c027c144b95)，对应 [PR #8](https://github.com/spring1219/moonpacktrace/pull/8) 的[首轮 CI](https://github.com/spring1219/moonpacktrace/actions/runs/51075583847)。执行 `git diff --exit-code 3bfe7e0a1516a72aa90923dcb0f76c027c144b95 v0.6.4 -- src moon.mod` 核对模板与发布源码。在完整仓库根目录执行以下命令。
 
 ```sh
 git rev-parse HEAD
@@ -27,7 +27,7 @@ python -B tests/december_compat.py $cli
 
 [兼容性回归](../tests/december_compat.py) 在临时目录生成库、未发布的消费端和额外依赖。先用 Moon 直接消费同一份打包结果，再由工具独立安装。两个入口都须返回约定的状态并提供拉包证据。初次构建工具需要下载依赖，脚本中的下游测试使用本地索引和离线包。
 
-| 场景 | 公开版复现 | 修复验收条件 |
+| 场景 | 0.6.3 复现 | 0.6.4 验收条件 |
 | --- | --- | --- |
 | 普通版本、预发布版本、含额外依赖的双段消费端 | 直接消费通过，诊断 `10`、门禁 `0` | 三组对照维持原结果 |
 | `0.1.0+build.1`、`audit/math/calc` | 直接消费通过，诊断和门禁均返回 `2` | JS 与 Wasm GC 均拉取并编译目标包，诊断 `10`、门禁 `0` |
@@ -35,7 +35,7 @@ python -B tests/december_compat.py $cli
 | 全量回填后稳定失败、原包错误签名变化 | 分别返回 `11`、`13` | 两组对照维持原结果 |
 | 同一全量回填包两次失败但错误签名不同 | 两条命令都返回 `11` | 两条命令都返回 `13`，未恢复且门禁不放行 |
 
-### 2026-12-22 本地集成结果
+### 2026-12-22 发布前的本地集成结果
 
 验收对象为 `ebd1b469`（基线 `b1ca9d89`，版本 `0.6.4-dev.1`）。Windows 在合并前已暂存的同一棵源码树运行全套测试。Linux 独立检出集成提交，确认 `src/`、`moon.mod`、工作流及发布审计脚本与 `f4b6fdb7` 一致，复用了该提交的 Release 构建。两端使用 moonc 1.0.0-rc2。
 
@@ -47,12 +47,12 @@ python -B tests/december_compat.py $cli
 | 恢复与重放 | Windows 通过 5 种注册表组合、9 行独立场景、三后端演示和固定摘要的 Typst 样本。旧版 Windows 报告在两端分别重放 Wasm GC 与 Native，各重复两次。JS 原本已通过，未作为恢复项重放。 |
 | 分发与示例 | 两端执行 `moon package` 与 `tests/distribution_audit.py`，48 个分发文件路径和字节一致。按 README 取公开 `0.6.3` 运行库例，Windows 与 Linux 三后端各 1/1。Linux 另用空缓存逐字复现，README 17 条外链和 4 条包内链接均有效。 |
 
-本次未推送、打标签或发布开发版。下列 GitHub 检查只对应公开版。示例工作流继续固定在公开可取的 `62aa2edd`。若发布新版本，需先让修复提交在远端可取并通过 CI，再更新示例固定值、复验分发包和公开安装。
+上述数据对应发布前的 `0.6.4-dev.1`，未发布该开发版本。下节记录上一正式版的公开证据。
 
 ### 0.6.3 的源码与回执
 
 - [第一阶段 PR #6](https://github.com/spring1219/moonpacktrace/pull/6) 合入 [`62aa2edd`](https://github.com/spring1219/moonpacktrace/commit/62aa2eddc2627d1138264cec3ca3c9116c2d0c61)。[PR 检查](https://github.com/spring1219/moonpacktrace/actions/runs/50481814888) 覆盖 Windows 和 Linux、分发契约及 Windows 报告在 Linux 重放。两端执行路径与清单 77 例、独立恢复场景 9 例，Linux 另下载六个固定摘要的 ZIP 复验 Typst。
-- [工作流模板](../examples/github-action/release-pack-gate.yml) 固定上述核心提交，对应[合入后的 CI](https://github.com/spring1219/moonpacktrace/actions/runs/50482951577)。最终标签还包括模板与文档更新。在含完整历史和标签的仓库中运行 `git diff --exit-code 62aa2eddc2627d1138264cec3ca3c9116c2d0c61 v0.6.3 -- src moon.mod` 检查源码与模块声明。
+- [0.6.3 工作流模板](https://github.com/spring1219/moonpacktrace/blob/v0.6.3/examples/github-action/release-pack-gate.yml) 固定上述核心提交，对应[合入后的 CI](https://github.com/spring1219/moonpacktrace/actions/runs/50482951577)。最终标签还包括模板与文档更新。在含完整历史和标签的仓库中运行 `git diff --exit-code 62aa2eddc2627d1138264cec3ca3c9116c2d0c61 v0.6.3 -- src moon.mod` 检查源码与模块声明。
 - 发布后的 GitHub 和 Mooncakes 包摘要、安装及独立验包结果见 [v0.6.3 Release 说明](https://github.com/spring1219/moonpacktrace/releases/tag/v0.6.3)。比对时按文件路径和内容核对 48 项，两个 ZIP 容器的时间戳、顺序和压缩方式可不同。
 
 ## 公开版复现步骤
@@ -69,7 +69,7 @@ python3 tests/december_paths.py _build/native/release/build/cmd/moonpacktrace/mo
 
 演示中要看三件事。故障包让两个后端分别缺失不同文件，JS 原包通过。门禁用退出码 `20` 拒绝故障包，即使工具找到了恢复文件。修复发布源后重打，三后端均通过才返回 `0`。仅凭 `replay` 成功不能签发健康发布包。
 
-## 九项月度核查
+## 九项月度核查（0.6.3 基线）
 
 依据[赛事章程「阶段三」](https://bxup9uklfcb.feishu.cn/wiki/Dx4Bwd6D1i3GfHkajQCcF7SznEd)及[十二月官网](https://moonbitlang.github.io/Hackathon2026/events/2026-12/)。公开版、主干和候选的测试数分开统计，Native 全仓已包含核心测试。
 

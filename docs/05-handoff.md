@@ -2,6 +2,12 @@
 
 > 每次收工在**顶部**追加一节。
 
+## 2026-12-22 — T-058，`0.6.4` 正式发布源码和验收入口
+
+- **版本**　[PR #8](https://github.com/spring1219/moonpacktrace/pull/8) 在 `8258f418` 基础上统一版本号。模板使用 [核心提交 `3bfe7e0a`](https://github.com/spring1219/moonpacktrace/commit/3bfe7e0a1516a72aa90923dcb0f76c027c144b95)，与标签的 `src/` 和 `moon.mod` 应逐字节相同。README 和申报文档更新安装入口，保留前序历史。
+- **核验**　[核心 CI](https://github.com/spring1219/moonpacktrace/actions/runs/51075583847) 覆盖双平台、分发和跨平台重放。Windows 本地使用 moonc 1.0.0-rc2，84/46/46、10 组兼容性、9 行恢复场景、77 项路径与清单、34 项 CLI、5 项注册表及两个旧版本报告复验通过。三处符号链接用例由 Linux 验证。
+- **发布回执**　[GitHub Release v0.6.4](https://github.com/spring1219/moonpacktrace/releases/tag/v0.6.4) 是本版发布后回执入口，逐项核对标签、主干 CI、模块附件、[Mooncakes 公开 ZIP](https://download.mooncakes.io/user/spring1219/moonpacktrace/0.6.4.zip) 与匿名消费结果。两份分发 ZIP 应各有 48 个文件。GitHub 自动生成的整仓源码包另计。
+
 ## 2026-12-22 — T-057，完成 `0.6.4-dev.1` 本地集成验收
 
 - **交付**　`gpt/mpt-10` 从 `b1ca9d89` 开始。`93c4534` 修复多段名称、版本构建元数据、未发布消费端的额外依赖和编译归属。`81acfcc` 处理全量回填失败签名变化。`f4b6fdb7` 更新开发版本和双平台 CI，`30ebd65` 提供兼容性脚本，`689d4c8` 修正 README、验收说明与参考项目许可证记录，集成提交 `ebd1b469`。
