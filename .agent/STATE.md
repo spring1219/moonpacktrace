@@ -1,17 +1,16 @@
 # 项目状态 STATE — MoonPackTrace
 
-- 2026-12-19。当前公开已发布版本为 **0.6.3**（GitHub 标签 `v0.6.3` 与 Mooncakes `0.6.3` 均已公开上线，标签提交 `186f98230fd39197f1cd8fd53b81cbbd104779e3`，核心提交 `62aa2edd`，48 个分发文件与标签源码逐字节一致）。前序版本为 `v0.6.2`（`03482cf`）与 `v0.6.1`（`ae6f95c`）。
-- 历史交接见 [docs/05-handoff.md](../docs/05-handoff.md)，任务见 [docs/04-tasks.md](../docs/04-tasks.md)。
+更新于 2026-12-22。[任务看板](../docs/04-tasks.md) · [交接簿](../docs/05-handoff.md) · [十二月验收记录](../docs/december-acceptance.md)
 
 ## 当前
 
-- T-056 已完成 **`v0.6.3`** 全量整改、两阶段 PR（PR #6 合入 `62aa2edd`，CI `50481814888` / `50482951577`；PR #7 合入 `186f9823`，CI `50483278389` / `50484594917` 均四项全绿）、GitHub Release `v0.6.3` 与 Mooncakes `0.6.3` 同步发布及双平台未登录匿名终验：
-  - GitHub Release 附件 `spring1219-moonpacktrace-0.6.3.zip`（SHA-256 `422ca69f…aff6`）、Mooncakes 公开 ZIP（SHA-256 `5c4c1d29…00e9`）与 `git v0.6.3` 全部 48 个文件路径与字节逐项一致，包内工作流模板固定 `62aa2edd`；
-  - Windows 与 Linux（Ubuntu/WSL2）均在未登录（`Not logged in`）空环境中通过 `moon add spring1219/moonpacktrace@0.6.3` 三后端 `--deny-warn` 断言、`moon install`（`moonpacktrace 0.6.3`）、77 项路径/清单对照、9 项恢复重放、Typst 复验、5 项注册表、48 项分发契约、原包解压重建（78/44/44 + 演示 `20→0`）及模板实跑（`0/20/2`）。完整发布回执已登记于 GitHub Release `v0.6.3` 说明。
+- T-057 本地开发版 `0.6.4-dev.1` 已在 `gpt/mpt-10` 集成，基线 `b1ca9d89`，受测源码 `ebd1b469`。处理注册表兼容、未发布下游、编译归属和失败抖动。新增 `tests/december_compat.py`，接入 Windows 和 Ubuntu CI。
+- moonc 1.0.0-rc2 两端 Native 84/84、Wasm GC 和 JS 核心各 46/46、兼容性 10/10、分发 48/48。Windows 无权创建符号链接，3 项由 Linux 跑完。已有未跟踪申报材料保留原状。
+- T-056 公开版仍为 GitHub `v0.6.3` 和 Mooncakes `0.6.3`，标签 `186f9823`，模板 `62aa2edd`，两份公开包均与标签 48 文件逐字节一致。发布提交的 4 项 CI 成功，后续交接提交 `b1ca9d89` 跳过 CI。
 
-## 下一步
+## 下一步与阻塞
 
-- `v0.6.3` 已完成公开发布与发布后匿名终验，当前无未决阻塞；保留标签 `v0.6.3`（`186f9823`）与双端实发包原样。
+- 本地修复和验收无未决阻塞。当前未推送开发版，未发起远端 CI，未变更公开发布。如安排新版发布，先确认正式版本和发布范围，再复验新提交的远端 CI、模板固定值与两处公开制品。
 
 ## 边界
 

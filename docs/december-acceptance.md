@@ -35,6 +35,20 @@ python -B tests/december_compat.py $cli
 | 全量回填后稳定失败、原包错误签名变化 | 分别返回 `11`、`13` | 两组对照维持原结果 |
 | 同一全量回填包两次失败但错误签名不同 | 两条命令都返回 `11` | 两条命令都返回 `13`，未恢复且门禁不放行 |
 
+### 2026-12-22 本地集成结果
+
+验收对象为 `ebd1b469`（基线 `b1ca9d89`，版本 `0.6.4-dev.1`）。Windows 在合并前已暂存的同一棵源码树运行全套测试。Linux 独立检出集成提交，确认 `src/`、`moon.mod`、工作流及发布审计脚本与 `f4b6fdb7` 一致，复用了该提交的 Release 构建。两端使用 moonc 1.0.0-rc2。
+
+| 范围 | 观察结果 |
+| --- | --- |
+| 编译与回归 | 两端 Native 84/84，Wasm GC 和 JS 的核心测试各 46/46。新脚本在公开版复现五组偏差，每组影响两个命令。候选两端 10/10。Windows 使用 `MOON_REGISTRY_API=0` 和 CI 使用的 `1` 分别通过，Linux 另用 rc1 工具链配合 Debug 版通过 10/10。 |
+| 包身份 | 两端只导入 `audit/math/calc` 时核验 `audit/math` 返回 2，两者均导入返回 0。Windows 叠加三段模块名、版本含 `+`、未标版本的下游、额外依赖和真实漏件。JS 与 Wasm GC 均恢复 `b.mbt`，原包被门禁拦截（20），重放成功（0）。 |
+| 负例和路径 | 两端均通过 77 项路径及清单对照和 34 项 CLI 回归。Windows 无创建符号链接权限（1314），跳过输出目录、包目录和源文件三项。Linux 在 `tests/release_audit.py` 全部执行并通过。 |
+| 恢复与重放 | Windows 通过 5 种注册表组合、9 行独立场景、三后端演示和固定摘要的 Typst 样本。旧版 Windows 报告在两端分别重放 Wasm GC 与 Native，各重复两次。JS 原本已通过，未作为恢复项重放。 |
+| 分发与示例 | 两端执行 `moon package` 与 `tests/distribution_audit.py`，48 个分发文件路径和字节一致。按 README 取公开 `0.6.3` 运行库例，Windows 与 Linux 三后端各 1/1。Linux 另用空缓存逐字复现，README 17 条外链和 4 条包内链接均有效。 |
+
+本次未推送、打标签或发布开发版。下列 GitHub 检查只对应公开版。示例工作流继续固定在公开可取的 `62aa2edd`。若发布新版本，需先让修复提交在远端可取并通过 CI，再更新示例固定值、复验分发包和公开安装。
+
 ### 0.6.3 的源码与回执
 
 - [第一阶段 PR #6](https://github.com/spring1219/moonpacktrace/pull/6) 合入 [`62aa2edd`](https://github.com/spring1219/moonpacktrace/commit/62aa2eddc2627d1138264cec3ca3c9116c2d0c61)。[PR 检查](https://github.com/spring1219/moonpacktrace/actions/runs/50481814888) 覆盖 Windows 和 Linux、分发契约及 Windows 报告在 Linux 重放。两端执行路径与清单 77 例、独立恢复场景 9 例，Linux 另下载六个固定摘要的 ZIP 复验 Typst。
