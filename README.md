@@ -38,7 +38,7 @@ MoonPackTrace（仓库：[spring1219/moonpacktrace](https://github.com/spring121
 
 ## 安装与快速试用
 
-先按 [MoonBit 官方下载指南](https://www.moonbitlang.com/download/) 安装工具链，用 `moon version --all` 核对 **moonc 1.0.0-rc1 或更高版本**。本次验证使用 Moon 0.1.20261207 和 moonc 1.0.0-rc2。构建 Native CLI 时 Linux 需要 C 编译器，Windows 请在已配置 MSVC 和 Windows SDK 的 x64 开发者终端运行。JS 和跨目标演示需要 Node.js 22 或更高版本。
+先按 [MoonBit 官方下载指南](https://www.moonbitlang.com/download/) 安装工具链，用 `moon version --all` 核对版本。赛事最低要求为 moonc 1.0.0-rc1。**复验 v0.6.5 请使用 Moon 0.1.20261207、moonc 1.0.0-rc2+ca74ebe6d**。rc3 的新增警告 0102 会使严格构建失败，见[工具链说明](https://github.com/spring1219/moonpacktrace/blob/main/docs/reproduce.md)。构建 Native CLI 时 Linux 需要 C 编译器，Windows 请在已配置 MSVC 和 Windows SDK 的 x64 开发者终端运行。JS 和跨目标演示需要 Node.js 22 或更高版本。
 
 首次使用请先运行 `moon update` 更新依赖索引。如果默认方式无法访问索引，可以按下文的构建步骤切换到 API 模式。
 

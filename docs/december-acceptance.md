@@ -10,6 +10,8 @@
 
 **发布后结果**　[发布提交 CI](https://github.com/spring1219/moonpacktrace/actions/runs/51091339183) 四项作业通过。匿名检出标签共 88 个文件。GitHub 模块附件与 Mooncakes 包各 48 个文件，逐文件与标签一致。Windows 和 Ubuntu WSL 均从空缓存完成安装并通过三目标演示。Windows 从公开附件重建，Native 86/86、Wasm GC 和 JS 核心各 46/46。原失败用例另跑 20/20，实装 CLI 在同一目录连续写入 20 份测试包，无锁残留。两个 ZIP 的摘要见[分渠道核对步骤](reproduce.md)。
 
+**补充复验（2026-12-24）**　从标签重建的 Windows CLI 使用发布工具链复跑 [CP07 全部 540 行](evidence/README.md)，逐行匹配预期，实际恢复 283 行。历史 CP08 仅核对清单和原件摘要。新版编译器 rc3 的严格检查限制及 rc2 复现步骤见[工具链说明](reproduce.md)。
+
 **修复背景**　`0.6.4` 通过三轮远端 CI，公开附件与 Mooncakes 模块各 48 个文件，与标签对应源码逐字节相同。Windows 和 Ubuntu WSL 均在空缓存下安装成功。Windows 解压公开附件后，Native 首跑 83/84。复查发现，文件已按预期安装或撤回，但 `.mpt-publish` 有时未能及时清理，后续写入同一目录可能被拦截。
 
 `0.6.5` 仅删除本轮记录的备份并尝试移除空锁目录。Windows 对清理失败最多再试 5 次。锁获取、安装、撤回均只执行一次，持续失败仍然报错。示例模板固定到 [`447ee35e`](https://github.com/spring1219/moonpacktrace/commit/447ee35e2cde521f03e503f42d3ac74b491bc825)，可用 `git diff --exit-code 447ee35e2cde521f03e503f42d3ac74b491bc825 v0.6.5 -- src moon.mod` 核对源码。

@@ -13,7 +13,14 @@
 
 ## 1. 检出并构建
 
-需要 Git、MoonBit（moonc 至少 1.0.0-rc1）、C 工具链、Node.js 22+ 和 Python 3.10+。发布复验环境为 Moon 0.1.20261207、moonc 1.0.0-rc2。Windows 请在启用 MSVC x64 的开发者 PowerShell 中运行，选择可写的短路径。首次更新索引和下载依赖需要网络。演示、打包与诊断会执行项目或消费端命令，仅运行可信输入。
+需要 Git、MoonBit、C 工具链、Node.js 22+ 和 Python 3.10+。发布复验环境为 Moon 0.1.20261207、moonc 1.0.0-rc2。Windows 请在启用 MSVC x64 的开发者 PowerShell 中运行，选择可写的短路径。首次更新索引和下载依赖需要网络。演示、打包与诊断会执行项目或消费端命令，仅运行可信输入。
+
+**按发布版本选择工具链。** 赛事最低要求为 moonc 1.0.0-rc1。2026-12-24 的[未固定工具链运行](https://github.com/spring1219/moonpacktrace/actions/runs/51593568661)自动安装了 rc3。Windows 和 Ubuntu 的 `--deny-warn` 在 [archive.mbt 第 227 行](https://github.com/spring1219/moonpacktrace/blob/v0.6.5/src/core/archive.mbt#L227)拦截 `pub_struct_all_private`（0102），发行模板的严格构建也受影响。主干 CI 现按发布环境指定 rc2，保留原有检查。标签内的历史工作流和独立使用的示例模板仍默认安装当时能取得的最新版本。
+
+在新环境中，先设置以下变量之一，再在同一终端按 [MoonBit 官方安装说明](https://www.moonbitlang.com/download/)运行对应平台安装器。已有匹配版本可直接跳过。设置变量本身不会切换已安装的编译器。独立使用门禁模板时，也可在自己的工作流顶层 `env` 中设置同一变量。
+
+- Bash 使用 `export MOONBIT_INSTALL_VERSION='1.0.0-rc2+ca74ebe6d'`。
+- PowerShell 使用 `$env:MOONBIT_INSTALL_VERSION = '1.0.0-rc2+ca74ebe6d'`。
 
 在空目录内执行。以下 Git 和 Moon 命令适用于 Bash 与 PowerShell。逐条检查退出码，非零时先排查再继续。
 

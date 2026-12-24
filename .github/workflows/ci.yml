@@ -9,6 +9,10 @@ on:
 permissions:
   contents: read
 
+# Reproduce the v0.6.5 release with its original compiler and strict warnings.
+env:
+  MOONBIT_INSTALL_VERSION: '1.0.0-rc2+ca74ebe6d'
+
 jobs:
   test:
     strategy:

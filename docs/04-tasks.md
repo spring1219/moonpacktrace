@@ -72,3 +72,4 @@
 - [T-058] ✅ `0.6.4` 发布源码准备，统一版本和安装说明，固定示例模板到 `3bfe7e0a`，复验旧报告与新兼容性场景。发布后的验证记录见 [GitHub Release v0.6.4](https://github.com/spring1219/moonpacktrace/releases/tag/v0.6.4)。
 - [T-059] ✅ `0.6.5` Windows 输出锁修复及发布源码准备。`447ee35e` 覆盖持续失败、未知条目保护和连续替换。实发验证见 [0.6.5 发布说明](https://github.com/spring1219/moonpacktrace/releases/tag/v0.6.5)。
 - [T-060] ✅ 补齐 v0.6.5 九项验收清单、申报说明、项目复盘和[公开复现指南](reproduce.md)。核对 CP07 全部历史输入及结果、CP08 逐份报告摘要，在冻结代码上复验公开场景。
+- [T-061] ✅ 主干 CI 安装器指定 v0.6.5 发布工具链，记录 rc3 的严格检查限制。Windows 发布工具链下复验 CP07 全部 540 行。
