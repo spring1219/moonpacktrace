@@ -71,3 +71,4 @@
 - [T-057] ✅ 完成十二月九项复核与本地修复，`b1ca9d89` → `ebd1b469`（`0.6.4-dev.1`）。两端通过 84/46/46、兼容性 10/10、分发 48/48，补齐 README 示例和 CI。公开发行仍为 `0.6.3`。详见[验收记录](december-acceptance.md)。
 - [T-058] ✅ `0.6.4` 发布源码准备，统一版本和安装说明，固定示例模板到 `3bfe7e0a`，复验旧报告与新兼容性场景。发布后的验证记录见 [GitHub Release v0.6.4](https://github.com/spring1219/moonpacktrace/releases/tag/v0.6.4)。
 - [T-059] ✅ `0.6.5` Windows 输出锁修复及发布源码准备。`447ee35e` 覆盖持续失败、未知条目保护和连续替换。实发验证见 [0.6.5 发布说明](https://github.com/spring1219/moonpacktrace/releases/tag/v0.6.5)。
+- [T-060] ✅ 补齐 v0.6.5 九项验收清单、申报说明、项目复盘和[公开复现指南](reproduce.md)。核对 CP07 全部历史输入及结果、CP08 逐份报告摘要，在冻结代码上复验公开场景。

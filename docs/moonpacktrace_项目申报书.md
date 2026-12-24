@@ -39,6 +39,8 @@ moonpacktrace --version
 - **历史版本（`v0.4.0`）**：支持跨 OS 诊断签名和可选引导搜索。`audit/frame` 两个目标分别减少 22 次冷安装，恢复文件和补包摘要一致。误导线索下，引导搜索从 24 增至 31 次冷安装，小预算时可先耗尽。默认继续使用字典序。发布门禁校验实际命令目标；重放按消费树字节摘要区分同用例和换用例。另加入只读上游缓存、工作区警告与 Moonspec 历史发布包对照。[验证记录](december-validation.md)
 - **已发布版本（`v0.5.0` 至 `v0.6.2`，`03482cf`）与 `v0.6.3` 修订**：`v0.5.0`–`v0.6.2` 新增配置规则 1-based 行号与结构化 `remediation_hints`、`--github-annotations` 与 GitHub Actions 发布门禁工作流模板、`--strategy adaptive` 自适应搜索与 `removal_checks` 逐件撤销证据（[自适应实测](adaptive-search.md)）、Unicode 17.0 简单大小写折叠碰撞与符号链接拒绝、门禁目标依赖 `.mi` 编译验证与全量测试约束、`replay_context_sha256` 报告上下文校验与全量/搜索重建摘要核验；`a773cd99` 及 `v0.6.3` 进一步补齐 EOCD 注释长度校验、语义版本重放上下文比对、完整 C0/DEL/C1 控制字符拦截与 POSIX 路径边界修复。
 
+- **最终验收版本 `v0.6.5`**　继承 `v0.6.4` 的注册表兼容、编译归属和重复失败分类修复，补齐 Windows 连续替换及回滚后锁目录清理验证。
+
 ## 6. 原创 / 移植说明
 **原创项目**（Apache-2.0）。所有诊断核心逻辑（纯 MoonBit SHA-256、安全路径过滤、ZIP 差集与不覆盖/可选漂移重打包、只读打包规则线索引擎、ddmin 状态机、完整输出错误签名归一化、进程内回环注册表、隔离消费编排及可信 `replay` 复验）均为从零以 MoonBit 编写，非已有工具直接移植。
 
@@ -52,6 +54,7 @@ moonpacktrace --version
 
 ## 8. GitHub 仓库链接
 - **公开仓库**：https://github.com/spring1219/moonpacktrace
+- **最终验收记录**　Windows 实发附件 Native 86/86、Wasm GC 与 JS 核心各 46/46。三目标演示对故障包返回 20，修复后返回 0。详见[九项清单](../checklists/acceptance.md)、[复现指南](reproduce.md)和[历史材料范围](evidence/README.md)。
 - **历史验证记录**：
   - **已公开基线（`origin/main` @ `0a058d6a`，`v0.1.0`）**：GitHub Actions `ubuntu-latest` CI（[Run #47734538315](https://github.com/spring1219/moonpacktrace/actions/runs/47734538315)）全绿通过，覆盖 `--deny-warn`、`src/core` `wasm-gc` 10/10、全仓 Native 19/19 与 Release CLI 构建。
   - **公开二期增量（`origin/main` @ `aa229e10`，`v0.2.0`）**：新增 `MOON_REGISTRY_API=0`/`NO_PROXY` 环境隔离、ZIP STORE 大文件重打包修复、`packaging_clues` 只读线索与可选 `--mode missing-or-drifted` 漂移诊断；Linux WSL Native（`moon 0.1.20261126`）与 Windows Native（`moon 0.1.20261119`）在宿主 `MOON_REGISTRY_API=1` 下均通过 **24/24** 全量测试（12 核心 + 12 端到端集成）与 Release CLI 构建。

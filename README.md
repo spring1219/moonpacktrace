@@ -8,7 +8,7 @@ MoonPackTrace（仓库：[spring1219/moonpacktrace](https://github.com/spring121
 
 ## 0.6.5 更新
 
-[GitHub Release v0.6.5](https://github.com/spring1219/moonpacktrace/releases/tag/v0.6.5) · [Mooncakes](https://mooncakes.io/docs/spring1219/moonpacktrace) · [验收记录](https://github.com/spring1219/moonpacktrace/blob/v0.6.5/docs/december-acceptance.md)
+[GitHub Release v0.6.5](https://github.com/spring1219/moonpacktrace/releases/tag/v0.6.5) · [Mooncakes](https://mooncakes.io/docs/spring1219/moonpacktrace) · [最终验收清单](https://github.com/spring1219/moonpacktrace/blob/main/checklists/acceptance.md) · [公开复现指南](https://github.com/spring1219/moonpacktrace/blob/main/docs/reproduce.md)
 
 - **Windows 输出目录**　发布报告或回滚后，只清理本次备份。临时清理失败时会短暂重试，持续失败仍会报错。若旧版遗留 `.mpt-publish`，请先保留原目录并改用新的空目录。请勿删除可能仍由其他进程使用的锁。
 
@@ -28,7 +28,7 @@ MoonPackTrace（仓库：[spring1219/moonpacktrace](https://github.com/spring121
 - **发布门禁**：`check-pack` 调用真实 `moon package`，用独立下游消费刚生成的 ZIP。全目标稳定通过返回 `0`。原包缺陷经恢复和撤回复验后仍阻止发布，返回 `20` 并保留可重放报告。
 - **逐目标独立证据**：`check-pack` 支持 `wasm-gc`、`native` 和 `js`。`diagnose` 还支持 `--target wasm`。可重复使用 `--target` 或用逗号分隔，同一目标只能声明一次。列表中空白项、连续逗号、首尾逗号均会被拒绝。仅 `--target` 可重复传入。每个目标独立执行「原包稳定失败 → 全量回填通过 → 缩减搜索 → 独立复跑通过 → 撤回至原包重现去除临时路径后的同特征故障」。
 - **只读打包规则线索（`packaging_clues`）**：对候选/恢复文件输出只读规则线索（旧清单 `include`、`exclude`、`source`，忽略规则、`moon.pkg` 的 `targets`、`pre-build`、`native-stub` 及目标后缀）。检测 `moon.work` 时显示警告，隔离试验禁用工作区依赖替换，配置规则提供 1-based `line`，后缀线索的 `line` 为 `null`。`remediation_hints` 列出可核查的打包配置与操作建议。
-- **可选引导搜索**：`--strategy guided` 使用打包线索、目标和原始错误中出现的路径或符号来重排候选。默认 `ddmin` 沿用字典序。各策略均受同一预算及复跑、撤回校验约束。实测中误导线索会增加冷安装，预算较小时也可能让 `guided` 无法收敛。见[策略对照](https://github.com/spring1219/moonpacktrace/blob/v0.6.5/docs/december-validation.md)。
+- **可选引导搜索**：`--strategy guided` 使用打包线索、目标和原始错误中出现的路径或符号来重排候选。默认 `ddmin` 沿用字典序。各策略均受同一预算及复跑、撤回校验约束。实测中误导线索会增加冷安装，预算较小时也可能让 `guided` 无法收敛。见[策略对照](https://github.com/spring1219/moonpacktrace/blob/main/docs/december-validation.md)。
 - **自适应搜索**：在 `diagnose` 或 `check-pack` 加上 `--strategy adaptive`（`0.6.1` 及以上版本均已包含；早期 `v0.5.0` 不含此选项）。适用于大量候选中只有少数文件影响下游的情况。可在报告中逐件核对撤去某个改动后的失败记录。
 - **双模式与诚实边界**：
   - 默认 `--mode missing-only` 仅回填缺失文件，同路径字节漂移仅记录于 `content_drifted_paths` 作为负对照绝不覆盖；可选 `--mode missing-or-drifted` 支持诊断并恢复 ZIP 内同路径字节过期的生成物（并在报告与 `replay` 中显式区分 `recovered_files` 与 `replaced_drifted_files`）；
@@ -178,7 +178,7 @@ _build/native/release/build/cmd/moonpacktrace/moonpacktrace.exe diagnose \
 
 原包失败且全量回填通过后，先尝试报错路径或缺失符号所指向的文件。若线索不完整，剩余文件仍参与搜索。二分阶段在已通过的集合中寻找让结果由失败变为通过的边界，暂时保留边界文件，继续缩减其他文件。连续遇到相邻的边界文件时，先尝试撤销相邻一件，撤销成功后恢复二分。最终逐件尝试撤销，能撤销就缩小集合并重新检查。相同集合只在搜索中复用结果。预算不足返回 `12`，独立复跑和整包撤回仍需冷安装。
 
-查看 `report.json` 中每个目标的 `removal_checks`。例如 `change: "add"` 表示少补该文件会失败，`"replace"` 表示恢复归档中的旧字节会失败。`trial_index` 从 0 开始，指向同一目标的 `trial_log`，可核对 ZIP 摘要、退出码和拉包次数。单件恢复直接引用撤回试验。重新读取报告并导出时，工具保留试验日志并据此重建逐件证据。未恢复目标的数组为空。证据仅适用于当前组合及下游用例，无法证明全局最小。若很多文件必须同时存在，逐件检查也可能耗尽预算。见[三策略实测](https://github.com/spring1219/moonpacktrace/blob/v0.6.5/docs/adaptive-search.md)。
+查看 `report.json` 中每个目标的 `removal_checks`。例如 `change: "add"` 表示少补该文件会失败，`"replace"` 表示恢复归档中的旧字节会失败。`trial_index` 从 0 开始，指向同一目标的 `trial_log`，可核对 ZIP 摘要、退出码和拉包次数。单件恢复直接引用撤回试验。重新读取报告并导出时，工具保留试验日志并据此重建逐件证据。未恢复目标的数组为空。证据仅适用于当前组合及下游用例，无法证明全局最小。若很多文件必须同时存在，逐件检查也可能耗尽预算。见[三策略实测](https://github.com/spring1219/moonpacktrace/blob/main/docs/adaptive-search.md)。
 
 ### 3. 发布前体检（`check-pack`）
 
@@ -244,12 +244,12 @@ moonpacktrace replay --report path/to/report-dir/report.json --repeat 2
 
 ## 公开版文档与申报材料
 
-申报材料和验收记录在 GitHub 阅读，分发包保留源码、许可证、使用说明、跨目标示例和工作流模板。
+验收代码冻结在 [v0.6.5](https://github.com/spring1219/moonpacktrace/tree/v0.6.5)。Windows 实发附件 Native 86/86，Wasm GC 和 JS 核心各 46/46。主干另附修订后的文档和历史材料。运行专项脚本请检出完整仓库，发布模块只含源码、许可证、使用说明、跨目标示例和工作流模板。
 
-- [十二月验收记录](https://github.com/spring1219/moonpacktrace/blob/v0.6.5/docs/december-acceptance.md) · [历次验收与发布记录](https://github.com/spring1219/moonpacktrace/blob/v0.6.5/docs/acceptance-20261214.md)
-- [黑客松十二月赛项目申报书（详版）](https://github.com/spring1219/moonpacktrace/blob/v0.6.5/HACKATHON_PROPOSAL.md) · [飞书申报表对应版（8 栏目）](https://github.com/spring1219/moonpacktrace/blob/v0.6.5/docs/moonpacktrace_%E9%A1%B9%E7%9B%AE%E7%94%B3%E6%8A%A5%E4%B9%A6.md)
-- [策略对照与两个额外生态包试验](https://github.com/spring1219/moonpacktrace/blob/v0.6.5/docs/december-validation.md)
-- [历次验收清单](https://github.com/spring1219/moonpacktrace/blob/v0.6.5/checklists/acceptance.md) · [项目踩坑笔记](https://github.com/spring1219/moonpacktrace/blob/v0.6.5/playbooks/troubleshooting.md)
+- [十二月验收记录](https://github.com/spring1219/moonpacktrace/blob/main/docs/december-acceptance.md) · [历次验收与发布记录](https://github.com/spring1219/moonpacktrace/blob/main/docs/acceptance-20261214.md)
+- [黑客松十二月赛项目申报书（详版）](https://github.com/spring1219/moonpacktrace/blob/main/HACKATHON_PROPOSAL.md) · [飞书申报表对应版（8 栏目）](https://github.com/spring1219/moonpacktrace/blob/main/docs/moonpacktrace_%E9%A1%B9%E7%9B%AE%E7%94%B3%E6%8A%A5%E4%B9%A6.md)
+- [策略对照与两个额外生态包试验](https://github.com/spring1219/moonpacktrace/blob/main/docs/december-validation.md)
+- [历史实验材料](https://github.com/spring1219/moonpacktrace/blob/main/docs/evidence/README.md) · [项目复盘](https://github.com/spring1219/moonpacktrace/blob/main/docs/06-retro.md) · [项目踩坑笔记](https://github.com/spring1219/moonpacktrace/blob/v0.6.5/playbooks/troubleshooting.md)
 
 ## 许可证
 

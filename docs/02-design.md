@@ -1,5 +1,7 @@
 # P2 技术方案 — MoonPackTrace
 
+> 本文记录 P2 阶段设计。最终版的三目标支持、失败分类和门禁退出码请查阅 [README](../README.md) 与[验收清单](../checklists/acceptance.md)。
+
 ## 1. 包结构与职责边界
 
 - `src/core`（纯逻辑包，零 OS/网络 IO，可在 `native` 与 `wasm-gc` 双后端运行单测）：

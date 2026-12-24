@@ -1,12 +1,16 @@
 # MoonPackTrace 十二月验收记录
 
-2026-12-22 复核 · 以 [12 月 7 日的申报书](https://github.com/spring1219/moonpacktrace/blob/aa229e1/docs/moonpacktrace_项目申报书.md) 和[同期技术说明](https://github.com/spring1219/moonpacktrace/blob/aa229e1/HACKATHON_PROPOSAL.md)为准。当前文档记录工程自验，最终结论由赛事组给出。
+[v0.6.5 最终验收清单](../checklists/acceptance.md) · [公开复现指南](reproduce.md) · [历史实验材料](evidence/README.md) · [项目复盘](06-retro.md)
+
+2026-12-24 补录。最终工程验收基线为 `v0.6.5`（`9ec3a4e8`）。原始申报范围以 [12 月 7 日的申报书](https://github.com/spring1219/moonpacktrace/blob/aa229e1/docs/moonpacktrace_项目申报书.md) 和[同期技术说明](https://github.com/spring1219/moonpacktrace/blob/aa229e1/HACKATHON_PROPOSAL.md)为准。当前文档记录工程自验，最终结论由赛事组给出。
 
 ## 0.6.5 发布核验
 
 [正式源码](https://github.com/spring1219/moonpacktrace/tree/v0.6.5) · [GitHub 发布说明](https://github.com/spring1219/moonpacktrace/releases/tag/v0.6.5) · [Mooncakes ZIP](https://download.mooncakes.io/user/spring1219/moonpacktrace/0.6.5.zip)
 
-`0.6.4` 通过三轮远端 CI，公开附件与 Mooncakes 模块各 48 个文件，与标签对应源码逐字节相同。Windows 和 Ubuntu WSL 均在空缓存下安装成功。Windows 解压公开附件后，Native 首跑 83/84。复查发现，文件已按预期安装或撤回，但 `.mpt-publish` 有时未能及时清理，后续写入同一目录可能被拦截。
+**发布后结果**　[发布提交 CI](https://github.com/spring1219/moonpacktrace/actions/runs/51091339183) 四项作业通过。匿名检出标签共 88 个文件。GitHub 模块附件与 Mooncakes 包各 48 个文件，逐文件与标签一致。Windows 和 Ubuntu WSL 均从空缓存完成安装并通过三目标演示。Windows 从公开附件重建，Native 86/86、Wasm GC 和 JS 核心各 46/46。原失败用例另跑 20/20，实装 CLI 在同一目录连续写入 20 份测试包，无锁残留。两个 ZIP 的摘要见[分渠道核对步骤](reproduce.md)。
+
+**修复背景**　`0.6.4` 通过三轮远端 CI，公开附件与 Mooncakes 模块各 48 个文件，与标签对应源码逐字节相同。Windows 和 Ubuntu WSL 均在空缓存下安装成功。Windows 解压公开附件后，Native 首跑 83/84。复查发现，文件已按预期安装或撤回，但 `.mpt-publish` 有时未能及时清理，后续写入同一目录可能被拦截。
 
 `0.6.5` 仅删除本轮记录的备份并尝试移除空锁目录。Windows 对清理失败最多再试 5 次。锁获取、安装、撤回均只执行一次，持续失败仍然报错。示例模板固定到 [`447ee35e`](https://github.com/spring1219/moonpacktrace/commit/447ee35e2cde521f03e503f42d3ac74b491bc825)，可用 `git diff --exit-code 447ee35e2cde521f03e503f42d3ac74b491bc825 v0.6.5 -- src moon.mod` 核对源码。
 
@@ -16,6 +20,10 @@
 moon test src/runner --target native --deny-warn -f "*publication*"
 moon test --target native --deny-warn
 ```
+
+## 历史发布与候选记录
+
+以下版本、提交数、测试数量及当时的主干状态均保留对应日期的基线。当前验收请从文首进入。
 
 **0.6.4 发布核验**　检出 [v0.6.4 标签](https://github.com/spring1219/moonpacktrace/tree/v0.6.4) 运行仓库专项脚本。使用 [GitHub Release](https://github.com/spring1219/moonpacktrace/releases/tag/v0.6.4) 的模块附件和 [Mooncakes 公开包](https://download.mooncakes.io/user/spring1219/moonpacktrace/0.6.4.zip) 核对分发内容。两者均应含 48 个文件，按相对路径和逐文件字节比对。最终提交、远端 CI、公开包摘要和匿名安装结果以 Release 说明为准。
 
@@ -70,7 +78,7 @@ python -B tests/december_compat.py $cli
 - [0.6.3 工作流模板](https://github.com/spring1219/moonpacktrace/blob/v0.6.3/examples/github-action/release-pack-gate.yml) 固定上述核心提交，对应[合入后的 CI](https://github.com/spring1219/moonpacktrace/actions/runs/50482951577)。最终标签还包括模板与文档更新。在含完整历史和标签的仓库中运行 `git diff --exit-code 62aa2eddc2627d1138264cec3ca3c9116c2d0c61 v0.6.3 -- src moon.mod` 检查源码与模块声明。
 - 发布后的 GitHub 和 Mooncakes 包摘要、安装及独立验包结果见 [v0.6.3 Release 说明](https://github.com/spring1219/moonpacktrace/releases/tag/v0.6.3)。比对时按文件路径和内容核对 48 项，两个 ZIP 容器的时间戳、顺序和压缩方式可不同。
 
-## 公开版复现步骤
+## 早期版本的通用复现步骤
 
 在完整仓库根目录运行。需要 MoonBit、C 编译器（Windows 用 MSVC 开发者终端）、Node.js 22+ 和 Python 3.10+。以下命令使用 `python3`，Windows 可换成 `python` 或 `py -3`。首次构建按 [README](../README.md) 更新索引。另跑 `tests/registry_audit.py` 时需要文件索引，先执行 `MOON_REGISTRY_API=0 moon update`，PowerShell 可先设置 `$env:MOON_REGISTRY_API = '0'` 再执行 `moon update`。请仅对可信输入运行演示和测试。
 
@@ -153,7 +161,9 @@ python3 -B tests/december_typst.py _build/native/release/build/cmd/moonpacktrace
 
 两后端、三策略和 JS 漂移替换得到相同补包摘要 `c8dc7b8b07f029a966c8b830c137ec757bfc7659b7ee0a763e78f40f413fc907`。脚本还校验每次目标包拉取、复跑摘要、原始与撤回错误签名、重放绑定和输入未变。仅本组样例上自适应策略比默认策略少 25 次冷装。线索可能误导搜索，恢复文件组也不保证全局最小。
 
-## 批量验证记录
+## 历史批量验证记录（`da3e5ff`）
+
+2026-12-24 在主干补充 [CP07 输入包、540 行结果和 CP08 清单](evidence/README.md)。下面保留历史实测值，不将其计入最终版单元测试。
 
 ### 180 组输入，540 次独立诊断
 
@@ -170,12 +180,14 @@ Windows 用修复版 `da3e5ff` 的 Release CLI，逐组固定同一个库、原 
 
 在这份固定测试集上，adaptive 比 ddmin 少 1363 次冷装（54.7%），多恢复 10 组。全量补齐会引入冲突时，三种策略都可能在搜索前停止。退出 11 只能证明全量补齐失败，无法排除某个子集可用。故保留默认策略及其可解释的排序规则。
 
-- 历史输入为内部 CP07 的 `batch/fixtures`、`batch/sealed_truth.json` 和 `D-y-540.csv`，未随公开模块分发。真值文件 `batch/sealed_truth.json` 的 SHA-256 为 `c5f9b89fa5358f64cbb6b7d94c67776ca3c239b09c2b008277e63247ffc9370b`，对照表 `D-y-540.csv` 的 SHA-256 为 `6eb9376be781163730c83a40dbe96e6f567d656e3c1dfab82b69c0b0e0cc8a21`。每个目录使用同一条 `moon run . --target {target}` 消费命令。完整仓库中的九行独立测试可直接运行，不依赖该批历史资料。
+- CP07 的 `batch/fixtures`、`batch/sealed_truth.json` 和 `D-y-540.csv` 可从[主干输入包](evidence/cp07-inputs.zip)获取。发布模块和原标签不含此包。真值文件 `batch/sealed_truth.json` 的 SHA-256 为 `c5f9b89fa5358f64cbb6b7d94c67776ca3c239b09c2b008277e63247ffc9370b`，对照表 `D-y-540.csv` 的 SHA-256 为 `6eb9376be781163730c83a40dbe96e6f567d656e3c1dfab82b69c0b0e0cc8a21`。每个目录使用同一条 `moon run . --target {target}` 消费命令。完整仓库中的九行独立测试可直接运行，不依赖该批历史资料。
 - 本地实测程序 SHA-256 为 `beb6074abb0b49bcff17a2496581e2217092e88be5efce62f8f8522d328730a4`。该摘要标识本次构建，不要求其他编译器产出字节相同的可执行文件。
 
 ### Windows 历史报告在 Linux 上重放
 
 CP08 历史包中有 16 个模块、81 份报告。16 份原包本就通过，另 65 份经受控删件再恢复。使用 Linux Moon 0.1.20261126 和修复版 `da3e5ff`，按原输入离线重放一次，Wasm GC 41/41、Native 18/18、JS 6/6 均通过。65 个报告标识、报告 SHA-256、模块、目标和退出状态已与原件逐项核对。历史结果包摘要为 `776cc7e3b2aa8738d0590e5379f0bed879d98669d7566a1e140e19cd2285fcb5`。此结论限定于同版工具链。
+
+主干提供[来源包清单](evidence/cp08-sources.csv)和[逐份报告摘要](evidence/cp08-reports.csv)。原件含本机路径并依赖第三方输入，未随仓库分发。当前 CI 验证当次生成的跨机样例，不能替代上述 65 份原件。
 
 ### 分发与独立对照
 

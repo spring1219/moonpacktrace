@@ -1,7 +1,7 @@
 ﻿# MoonBit 2026 开发者黑客松（12月赛季）项目申报书
 
 > **仓库地址**：https://github.com/spring1219/moonpacktrace
-> **飞书申报表对应版**：[`docs/moonpacktrace_项目申报书.md`](docs/moonpacktrace_项目申报书.md) · **完整验收清单**：[`checklists/acceptance.md`](checklists/acceptance.md)
+> **飞书申报表对应版**：[`docs/moonpacktrace_项目申报书.md`](docs/moonpacktrace_项目申报书.md) · **v0.6.5 最终验收清单**：[`checklists/acceptance.md`](checklists/acceptance.md)
 
 [Mooncakes 0.6.5](https://mooncakes.io/docs/spring1219/moonpacktrace) · [GitHub v0.6.5](https://github.com/spring1219/moonpacktrace/releases/tag/v0.6.5) · [十二月验收记录](docs/december-acceptance.md)
 
@@ -38,13 +38,15 @@ MoonBit 构建系统在安装注册表依赖时**不会执行依赖包的 `pre-b
 - **`MoonPackTrace` 的实质工程净贡献**在于以**纯 MoonBit Native 单一可执行工具**闭环封装了 MoonBit 依赖消费诊断全链路（零 Python/Shell 主控胶水、零用户自定义适配器）：
   1. **真实依赖语义与工具链工作环境隔离**：内置进程内 `127.0.0.1:0` 回环 HTTP 注册表（基于 `moonbitlang/async/http`），每轮创建独立绝对路径 `MOON_HOME`、独立 `TEMP`/`TMP`/`TMPDIR` 与干净消费副本（工具链与临时目录级隔离，继承宿主进程权限，非操作系统/容器级安全沙箱，请仅对可信输入运行），强锁 `MOON_REGISTRY_API=0` 与 `NO_PROXY`，按当轮 ZIP SHA-256 刷新 `.index` 并由 `moon` 工具链亲自做摘要强校验，支持传递依赖（本地缓存优先、上游转发兜底）并精确计量目标包拉取次数；
   2. **纯 MoonBit 确定性归档处理与安全防线**：基于 `bobzhang/zip` 以 ZIP STORE（`File::stored_of_bytes`）确定性重打包（规避大文件重压损坏），内置纯 MoonBit FIPS 180-4 SHA-256；严格拦截 ZIP 内 `../` 穿越、控制字符、规范化/大小写折叠重名碰撞（如 `src/x.mbt` vs `src/./x.mbt`）、非法模块名/版本/HTTP 路径以及源树逃逸符号链接；
-  3. **逐目标独立证据链与诚实守卫**：显式支持 `--target wasm-gc`、`--target native` 逐目标运行「原包稳定失败 → 全量回填通过 → ddmin 缩减 → 多次复跑通过 → 撤回至原包重现去除临时路径后的同特征故障」；结论严格限定于**固定下游用例与指定目标的充分恢复文件组**（不宣称全局最小或上游根因），预算耗尽、抖动、撤回失败、未消费目标包均返回明确非零状态；
-  4. **二期增量能力（`v0.2.0`）**：新增只读打包规则线索（`packaging_clues`：`.gitignore`/`.moonignore` 含 `!` 反转规则、`moon.pkg` `pre-build` 与 `native-stub` 声明、目标后缀提示）与可选同路径漂移替换模式（`--mode missing-or-drifted`，默认保持 `missing-only` 向后兼容）；
+  3. **逐目标独立证据链与诚实守卫**：显式支持 `--target wasm-gc`、`--target native`、`--target js` 逐目标运行「原包稳定失败 → 全量回填通过 → 按所选策略缩减 → 多次复跑通过 → 撤回至原包重现去除临时路径后的同特征故障」；结论严格限定于**固定下游用例与指定目标的充分恢复文件组**（不宣称全局最小或上游根因），预算耗尽、抖动、撤回失败、未消费目标包均返回明确非零状态；
+  4. **线索与替换范围**：提供只读打包规则线索（`packaging_clues`：`.gitignore`/`.moonignore` 含 `!` 反转规则、`moon.pkg` `pre-build` 与 `native-stub` 声明、目标后缀提示）与可选同路径漂移替换模式（`--mode missing-or-drifted`，默认保持 `missing-only` 向后兼容）；
   5. **强校验可信 `replay` 复验**：读取 `report.json` 及对应的原包、源树与消费树（异机复验须携带上述原始输入并按需传 `--zip`/`--tree`/`--consumer`，不凭单独报告重搜），校验原包与重建补包 SHA-256、拒绝空恢复集伪成功，并对非标准 `moon` 命令或含 Shell 操作符的外部报告默认拒绝自动执行（需显式 `--trust-report-cmd`）。
 
 ---
 
-### 4. 真实历史包复现与独立三方案同预算对照
+### 4. 历史实验与独立三方案同预算对照
+
+本节保留早期实验条件。复验当前版本请使用[公开复现指南](docs/reproduce.md)，其中 Typst 脚本按固定摘要获取依赖。
 
 以下实证均在独立 Linux 环境（`moon 0.1.20261126`）由非代码实现方独立执行并复验（其中 `typst@0.1.2` 与 `audit/frame` 实测于公开基线 `0a058d6a` 叠加 `MOON_REGISTRY_API=0` 与 ZIP STORE 最小补丁，该两项修正已进入公开版 `v0.2.0`）：
 
@@ -72,11 +74,19 @@ MoonBit 构建系统在安装注册表依赖时**不会执行依赖包的 `pre-b
 
 `v0.4.0` 的默认搜索保留字典序，另提供以路径、未绑定符号和打包规则重排候选的 `guided`。同一预算下，`audit/frame` 两个目标的冷安装各从 35 降至 13，原 Typst 试验分别从 9 降至 8 和保持 8。相同输入和目标的恢复文件、补包摘要及撤回结论一致。 补审对照显示，无提示时两种策略同为 24 次冷安装，误导线索时 `guided` 从 24 增至 31 次。同一误导用例的搜索预算为 23 时，`ddmin` 三次均完成，`guided` 三次均耗尽。因此字典序仍为默认。另从 Mooncakes 真实归档复核 Moonspec 历史缺件，并在公开 `bobzhang/zip` 上做受控删件和独立复验。[完整对照记录](docs/december-validation.md)
 
-### 5. 关键能力与负例门控矩阵
+### 5. v0.6.5 关键能力与负例验证
 
-公开版 `v0.2.0` 内置 **24 项自动化测试**（12 项纯逻辑核心单测 + 12 项真实 `moon` 进程端到端集成测试），逐项锁死全部正反例边界：
-- **核心正例**：未知双漏件 + 20 诱饵 + `_build` 噪声在 `wasm-gc` & `native` 双目标自动恢复与 `replay` 通过；离线传递依赖经 `--upstream-cache` 解析通过；`--mode missing-or-drifted` 同时恢复缺失与字节漂移文件并通过 `replay`；`packaging_clues` 准确捕获 `.gitignore`/`.moonignore`/`pre-build`/`native-stub`。
-- **对抗负例**：正常包立即返回 `ORIGINAL_ALREADY_PASSES`（退出码 `10`）；全补仍失败返回 `FULL_BACKFILL_FAILED`（`11`）；默认 `missing-only` 模式拒绝覆盖同路径漂移文件；ZIP `../` 穿越、绝对路径、完整 C0/DEL/C1 控制字符、规范化/大小写折叠重名碰撞（`src/x.mbt` vs `src/./x.mbt`）及源树/消费树逃逸符号链接一律返回 `UNSAFE_PATH_REJECTED`（`15`）；非法 `moon.mod` 清单（模块名/版本/依赖格式错误或含穿越）在 `diagnose` 中明确拒收并返回 `ERROR`（`2`，`diff` 仅做文件差集不校验清单语义），HTTP 回环注册表对非法请求路径直接拒收；极小预算返回 `BUDGET_EXHAUSTED`（`12`）；抖动返回 `FLAKY_ORACLE`（`13`）；撤回未重现同特征（含 45 行共享前缀后不同失败回归）返回 `ROLLBACK_CHECK_FAILED`（`14`）；目标包未被消费返回 `INFRA_ERROR`（`2`）；宿主 `MOON_REGISTRY_API=1` 环境下工具链工作环境隔离通过；400KB 大文件 ZIP STORE 往返回归通过；`replay` 拒绝篡改 SHA-256、空恢复集及未授权自定义命令。
+[发布附件复验](https://github.com/spring1219/moonpacktrace/releases/tag/v0.6.5)使用 Moon 0.1.20261207 和 moonc 1.0.0-rc2。Windows Native **86/86**，Wasm GC 和 JS 核心各 **46/46**。Native 包含核心用例，各后端不相加。
+
+| 验证对象 | 观察到的行为 | 复核材料 |
+| --- | --- | --- |
+| 真实打包 | JS 可消费故障包，Native 和 Wasm GC 各需恢复不同文件。诊断成立时门禁仍返回 20，修复重打后返回 0 | [三目标演示](examples/cross-target-demo/demo.mjs) |
+| 漏件与漂移 | 九行独立场景覆盖三种搜索策略、预算耗尽、默认保留同名内容与显式替换。核对补包、撤回和重放 | [独立场景](tests/december_acceptance.py) |
+| 路径与清单 | 77 项对照区分危险条目（15）和清单语义错误（诊断返回 2）。仅清单语义无效时 `diff` 仍按字节比较 | [路径对照](tests/december_paths.py) |
+| 兼容性与失败分类 | 10 组检查覆盖多段模块、消费端清单、编译归属和重复失败分类。抖动、撤回不符或未消费目标包均不能算恢复成功 | [兼容性](tests/december_compat.py) · [执行器测试](src/runner/runner_wbtest.mbt) |
+| 回滚与覆盖 | Windows 上连续 20 轮、每轮 16 次撤回与替换，未遗留锁。持续清理失败仍报错，陌生条目不会被递归删除 | [0.6.5 核验](docs/december-acceptance.md) |
+
+[公开复现指南](docs/reproduce.md)列明命令、预期结果和平台限制。[历史实验材料](docs/evidence/README.md)将可重跑的 540 行策略对照与仅能查验清单的 65 份跨机重放分开记录。
 
 ---
 
@@ -89,6 +99,7 @@ MoonBit 构建系统在安装注册表依赖时**不会执行依赖包的 `pre-b
 - **历史版本（`v0.5.0`，`42e80f0d`）**：补齐配置规则 1-based 行号与结构化 `remediation_hints`、六类声明词法线索、`--github-annotations` 与可复用 GitHub Actions 门禁工作流模板、POSIX 执行位快照绑定与 Windows 短工作路径加固。
 - **公开已发布版（`v0.6.2`，`03482cf`，同步发布 GitHub 与 Mooncakes）**：补齐 `--strategy adaptive` 自适应搜索与 `removal_checks` 逐件撤销证据（详见 [`docs/adaptive-search.md`](docs/adaptive-search.md)）、Unicode 17.0 简单大小写折叠碰撞与符号链接拦截、`replay_context_sha256` 报告上下文绑定、全量回填包与中间搜索包重建摘要校验、门禁禁止过滤测试范围与目标依赖 `.mi` 编译实证、以及历史 native 跨机重放兼容（同版工具链 16 模块 65 份跨机重放全部通过）。
 - **公开主干基线（`a773cd99`）与 `v0.6.3` 修订发布**：`a773cd99` 新增 ZIP EOCD 注释长度校验与语义版本 `replay_context_sha256` 校验；`v0.6.3` 进一步补齐完整 C0/DEL/C1 控制字符拦截、POSIX 字面反斜杠/根目录/禁止静默改名路径修复、三份十二月专项验收脚本（`tests/december_{acceptance,typst,paths}.py`）与文档口径澄清（双平台核心 Wasm GC/JS 各 44/44、Native 78/78，详细实测与发布回执见 [`docs/december-acceptance.md`](docs/december-acceptance.md)）。
+- **`v0.6.4` 与 `v0.6.5`**　前者补齐注册表兼容和重复失败分类，后者修复 Windows 反复覆盖时的输出锁清理。最终结果见第 5 节。
 - **演示**：构建 CLI 后执行 `node examples/cross-target-demo/demo.mjs`。JS 能消费原包，`wasm-gc` 与 `native` 各漏一个不同文件，修正打包后所有目标通过。
 - **一键复现命令**：
   ```bash
@@ -96,6 +107,7 @@ MoonBit 构建系统在安装注册表依赖时**不会执行依赖包的 `pre-b
   moon update
   moon check --target native --deny-warn
   moon test src/core --target wasm-gc --deny-warn
+  moon test src/core --target js --deny-warn
   moon test --target native --deny-warn
   moon build src/cmd/moonpacktrace --target native --release --deny-warn
   node examples/cross-target-demo/demo.mjs

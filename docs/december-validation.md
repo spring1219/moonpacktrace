@@ -51,7 +51,7 @@ moon tool embed --text -i source-tree/moon.mod.json -o source-tree/src/cmd/main/
 moonpacktrace diff --zip moonspec-0.3.1.zip --tree source-tree --json
 ```
 
-当前注册表缺少 `moonbitlang/parser@0.1.16` 要求的 `moonbitlang/x@0.4.39`，独立下游 `moon check` 在依赖解析阶段中止。这一项实证确认为归档缺件与打包声明对照，历史消费故障以原问题报告为据。
+当时的注册表缺少 `moonbitlang/parser@0.1.16` 要求的 `moonbitlang/x@0.4.39`，独立下游 `moon check` 在依赖解析阶段中止。这一项实证确认为归档缺件与打包声明对照，历史消费故障以原问题报告为据。
 
 ## 第二个真实库的受控回填试验
 
