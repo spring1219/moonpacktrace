@@ -224,11 +224,11 @@ pub fn compute_tree_diff(
 
 ///|
 /// Keeps checked original entries and reuses their STORE members across trials.
-pub struct ZipPatcher {
-  priv original : ZipSnapshot
-  priv stored : Map[String, @member.Member]
-  priv original_paths : Array[String]
-  priv original_keys : Map[String, Bool]
+struct ZipPatcher {
+  original : ZipSnapshot
+  stored : Map[String, @member.Member]
+  original_paths : Array[String]
+  original_keys : Map[String, Bool]
 }
 
 ///|

@@ -1,13 +1,13 @@
 # 项目状态 STATE — MoonPackTrace
 
-更新于 2026-12-24。[任务看板](../docs/04-tasks.md) · [交接簿](../docs/05-handoff.md) · [最终验收清单](../checklists/acceptance.md)
+更新于 2026-12-27。[任务看板](../docs/04-tasks.md) · [交接簿](../docs/05-handoff.md) · [最终验收清单](../checklists/acceptance.md)
 
 ## 当前
 
-- T-060 完成验收文档与证据补录。代码冻结在 `v0.6.5`（`9ec3a4e8`），保留发布标签和模块。主干 CI 固定发布工具链 rc2，保留严格检查。[发布后复验](https://github.com/spring1219/moonpacktrace/releases/tag/v0.6.5)已完成。
-- Windows 从标签重建，Native 86/86，Wasm GC 与 JS 核心各 46/46。专项复验见[交接簿](../docs/05-handoff.md)。未跟踪的旧申报材料保留原状。
+- T-062 完成面向 `moonc >= 1.0.0-rc3` 的最小解冻适配并发布 `v0.6.6`（核心提交 `efdb49e0`）。CI 解除 `rc2` 锁定并加入 `moon fmt --check`，在最新 `moonc >= 1.0.0-rc3` 下运行全套双平台、发行契约与跨机重放检查。
+- `moonc v1.0.0-rc3+59b6157b9` 下 Native 87/87、Wasm GC 与 JS 核心各 47/47、专项回归全绿。历史 `v0.6.5` 标签、Release 与未跟踪旧申报材料保持原状。
 
 ## 下一步与限制
 
-- 无进行中的代码任务。rc3 对 `ZipPatcher` 报 0102，冻结代码仍有此兼容性限制。核对实发文件使用标签，查阅新增材料使用主干[复现指南](../docs/reproduce.md)。
-- [CP07 与 CP08](../docs/evidence/README.md)分开说明。前者已补充自建输入并在冻结版复跑 540/540。后者有 65 份同版工具链历史重放记录，原始工作目录未公开，不能据清单重放。
+- `v0.6.6` 发布与双端匿名复验完成后重新冻结，作为 12 月 31 日 23:59 最终验收快照。核对实发文件与复验命令见[复现指南](../docs/reproduce.md)。
+- [CP07 与 CP08](../docs/evidence/README.md)分开说明。前者已补充自建输入并在历史 `v0.6.5` 复跑 540/540。后者有 65 份同版工具链历史重放记录，原始工作目录未公开，不能据清单重放。

@@ -6,21 +6,23 @@ MoonPackTrace（仓库：[spring1219/moonpacktrace](https://github.com/spring121
 
 > **安全提醒（重要）**：`check-pack`、`diagnose` 与 `replay` 会在隔离的临时工作目录中执行消费端命令（`--consumer-cmd` 或报告中记录的 `consumer_cmd`）。`check-pack` 还会在临时源树副本中运行 `moon package` 及其构建命令。请使用可信的源树、消费端和报告。对于包含非标准 `moon` 命令或 Shell 操作符的外部报告，`replay` 默认拒绝自动执行，除非调用方在确认可信后显式传入 `--trust-report-cmd`。
 
-## 0.6.5 更新
+## 0.6.6 更新
 
-[GitHub Release v0.6.5](https://github.com/spring1219/moonpacktrace/releases/tag/v0.6.5) · [Mooncakes](https://mooncakes.io/docs/spring1219/moonpacktrace) · [最终验收清单](https://github.com/spring1219/moonpacktrace/blob/main/checklists/acceptance.md) · [公开复现指南](https://github.com/spring1219/moonpacktrace/blob/main/docs/reproduce.md)
+[GitHub Release v0.6.6](https://github.com/spring1219/moonpacktrace/releases/tag/v0.6.6) · [Mooncakes](https://mooncakes.io/docs/spring1219/moonpacktrace) · [最终验收清单](https://github.com/spring1219/moonpacktrace/blob/main/checklists/acceptance.md) · [公开复现指南](https://github.com/spring1219/moonpacktrace/blob/main/docs/reproduce.md)
+
+- **`moonc >= 1.0.0-rc3` 严格编译适配**　调整 `ZipPatcher` 为抽象结构体以通过 `rc3` 新增的 `pub_struct_all_private`（`0102`）严格警告检查；CI 切换至最新工具链（`moonc >= 1.0.0-rc3`）并纳入 `moon fmt --check`。
+- **可执行包导入警告双版本兼容**　Native 诊断路径归一化同时支持旧版 `depends on main package` 与 `rc3` 新版 `depends on executable package` 措辞，并新增回归测试（Native **87/87**、Wasm GC 与 JS 核心各 **47/47**）。
+
+### 继承自 0.6.5 与 0.6.4 的修复
 
 - **Windows 输出目录**　发布报告或回滚后，只清理本次备份。临时清理失败时会短暂重试，持续失败仍会报错。若旧版遗留 `.mpt-publish`，请先保留原目录并改用新的空目录。请勿删除可能仍由其他进程使用的锁。
-
-### 继承自 0.6.4 的修复
-
 - **依赖解析**　支持多段模块名、带构建元数据的版本号（如 `0.1.0+build.1`），以及未发布消费端省略自身版本号或使用单段名时的额外依赖。
 - **编译证据**　只导入子模块时，门禁会指出父模块缺少编译证据并返回 `2`。请在消费端显式导入待验模块，并断言其 API。
 - **失败复验**　同一全量回填包重复运行时，若失败签名变化，返回 `13`（`FLAKY_ORACLE`）。稳定失败仍返回 `11`。两种情况都会阻止放行。
 
 ## 核心能力
 
-从早期版本升级时，请同步更新下文的工作流模板并重新执行完整门禁。安装后运行 `moonpacktrace --version` 应显示 `moonpacktrace 0.6.5`。
+从早期版本升级时，请同步更新下文的工作流模板并重新执行完整门禁。安装后运行 `moonpacktrace --version` 应显示 `moonpacktrace 0.6.6`。
 
 
 - **纯 MoonBit Native 主导**：CLI、ZIP 解析/差集/ZIP STORE 确定性重打（基于 `bobzhang/zip`）、纯 MoonBit SHA-256、安全路径过滤、只读打包规则线索（`packaging_clues`）、候选集缩减搜索、进程内回环 HTTP 注册表（基于 `moonbitlang/async`）、隔离消费编排、JSON/Markdown 报告与独立 `replay` 复验全部由 MoonBit 实现（零 Python / Shell 主控胶水）。
@@ -33,26 +35,26 @@ MoonPackTrace（仓库：[spring1219/moonpacktrace](https://github.com/spring121
 - **双模式与诚实边界**：
   - 默认 `--mode missing-only` 仅回填缺失文件，同路径字节漂移仅记录于 `content_drifted_paths` 作为负对照绝不覆盖；可选 `--mode missing-or-drifted` 支持诊断并恢复 ZIP 内同路径字节过期的生成物（并在报告与 `replay` 中显式区分 `recovered_files` 与 `replaced_drifted_files`）；
   - 结论严格限定于固定下游用例与指定目标下经复验足够恢复的文件组，**不宣称全局最小解或上游代码根因**；
-  - 0.6.5 拒绝 ZIP 中的同名条目、规范化后重名、经 Unicode 17.0 简单大小写折叠后同名的路径、全部 C0/DEL/C1 控制字符和带符号链接属性的条目。为使压缩包能在不同文件系统间搬迁，大小写碰撞在 Linux 上也会被拒绝。路径穿越、绝对路径、POSIX 路径规范化静默改名和源树或消费树中逃逸的符号链接均返回 `15`（`UNSAFE_PATH_REJECTED`）；非法 `moon.mod` 清单（如模块名、版本或依赖格式非法）在 `diagnose` 中明确拒收并返回 `2`（`diff` 仅比较文件差集，不校验清单语义）。
+  - 0.6.6 拒绝 ZIP 中的同名条目、规范化后重名、经 Unicode 17.0 简单大小写折叠后同名的路径、全部 C0/DEL/C1 控制字符和带符号链接属性的条目。为使压缩包能在不同文件系统间搬迁，大小写碰撞在 Linux 上也会被拒绝。路径穿越、绝对路径、POSIX 路径规范化静默改名和源树或消费树中逃逸的符号链接均返回 `15`（`UNSAFE_PATH_REJECTED`）；非法 `moon.mod` 清单（如模块名、版本或依赖格式非法）在 `diagnose` 中明确拒收并返回 `2`（`diff` 仅比较文件差集，不校验清单语义）。
   - 预算耗尽、非确定性抖动或撤回未重现原错均明确返回非零失败状态，**严禁报 `RECOVERED`**。
 
 ## 安装与快速试用
 
-先按 [MoonBit 官方下载指南](https://www.moonbitlang.com/download/) 安装工具链，用 `moon version --all` 核对版本。赛事最低要求为 moonc 1.0.0-rc1。**复验 v0.6.5 请使用 Moon 0.1.20261207、moonc 1.0.0-rc2+ca74ebe6d**。rc3 的新增警告 0102 会使严格构建失败，见[工具链说明](https://github.com/spring1219/moonpacktrace/blob/main/docs/reproduce.md)。构建 Native CLI 时 Linux 需要 C 编译器，Windows 请在已配置 MSVC 和 Windows SDK 的 x64 开发者终端运行。JS 和跨目标演示需要 Node.js 22 或更高版本。
+先按 [MoonBit 官方下载指南](https://www.moonbitlang.com/download/) 安装工具链，用 `moon version --all` 核对版本。**十二月验收与本版均要求 `moonc` 版本不低于 `1.0.0-rc3`**（实测基准：`moon 0.1.20261218`、`moonc v1.0.0-rc3+59b6157b9`），见[复现指南](https://github.com/spring1219/moonpacktrace/blob/main/docs/reproduce.md)。构建 Native CLI 时 Linux 需要 C 编译器，Windows 请在已配置 MSVC 和 Windows SDK 的 x64 开发者终端运行。JS 和跨目标演示需要 Node.js 22 或更高版本。
 
 首次使用请先运行 `moon update` 更新依赖索引。如果默认方式无法访问索引，可以按下文的构建步骤切换到 API 模式。
 
 ### 安装公开版或检出标签
 
-使用 MoonBit 工具链安装 `spring1219/moonpacktrace@0.6.5`，或从 GitHub 检出对应标签 `v0.6.5` 构建。
+使用 MoonBit 工具链安装 `spring1219/moonpacktrace@0.6.6`，或从 GitHub 检出对应标签 `v0.6.6` 构建。
 
 ```bash
-# 直接安装公开 CLI（Mooncakes 0.6.5）
-moon install spring1219/moonpacktrace/cmd/moonpacktrace@0.6.5
+# 直接安装公开 CLI（Mooncakes 0.6.6）
+moon install spring1219/moonpacktrace/cmd/moonpacktrace@0.6.6
 moonpacktrace --version
 
-# 或下载 GitHub v0.6.5 源码自行构建
-git clone --branch v0.6.5 --depth 1 https://github.com/spring1219/moonpacktrace.git
+# 或下载 GitHub v0.6.6 源码自行构建
+git clone --branch v0.6.6 --depth 1 https://github.com/spring1219/moonpacktrace.git
 cd moonpacktrace
 ```
 
@@ -67,7 +69,7 @@ name = "example/consumer"
 version = "0.1.0"
 ```
 
-在该目录运行 `moon add spring1219/moonpacktrace@0.6.5`。创建 `moon.pkg`，只在黑盒测试中导入核心包。
+在该目录运行 `moon add spring1219/moonpacktrace@0.6.6`。创建 `moon.pkg`，只在黑盒测试中导入核心包。
 
 ```moonbit
 import { "spring1219/moonpacktrace/core" } for "test"
@@ -114,9 +116,9 @@ _build/native/release/build/cmd/moonpacktrace/moonpacktrace.exe --version
 
 构建后运行 `node examples/cross-target-demo/demo.mjs`，可验证同一个 ZIP 在三个目标上的消费差异、诊断与发布门禁。示例不需要联网安装依赖。见[跨目标演示](examples/cross-target-demo/README.md)。
 
-固定版本的公开发行包验证可使用[生态对照脚本](https://github.com/spring1219/moonpacktrace/blob/v0.6.5/examples/ecosystem-audit/README.md)。它分别记录原包消费、单文件删件、恢复与搬迁重放，并保留一个编译兼容性负例。
+固定版本的公开发行包验证可使用[生态对照脚本](https://github.com/spring1219/moonpacktrace/blob/main/examples/ecosystem-audit/README.md)。它分别记录原包消费、单文件删件、恢复与搬迁重放，并保留一个编译兼容性负例。
 
-比较三种缩减策略时，可在完整仓库中运行 [benchmark.py](https://github.com/spring1219/moonpacktrace/blob/v0.6.5/examples/strategy-benchmark/benchmark.py)，将已构建的 CLI 路径作为第一个参数。
+比较三种缩减策略时，可在完整仓库中运行 [benchmark.py](https://github.com/spring1219/moonpacktrace/blob/main/examples/strategy-benchmark/benchmark.py)，将已构建的 CLI 路径作为第一个参数。
 
 ## CLI 用法
 
@@ -199,7 +201,7 @@ moonpacktrace check-pack --tree path/to/source-tree --consumer path/to/consumer 
 
 ### GitHub Actions 接入
 
-将[发布门禁工作流](examples/github-action/release-pack-gate.yml)复制到库仓库的 `.github/workflows/`。把 `CONSUMER_FIXTURE` 指向独立下游 MoonBit 模块，并在其中依赖本次打包的同名同版本库。按库支持的后端改 `CONSUMER_TARGETS`，按用例改消费命令。模板通过 `MOONPACKTRACE_REF` 固定经审计的 [v0.6.5 源码提交 447ee35e](https://github.com/spring1219/moonpacktrace/commit/447ee35e2cde521f03e503f42d3ac74b491bc825) 并在 CI 中校验完整提交号后构建工具。已复制的旧模板请同步更新构建和验证两个步骤。消费模块要在 `moon.pkg` 中实际导入库并断言关键 API。用忽略规则将下游样例排除在库的发布包之外。
+将[发布门禁工作流](examples/github-action/release-pack-gate.yml)复制到库仓库的 `.github/workflows/`。把 `CONSUMER_FIXTURE` 指向独立下游 MoonBit 模块，并在其中依赖本次打包的同名同版本库。按库支持的后端改 `CONSUMER_TARGETS`，按用例改消费命令。模板通过 `MOONPACKTRACE_REF` 固定经审计的 [v0.6.6 源码提交 efdb49e0](https://github.com/spring1219/moonpacktrace/commit/efdb49e0b0142f820852bd3cd987da994d750764) 并在 CI 中校验完整提交号后构建工具。已复制的旧模板请同步更新构建和验证两个步骤。消费模块要在 `moon.pkg` 中实际导入库并断言关键 API。用忽略规则将下游样例排除在库的发布包之外。
 
 工作流在仓库外创建新的消费和报告目录，逐项核对请求目标、报告目标、门禁退出码和 `packed.zip` 摘要。非零退出会使检查失败，已生成的报告仍会上传。发布时使用本次通过检查的同一份 ZIP。若另行打包，应再核对实际交付的文件。请仅对可信代码运行工作流。
 
@@ -244,12 +246,12 @@ moonpacktrace replay --report path/to/report-dir/report.json --repeat 2
 
 ## 公开版文档与申报材料
 
-验收代码冻结在 [v0.6.5](https://github.com/spring1219/moonpacktrace/tree/v0.6.5)。Windows 实发附件 Native 86/86，Wasm GC 和 JS 核心各 46/46。主干另附修订后的文档和历史材料。运行专项脚本请检出完整仓库，发布模块只含源码、许可证、使用说明、跨目标示例和工作流模板。
+验收代码冻结在 [v0.6.6](https://github.com/spring1219/moonpacktrace/tree/v0.6.6)（兼容 `moonc >= 1.0.0-rc3`，Native 87/87、Wasm GC 与 JS 核心各 47/47；历史 `v0.6.5` 保留在标签与 Release）。主干另附修订后的文档和历史材料。运行专项脚本请检出完整仓库，发布模块只含源码、许可证、使用说明、跨目标示例和工作流模板。
 
 - [十二月验收记录](https://github.com/spring1219/moonpacktrace/blob/main/docs/december-acceptance.md) · [历次验收与发布记录](https://github.com/spring1219/moonpacktrace/blob/main/docs/acceptance-20261214.md)
 - [黑客松十二月赛项目申报书（详版）](https://github.com/spring1219/moonpacktrace/blob/main/HACKATHON_PROPOSAL.md) · [飞书申报表对应版（8 栏目）](https://github.com/spring1219/moonpacktrace/blob/main/docs/moonpacktrace_%E9%A1%B9%E7%9B%AE%E7%94%B3%E6%8A%A5%E4%B9%A6.md)
 - [策略对照与两个额外生态包试验](https://github.com/spring1219/moonpacktrace/blob/main/docs/december-validation.md)
-- [历史实验材料](https://github.com/spring1219/moonpacktrace/blob/main/docs/evidence/README.md) · [项目复盘](https://github.com/spring1219/moonpacktrace/blob/main/docs/06-retro.md) · [项目踩坑笔记](https://github.com/spring1219/moonpacktrace/blob/v0.6.5/playbooks/troubleshooting.md)
+- [历史实验材料](https://github.com/spring1219/moonpacktrace/blob/main/docs/evidence/README.md) · [项目复盘](https://github.com/spring1219/moonpacktrace/blob/main/docs/06-retro.md) · [项目踩坑笔记](https://github.com/spring1219/moonpacktrace/blob/main/playbooks/troubleshooting.md)
 
 ## 许可证
 

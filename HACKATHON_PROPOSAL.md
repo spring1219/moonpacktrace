@@ -1,14 +1,14 @@
 ﻿# MoonBit 2026 开发者黑客松（12月赛季）项目申报书
 
 > **仓库地址**：https://github.com/spring1219/moonpacktrace
-> **飞书申报表对应版**：[`docs/moonpacktrace_项目申报书.md`](docs/moonpacktrace_项目申报书.md) · **v0.6.5 最终验收清单**：[`checklists/acceptance.md`](checklists/acceptance.md)
+> **飞书申报表对应版**：[`docs/moonpacktrace_项目申报书.md`](docs/moonpacktrace_项目申报书.md) · **v0.6.6 最终验收清单**：[`checklists/acceptance.md`](checklists/acceptance.md)
 
-[Mooncakes 0.6.5](https://mooncakes.io/docs/spring1219/moonpacktrace) · [GitHub v0.6.5](https://github.com/spring1219/moonpacktrace/releases/tag/v0.6.5) · [十二月验收记录](docs/december-acceptance.md)
+[Mooncakes 0.6.6](https://mooncakes.io/docs/spring1219/moonpacktrace) · [GitHub v0.6.6](https://github.com/spring1219/moonpacktrace/releases/tag/v0.6.6) · [十二月验收记录](docs/december-acceptance.md)
 
-当前发布源码版本为 **0.6.5**。本版修复 Windows 上反复覆盖报告时偶发的锁目录清理失败，保留多段模块兼容、编译归属和回填稳定性检查。发布包摘要和安装复验记录见 [GitHub Release v0.6.5](https://github.com/spring1219/moonpacktrace/releases/tag/v0.6.5)。
+当前发布源码版本为 **0.6.6**。本版面向 12 月正式验收的 `moonc >= 1.0.0-rc3` 门槛完成最小适配（消除 `ZipPatcher` `[0102]` 严格警告、兼容 `rc3` `executable package` 警告、解除 CI 的 `rc2` 锁定并新增 `moon fmt --check`），继承 `0.6.5` 的 Windows 锁清理、多段模块兼容与编译归属修复。发布包摘要和安装复验记录见 [GitHub Release v0.6.6](https://github.com/spring1219/moonpacktrace/releases/tag/v0.6.6)。
 
 ```bash
-moon install spring1219/moonpacktrace/cmd/moonpacktrace@0.6.5
+moon install spring1219/moonpacktrace/cmd/moonpacktrace@0.6.6
 moonpacktrace --version
 ```
 
@@ -74,9 +74,9 @@ MoonBit 构建系统在安装注册表依赖时**不会执行依赖包的 `pre-b
 
 `v0.4.0` 的默认搜索保留字典序，另提供以路径、未绑定符号和打包规则重排候选的 `guided`。同一预算下，`audit/frame` 两个目标的冷安装各从 35 降至 13，原 Typst 试验分别从 9 降至 8 和保持 8。相同输入和目标的恢复文件、补包摘要及撤回结论一致。 补审对照显示，无提示时两种策略同为 24 次冷安装，误导线索时 `guided` 从 24 增至 31 次。同一误导用例的搜索预算为 23 时，`ddmin` 三次均完成，`guided` 三次均耗尽。因此字典序仍为默认。另从 Mooncakes 真实归档复核 Moonspec 历史缺件，并在公开 `bobzhang/zip` 上做受控删件和独立复验。[完整对照记录](docs/december-validation.md)
 
-### 5. v0.6.5 关键能力与负例验证
+### 5. v0.6.6 关键能力与负例验证
 
-[发布附件复验](https://github.com/spring1219/moonpacktrace/releases/tag/v0.6.5)使用 Moon 0.1.20261207 和 moonc 1.0.0-rc2。Windows Native **86/86**，Wasm GC 和 JS 核心各 **46/46**。Native 包含核心用例，各后端不相加。
+`v0.6.6` 基于 `moon 0.1.20261218` 与 **`moonc v1.0.0-rc3+59b6157b9`** 通过严格 `--deny-warn` 检查与全量测试（Native **87/87**、Wasm GC 和 JS 核心各 **47/47**；Native 包含核心用例，各后端不相加；历史 `v0.6.5` `rc2` 附件复验记录保留在 [Release v0.6.5](https://github.com/spring1219/moonpacktrace/releases/tag/v0.6.5)）。
 
 | 验证对象 | 观察到的行为 | 复核材料 |
 | --- | --- | --- |

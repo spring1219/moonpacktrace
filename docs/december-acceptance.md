@@ -1,10 +1,17 @@
 # MoonPackTrace 十二月验收记录
 
-[v0.6.5 最终验收清单](../checklists/acceptance.md) · [公开复现指南](reproduce.md) · [历史实验材料](evidence/README.md) · [项目复盘](06-retro.md)
+[v0.6.6 最终验收清单](../checklists/acceptance.md) · [公开复现指南](reproduce.md) · [历史实验材料](evidence/README.md) · [项目复盘](06-retro.md)
 
-2026-12-24 补录。最终工程验收基线为 `v0.6.5`（`9ec3a4e8`）。原始申报范围以 [12 月 7 日的申报书](https://github.com/spring1219/moonpacktrace/blob/aa229e1/docs/moonpacktrace_项目申报书.md) 和[同期技术说明](https://github.com/spring1219/moonpacktrace/blob/aa229e1/HACKATHON_PROPOSAL.md)为准。当前文档记录工程自验，最终结论由赛事组给出。
+2026-12-27 更新。针对 12 月正式验收指南将编译器最低要求提升至 **`moonc >= 1.0.0-rc3`**，以最小范围解冻发布 **`v0.6.6`**（核心提交 [`efdb49e0`](https://github.com/spring1219/moonpacktrace/commit/efdb49e0b0142f820852bd3cd987da994d750764)）。原始申报范围以 [12 月 7 日的申报书](https://github.com/spring1219/moonpacktrace/blob/aa229e1/docs/moonpacktrace_项目申报书.md) 和[同期技术说明](https://github.com/spring1219/moonpacktrace/blob/aa229e1/HACKATHON_PROPOSAL.md)为准。当前文档记录工程自验，最终结论由赛事组给出。
 
-## 0.6.5 发布核验
+## 0.6.6 发布与 `moonc >= 1.0.0-rc3` 适配核验
+
+[正式源码](https://github.com/spring1219/moonpacktrace/tree/v0.6.6) · [GitHub 发布说明](https://github.com/spring1219/moonpacktrace/releases/tag/v0.6.6) · [Mooncakes ZIP](https://download.mooncakes.io/user/spring1219/moonpacktrace/0.6.6.zip)
+
+- **适配背景**：2026-12-27 十二月正式验收通知要求 `moonc` 版本不低于 `1.0.0-rc3`。原 `v0.6.5` 在 `moonc v1.0.0-rc3+59b6157b9` 下暴露两处兼容问题：① `src/core/archive.mbt:227` 的 `pub struct ZipPatcher` 全私有字段触发新增警告 `0102`（`pub_struct_all_private`），导致 `--deny-warn` 检查与模板构建失败、主干 CI 被迫锁定 `rc2`；② `moon 0.1.20261218` 将可执行包导入警告由 `depends on main package` 改为 `depends on executable package`，致 `src/core/diagnostic.mbt:275-289` 路径归一化失配并使 `tests/legacy_native.py` 失败。
+- **最小修复与验证**：核心提交 [`efdb49e0`](https://github.com/spring1219/moonpacktrace/commit/efdb49e0b0142f820852bd3cd987da994d750764) 消除 `ZipPatcher` 警告、同时兼容新旧两种导入警告措辞并新增核心单测，解除 CI 的 `rc2` 锁定并新增 `moon fmt --check`。在 `moon 0.1.20261218` / `moonc v1.0.0-rc3+59b6157b9` 下，严格 `--deny-warn` 全量通过（Wasm GC 与 JS 核心各 **47/47**、Native **87/87**、Release CLI `0.6.6`、`demo.mjs`、77 项路径、10 组兼容、9 行验收、34 项 DS-01、`legacy_native.py`、5 项注册表及 48 文件分发审计）。示例模板固定到 `efdb49e0`，可用 `git diff --exit-code efdb49e0b0142f820852bd3cd987da994d750764 v0.6.6 -- src moon.mod` 核对源码零差异。发布后 CI 与双渠道 ZIP 摘要见 [GitHub Release v0.6.6](https://github.com/spring1219/moonpacktrace/releases/tag/v0.6.6)。
+
+## 0.6.5 发布核验（历史 `rc2` 基线）
 
 [正式源码](https://github.com/spring1219/moonpacktrace/tree/v0.6.5) · [GitHub 发布说明](https://github.com/spring1219/moonpacktrace/releases/tag/v0.6.5) · [Mooncakes ZIP](https://download.mooncakes.io/user/spring1219/moonpacktrace/0.6.5.zip)
 

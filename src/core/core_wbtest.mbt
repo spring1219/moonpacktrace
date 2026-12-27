@@ -1244,6 +1244,39 @@ test "native main-package warning normalizes only the quoted consumer root" {
 }
 
 ///|
+test "native executable-package warning (rc3+) normalizes only the quoted consumer root" {
+  let prefix = "Warning: Package `demo/app` depends on executable package `demo/tool/cmd` via `import` in package directory "
+  let suffix = ". This dependency will become an error in a future release. Move reusable APIs into a library package and keep executable packages as entrypoints."
+  let mixed_suffix = ". This dependency will become an error in a future release. Move reusable APIs into a non-main package and keep main packages as entrypoints."
+  let warning = prefix + "\"<TMP>\"" + suffix
+  let win = prefix + "\"\\\\?\\<TMP>\"" + suffix
+  let mixed = prefix + "\"\\\\?\\<TMP>\"" + mixed_suffix
+  let dl = "Downloading demo/tool@1.0.0\n"
+  let tail = "\nError: [4067]\nExecutable packages must define a `fn main` entry point."
+  let old = render_error_signature(1, dl + win + tail)
+  let plain = render_error_signature(1, dl + warning + tail)
+  assert_eq(
+    extract_error_signature(1, "", dl + win + tail, [], native_moon=true),
+    plain,
+  )
+  assert_true(
+    legacy_error_signatures(
+      1,
+      "",
+      dl + warning + tail,
+      [],
+      recorded=old,
+      legacy_paths=false,
+      native_moon=true,
+    ).contains(old),
+  )
+  assert_not_eq(
+    extract_error_signature(1, "", dl + mixed + tail, [], native_moon=true),
+    render_error_signature(1, dl + prefix + "\"<TMP>\"" + mixed_suffix + tail),
+  )
+}
+
+///|
 test "replay context remains required for previous bound report versions" {
   for
     version in [
