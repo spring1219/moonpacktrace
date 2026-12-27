@@ -272,7 +272,10 @@ fn normalize_diagnostic_impl(
 fn main_package_warning_path(text : String, windows~ : Bool) -> String? {
   let plain = "\"<TMP>\""
   let extended = "\"\\\\?\\<TMP>\""
-  guard text.contains(" depends on main package ") else { return None }
+  guard text.contains(" depends on main package ") ||
+    text.contains(" depends on executable package ") else {
+    return None
+  }
   let lines = text.split("\n").map(s => s.to_owned()).collect()
   let start = download_start(lines)
   let i = start + download_header(lines, start).length()
@@ -280,15 +283,23 @@ fn main_package_warning_path(text : String, windows~ : Bool) -> String? {
   let before = if lines[i].contains(extended) { extended } else { plain }
   let after = if windows { extended } else { plain }
   let parts = lines[i].split("`").collect()
-  let suffix = ". This dependency will become an error in a future release. Move reusable APIs into a non-main package and keep main packages as entrypoints."
+  let main_suffix = ". This dependency will become an error in a future release. Move reusable APIs into a non-main package and keep main packages as entrypoints."
+  let exec_suffix = ". This dependency will become an error in a future release. Move reusable APIs into a library package and keep executable packages as entrypoints."
   guard parts.length() == 7 &&
     parts[0] == "Warning: Package " &&
-    parts[2] == " depends on main package " &&
     parts[4] == " via " &&
-    parts[5] == "import" &&
-    parts[6] == (" in package directory " + before + suffix)[:] else {
+    parts[5] == "import" else {
     return None
   }
+  let matched_kind = (
+      parts[2] == " depends on main package " &&
+      parts[6] == (" in package directory " + before + main_suffix)[:]
+    ) ||
+    (
+      parts[2] == " depends on executable package " &&
+      parts[6] == (" in package directory " + before + exec_suffix)[:]
+    )
+  guard matched_kind else { return None }
   for name in [parts[1], parts[3]] {
     let segments = name.split("/").collect()
     guard segments.length() >= 2 &&
