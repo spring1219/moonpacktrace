@@ -194,3 +194,9 @@ Moon 在 `MOON_WORK` 与弃用的 `MOON_NO_WORKSPACE` 同时存在时会向错�
 - **验证**　运行 `moon test src/runner --target native --deny-warn -f "*publication*"`。20 轮共 320 次回滚及替换均通过，Native 86/86。
 - **❌ 避免**　递归清除未知文件、抢占已有锁、忽略报错或重试整个写入事务。
 - **来源**　MoonPackTrace 0.6.5，2026-12-22。
+
+### Moon 能打包，旧版 CLI 却报告 moon.mod 缺少名称或版本
+
+- 在 0.6.6 中，同一行用分号分隔 `name` 和 `version` 或在等号后换行，会触发按行读取的问题。
+- 使用 0.6.7 或更新版本重新检查原始 ZIP。若必须使用旧版，从源码运行 `moon fmt` 再重新打包，并保留原 ZIP 供比对。
+- [命令行对照](../tests/december_compat.py)的 `test_manifest_layouts` 同时验证直接 Moon 消费和工具的诊断、门禁结果。

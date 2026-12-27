@@ -1,24 +1,24 @@
-﻿# MoonPackTrace v0.6.6 最终验收清单
+﻿# MoonPackTrace v0.6.7 最终验收清单
 
-验收代码基于 `v0.6.6` 核心提交 [`efdb49e0`](https://github.com/spring1219/moonpacktrace/commit/efdb49e0b0142f820852bd3cd987da994d750764)（2026-12-27 针对正式验收指南 `moonc >= 1.0.0-rc3` 门槛完成最小适配并重新冻结）。下表记录项目自验，赛事结论由主办方给出。
+验收代码基于 `v0.6.7` 核心提交 [`68c93bb4`](https://github.com/spring1219/moonpacktrace/commit/68c93bb416a145882cf43f658ec7df9113fa0429)（2026-12-27，兼容两种未格式化的清单布局）。下表记录项目自验，赛事结论由主办方给出。
 
-[公开复现指南](../docs/reproduce.md) · [发布后复验](https://github.com/spring1219/moonpacktrace/releases/tag/v0.6.6) · [项目复盘](../docs/06-retro.md)
+[公开复现指南](../docs/reproduce.md) · [发布后复验](https://github.com/spring1219/moonpacktrace/releases/tag/v0.6.7) · [项目复盘](../docs/06-retro.md)
 
 ## 九项要求与证据
 
-| 要求 | v0.6.6 自验结果 | 核对入口 |
+| 要求 | v0.6.7 自验结果 | 核对入口 |
 | --- | --- | --- |
 | 1. 主要语言与编译器 | 核心、执行器、CLI 均为 MoonBit。全量验证与 CI 均使用 `moonc >= 1.0.0-rc3`（实测 `moonc v1.0.0-rc3+59b6157b9`），`--deny-warn` 零警告 | [源码](../src) · `moon version --all` |
-| 2. 公开仓库与提交 | 匿名检出仓库与标签成功，提交记录与发布 PR 清晰可追溯 | [提交历史](https://github.com/spring1219/moonpacktrace/commits/main/) · [发布说明](https://github.com/spring1219/moonpacktrace/releases/tag/v0.6.6) |
+| 2. 公开仓库与提交 | 按复现指南匿名检出标签，核对提交和发布 PR | [提交历史](https://github.com/spring1219/moonpacktrace/commits/main/) · [发布说明](https://github.com/spring1219/moonpacktrace/releases/tag/v0.6.7) |
 | 3. 核心功能 | `diff` 比较归档，`diagnose` 按目标定位，`replay` 核验，`check-pack` 阻止缺件包发布 | [核心](../src/core) · [执行器](../src/runner) · [CLI](../src/cmd/moonpacktrace) |
 | 4. README | 提供目标、安装、源码构建、示例、退出码与执行风险；`moonc >= 1.0.0-rc3` 下零警告可复现 | [使用说明](../README.md) |
 | 5. 持续集成 | Windows 和 Ubuntu 最新 `moonc >= 1.0.0-rc3` 下运行 `moon fmt --check`、严格检查、三后端测试、构建、发行契约和 Windows 到 Linux 的跨机重放 | [工作流](../.github/workflows/ci.yml) · [Actions](https://github.com/spring1219/moonpacktrace/actions) |
-| 6. 可运行示例 | 原包 JS 通过，另两目标各缺一件。门禁对故障包返回 20，修复后返回 0；另附最小 `moon add` 库例 | [三目标演示](../examples/cross-target-demo/README.md) |
-| 7. 核心路径测试 | `moonc v1.0.0-rc3` 下 Native **87/87**，Wasm GC 和 JS 核心各 **47/47**。专项覆盖兼容性、路径、恢复、撤回、重放、注册表、分发、Typst 与输出锁 | [十二月验收记录](../docs/december-acceptance.md) · [专项脚本](../tests) |
-| 8. Mooncakes | `spring1219/moonpacktrace@0.6.6` 可匿名安装与消费。两渠道模块各 48 个文件，路径与内容逐字节匹配标签 | [Mooncakes](https://mooncakes.io/docs/spring1219/moonpacktrace) · [公开 ZIP](https://download.mooncakes.io/user/spring1219/moonpacktrace/0.6.6.zip) |
+| 6. 可运行示例 | 原包 JS 通过，另两目标各缺一件，混合诊断返回 10。门禁对故障包返回 20，修复后返回 0；另附最小 `moon add` 库例 | [三目标演示](../examples/cross-target-demo/README.md) |
+| 7. 核心路径测试 | `moonc v1.0.0-rc3` 下 Native **90/90**，Wasm GC 和 JS 核心各 **50/50**。专项覆盖 11 组兼容性、路径、恢复、撤回、重放、注册表、分发、Typst 与输出锁 | [十二月验收记录](../docs/december-acceptance.md) · [专项脚本](../tests) |
+| 8. Mooncakes | `spring1219/moonpacktrace@0.6.7` 按复现指南匿名安装与消费。核对两渠道各 48 个文件的路径与内容，实测结果见发布说明 | [Mooncakes](https://mooncakes.io/docs/spring1219/moonpacktrace) · [公开 ZIP](https://download.mooncakes.io/user/spring1219/moonpacktrace/0.6.7.zip) |
 | 9. 开源许可 | Apache-2.0。Unicode 数据的版本、来源与许可随源码保留，申报书列出依赖和参考项目 | [许可证](../LICENSE) · [Unicode 声明](../src/core/path_case.mbt) · [申报书](../docs/moonpacktrace_项目申报书.md) |
 
-Native 已含核心测试。不同后端、专项脚本、压力轮次和[历史实验](../docs/evidence/README.md)分开计数。Windows 发布前本地审计受权限限制跳过三项符号链接检查，Linux CI 另执行相同审计。
+Native 已含核心测试。不同后端、专项脚本、压力轮次和[历史实验](../docs/evidence/README.md)分开计数。各版本的系统与权限限制见[十二月验收记录](../docs/december-acceptance.md)。
 
 ## 历次验收记录
 

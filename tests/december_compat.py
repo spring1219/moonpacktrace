@@ -50,11 +50,14 @@ class ConsumerCompatibility(unittest.TestCase):
     def setUp(self):
         tmp = TemporaryDirectory(prefix="mpt-compat-")
         self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name).resolve()
+        self.fixture(Path(tmp.name).resolve())
+
+    def fixture(self, root):
+        self.root = root
         self.lib = self.root / "lib"
         self.client = self.root / "client"
         self.registry = self.root / "registry"
-        self.registry.mkdir()
+        self.registry.mkdir(parents=True)
 
     def invoke(self, action, archive, *options):
         out = self.root / action
@@ -89,6 +92,9 @@ class ConsumerCompatibility(unittest.TestCase):
               'import { ' + ", ".join(map(json.dumps, imports)) + ' } for "test"\n')
         write(self.client / "app_test.mbt", 'test "score" { assert_true(' + check + ') }\n')
 
+        self.check_consumption(module, version, archive, ["js", "wasm-gc"])
+
+    def check_consumption(self, module, version, archive, targets):
         # Direct Moon control uses the same archive in a separate local cache.
         # The CLI gets only the extra dependency and must serve its own target ZIP.
         home = self.root / "home"
@@ -99,7 +105,7 @@ class ConsumerCompatibility(unittest.TestCase):
         base = "http://127.0.0.1:1"
         write(home / "config.json", json.dumps(dict(
             api=base, index=base + "/git/index", download=base)))
-        for target in ("js", "wasm-gc"):
+        for target in targets:
             direct = run(stock, "moon", "test", "--target", target, "--deny-warn",
                          MOON_HOME=str(home), MOON_REGISTRY_API="0")
             self.assertEqual(direct.returncode, 0, direct.stdout + direct.stderr)
@@ -107,19 +113,49 @@ class ConsumerCompatibility(unittest.TestCase):
 
         for action, expected in [("diagnose", 10), ("check-pack", 0)]:
             with self.subTest(action=action):
-                result, out = self.invoke(action, archive, "--target", "js,wasm-gc")
+                result, out = self.invoke(action, archive, "--target", ",".join(targets))
                 self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
                 report = json.loads((out / "report.json").read_bytes())
                 if action == "check-pack":
                     self.assertEqual(report["pack_status"], "PACK_VERIFIED")
                     self.assertEqual(entries(out / "packed.zip"), entries(archive))
-                self.assertEqual([t["target"] for t in report["targets"]], ["js", "wasm-gc"])
+                self.assertEqual([t["target"] for t in report["targets"]], targets)
                 for t in report["targets"]:
                     self.assertEqual(t["status"], "ORIGINAL_ALREADY_PASSES")
                     self.assertEqual(t["target_verification"], "verified")
                     self.assertTrue(t["trial_log"])
                     for row in t["trial_log"]:
                         self.assertTrue(row["passed"] and row["target_zip_fetches"] > 0)
+
+    def test_manifest_layouts(self):
+        root = self.root
+        layouts = {
+            "inline": 'name = "audit/calc"; version = "0.1.0"\n',
+            "split": 'name =\n  "audit/calc"\nversion = "0.1.0"\n',
+        }
+        for label, text in layouts.items():
+            for formatted in (False, True):
+                with self.subTest(layout=label, formatted=formatted):
+                    # Keep the cache, source and output of each control independent.
+                    self.fixture(root / f"{label}-{formatted}")
+                    manifest = self.lib / "moon.mod"
+                    write(manifest, text)
+                    write(self.lib / "moon.pkg", "")
+                    write(self.lib / "calc.mbt", "pub fn score() -> Int { 17 }\n")
+                    write(self.client / "moon.mod", 'name = "audit/client"\n'
+                          'import { "audit/calc@0.1.0" }\n')
+                    write(self.client / "moon.pkg", 'import { "audit/calc" } for "test"\n')
+                    write(self.client / "app_test.mbt", 'test "score" { assert_eq(@calc.score(), 17) }\n')
+                    if formatted:
+                        fmt = run(self.lib, "moon", "fmt")
+                        self.assertEqual(fmt.returncode, 0, fmt.stdout + fmt.stderr)
+                        self.assertNotEqual(manifest.read_text(encoding="utf-8"), text)
+                    expected = manifest.read_bytes()
+                    check = run(self.lib, "moon", "check", "--target", "js", "--deny-warn")
+                    self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
+                    archive = package(self.lib)
+                    self.assertEqual(entries(archive)["moon.mod"], expected)
+                    self.check_consumption("audit/calc", "0.1.0", archive, ["js"])
 
     def test_plain(self):
         self.healthy()

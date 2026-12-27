@@ -1,5 +1,7 @@
 ﻿# 0.6.0-dev 成品审查整改回执
 
+> 历史记录，结论仅适用于下文标注的版本或提交。本版请查阅[验收清单](../checklists/acceptance.md)和[复现指南](reproduce.md)。
+
 2026-12-12 UTC · [原审查](product-audit-d603022.md) · [运行时 bd92716](https://github.com/spring1219/moonpacktrace/commit/bd92716e18f0fcbc2b9f0a1401eaef5e9534ef07) · [双平台运行](https://github.com/spring1219/moonpacktrace/actions/runs/48995350147)
 
 以审查提交 `2a5d91a` 和后续修复 `692ba69` 为基础。模板固定到 `bd92716`。模板、分发测试与文档的后续提交沿用同一份运行时代码。这里记录开发分支的验收，正式标签仍为 `v0.5.0`。

@@ -1390,3 +1390,63 @@ test "local client imports do not relax the published module contract" {
     is Err(_),
   )
 }
+
+///|
+test "manifest fields and imports span lines or share one declaration line" {
+  let inline =
+    #|name = "demo/calc"; version = "1.0.0"; import { "demo/a@0.1.0", "demo/b@1.2.3" }
+  let split =
+    #|name = // comment with a fake "identity"
+    #|  "demo/calc"
+    #|version =
+    #|  "1.0.0"
+    #|import {
+    #|  "demo/a@0.1.0", // } "bad@0"
+    #|  "demo/b@1.2.3",
+    #|}
+  for text in [inline, split] {
+    let parsed = parse_moon_mod(text).unwrap()
+    assert_eq(parsed.name, "demo/calc")
+    assert_eq(parsed.version, "1.0.0")
+    assert_eq(parsed.imports, [("demo/a", "0.1.0"), ("demo/b", "1.2.3")])
+    assert_eq(parse_consumer_imports(text), Ok(["demo/a", "demo/b"]))
+  }
+}
+
+///|
+test "manifest reads top-level keys only and preserves quoted punctuation" {
+  let text =
+    #|name = "demo/calc"; version = "1.0.0"
+    #|description = "https://demo/; name = \"fake\"; } // import {"
+    #|keywords = ["}", "version", ";", "name"]
+    #|options(
+    #|  name = "bad/name",
+    #|  version = "9.9.9",
+    #|  metadata = { "import": ["bad@0"] },
+    #|)
+    #|// import { "unused/bad@1" }
+    #|import { "demo/real@0.1.0" }; repository = "https://demo/"
+  let parsed = parse_moon_mod(text).unwrap()
+  assert_eq(parsed.name, "demo/calc")
+  assert_eq(parsed.version, "1.0.0")
+  assert_eq(parsed.imports, [("demo/real", "0.1.0")])
+  assert_true(
+    parse_moon_mod("namespace = \"demo/calc\"\nversion = \"1.0.0\"") is Err(_),
+  )
+}
+
+///|
+test "compact manifests cannot hide malformed imports or unfinished values" {
+  let base = "name = \"demo/calc\"; version = \"1.0.0\"; "
+  for
+    suffix in [
+      "import { \"demo/../bad@0.1.0\" }", "import { \"demo/ok@1.0.0\", \"bad-spec\" }",
+      "import { \"demo/open@0.1.0\"", "import { \"demo/open@0.1.0",
+    ] {
+    assert_true(parse_moon_mod(base + suffix) is Err(_))
+    assert_true(parse_consumer_imports(base + suffix) is Err(_))
+  }
+  assert_true(
+    parse_moon_mod("name = \"demo/calc\"\nversion = \"1.0.0") is Err(_),
+  )
+}

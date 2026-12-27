@@ -56,7 +56,12 @@ fn print_help() -> Unit {
   println(
     "  0  PACK_VERIFIED (check-pack) / RECOVERED (diagnose) / replay of recovered targets or diff OK",
   )
-  println("  10 ORIGINAL_ALREADY_PASSES")
+  println(
+    "  10 ORIGINAL_ALREADY_PASSES (diagnose: at least one target passed as-is, others may be RECOVERED)",
+  )
+  println(
+    "     Inspect report.json targets. For release decisions use check-pack: only 0 passes, mixed recovery blocks with 20.",
+  )
   println("  11 FULL_BACKFILL_FAILED")
   println("  12 BUDGET_EXHAUSTED")
   println("  13 FLAKY_ORACLE")

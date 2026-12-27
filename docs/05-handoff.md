@@ -2,6 +2,12 @@
 
 > 每次收工在**顶部**追加一节。
 
+## 2026-12-27 — T-063，0.6.7 清单兼容与验收入口
+
+- [核心 `68c93bb4`](https://github.com/spring1219/moonpacktrace/commit/68c93bb416a145882cf43f658ec7df9113fa0429) 修复合法清单的布局误拒，沿用原有字段校验。帮助和 README 说明混合诊断 10 及门禁 20。历史材料保留原值，增加返回本版的入口。
+- **Linux 验证**　rc3 严格检查、Native 90/90、Wasm GC 与 JS 各 50/50。新增命令行对照先在旧版复现四个失败，再用本版验证同一行、等号换行及各自格式化后的结果。
+- **交付核对**　按[复现指南](reproduce.md)对比模板固定的核心、发布标签、两渠道模块及真实安装。公开渠道以 [Release 回执](https://github.com/spring1219/moonpacktrace/releases/tag/v0.6.7) 为准。
+
 ## 2026-12-27 — T-062，`0.6.6` 适配 `moonc >= 1.0.0-rc3` 与最小解冻发布
 
 - **背景**　2026-12-27 十二月正式验收通知将第 1 条最低编译器门槛提升为 **`moonc >= 1.0.0-rc3`**。双端（WSL2 + Ubuntu）在 `moon 0.1.20261218` / `moonc v1.0.0-rc3+59b6157b9` 下复测检出两项阻断：`src/core/archive.mbt:227` 的 `pub struct ZipPatcher` 触发 `[0102] pub_struct_all_private`（导致 `--deny-warn` 与发行模板失败、CI 被锁在 `rc2`），以及 `rc3` 将警告措辞由 `depends on main package` 改为 `depends on executable package` 导致 `src/core/diagnostic.mbt:275-289` 与 `tests/legacy_native.py` 失配。
