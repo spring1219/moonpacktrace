@@ -1,5 +1,7 @@
 ﻿# MoonPackTrace 九项验收审查
 
+本版请查看 [v0.6.7 九项清单](../checklists/acceptance.md)、[复现流程](reproduce.md)和[十二月验收记录](december-acceptance.md)。下文按版本保留历史结果、工具链和发布入口。
+
 ## 0.6.6 发布与 `moonc >= 1.0.0-rc3` 复验入口（2026-12-27）
 
 面向 12 月正式验收指南的 `moonc >= 1.0.0-rc3` 最小适配（核心提交 `efdb49e0`）与复验命令见[十二月验收记录](december-acceptance.md)与[公开复现指南](reproduce.md)。实际安装结果、包摘要与对应 CI 见 [v0.6.6 发布说明](https://github.com/spring1219/moonpacktrace/releases/tag/v0.6.6)。

@@ -1,14 +1,14 @@
 ﻿# MoonBit 2026 开发者黑客松（12月赛季）项目申报书
 
 > **仓库地址**：https://github.com/spring1219/moonpacktrace
-> **飞书申报表对应版**：[`docs/moonpacktrace_项目申报书.md`](docs/moonpacktrace_项目申报书.md) · **v0.6.6 最终验收清单**：[`checklists/acceptance.md`](checklists/acceptance.md)
+> **飞书申报表对应版**：[`docs/moonpacktrace_项目申报书.md`](docs/moonpacktrace_项目申报书.md) · **v0.6.7 最终验收清单**：[`checklists/acceptance.md`](checklists/acceptance.md)
 
-[Mooncakes 0.6.6](https://mooncakes.io/docs/spring1219/moonpacktrace) · [GitHub v0.6.6](https://github.com/spring1219/moonpacktrace/releases/tag/v0.6.6) · [十二月验收记录](docs/december-acceptance.md)
+[Mooncakes 0.6.7](https://mooncakes.io/docs/spring1219/moonpacktrace) · [GitHub v0.6.7](https://github.com/spring1219/moonpacktrace/releases/tag/v0.6.7) · [十二月验收记录](docs/december-acceptance.md)
 
-当前发布源码版本为 **0.6.6**。本版面向 12 月正式验收的 `moonc >= 1.0.0-rc3` 门槛完成最小适配（消除 `ZipPatcher` `[0102]` 严格警告、兼容 `rc3` `executable package` 警告、解除 CI 的 `rc2` 锁定并新增 `moon fmt --check`），继承 `0.6.5` 的 Windows 锁清理、多段模块兼容与编译归属修复。发布包摘要和安装复验记录见 [GitHub Release v0.6.6](https://github.com/spring1219/moonpacktrace/releases/tag/v0.6.6)。
+本版源码为 **0.6.7**，使用 `moonc >= 1.0.0-rc3`。清单可以在同一行用分号分隔声明，或在等号后换行。发布门禁只接受 `check-pack` 返回 0，避免将多目标诊断的 10 误读成整包通过。发布包摘要和安装复验见 [GitHub Release v0.6.7](https://github.com/spring1219/moonpacktrace/releases/tag/v0.6.7)。
 
 ```bash
-moon install spring1219/moonpacktrace/cmd/moonpacktrace@0.6.6
+moon install spring1219/moonpacktrace/cmd/moonpacktrace@0.6.7
 moonpacktrace --version
 ```
 
@@ -74,17 +74,17 @@ MoonBit 构建系统在安装注册表依赖时**不会执行依赖包的 `pre-b
 
 `v0.4.0` 的默认搜索保留字典序，另提供以路径、未绑定符号和打包规则重排候选的 `guided`。同一预算下，`audit/frame` 两个目标的冷安装各从 35 降至 13，原 Typst 试验分别从 9 降至 8 和保持 8。相同输入和目标的恢复文件、补包摘要及撤回结论一致。 补审对照显示，无提示时两种策略同为 24 次冷安装，误导线索时 `guided` 从 24 增至 31 次。同一误导用例的搜索预算为 23 时，`ddmin` 三次均完成，`guided` 三次均耗尽。因此字典序仍为默认。另从 Mooncakes 真实归档复核 Moonspec 历史缺件，并在公开 `bobzhang/zip` 上做受控删件和独立复验。[完整对照记录](docs/december-validation.md)
 
-### 5. v0.6.6 关键能力与负例验证
+### 5. v0.6.7 关键能力与负例验证
 
-`v0.6.6` 基于 `moon 0.1.20261218` 与 **`moonc v1.0.0-rc3+59b6157b9`** 通过严格 `--deny-warn` 检查与全量测试（Native **87/87**、Wasm GC 和 JS 核心各 **47/47**；Native 包含核心用例，各后端不相加；历史 `v0.6.5` `rc2` 附件复验记录保留在 [Release v0.6.5](https://github.com/spring1219/moonpacktrace/releases/tag/v0.6.5)）。
+`v0.6.7` 基于 `moon 0.1.20261218` 与 **`moonc v1.0.0-rc3+59b6157b9`** 通过严格 `--deny-warn` 检查与全量测试（Native **90/90**、Wasm GC 和 JS 核心各 **50/50**；Native 包含核心用例，各后端不相加；历史 `v0.6.5` `rc2` 附件复验记录保留在 [Release v0.6.5](https://github.com/spring1219/moonpacktrace/releases/tag/v0.6.5)）。
 
 | 验证对象 | 观察到的行为 | 复核材料 |
 | --- | --- | --- |
 | 真实打包 | JS 可消费故障包，Native 和 Wasm GC 各需恢复不同文件。诊断成立时门禁仍返回 20，修复重打后返回 0 | [三目标演示](examples/cross-target-demo/demo.mjs) |
 | 漏件与漂移 | 九行独立场景覆盖三种搜索策略、预算耗尽、默认保留同名内容与显式替换。核对补包、撤回和重放 | [独立场景](tests/december_acceptance.py) |
 | 路径与清单 | 77 项对照区分危险条目（15）和清单语义错误（诊断返回 2）。仅清单语义无效时 `diff` 仍按字节比较 | [路径对照](tests/december_paths.py) |
-| 兼容性与失败分类 | 10 组检查覆盖多段模块、消费端清单、编译归属和重复失败分类。抖动、撤回不符或未消费目标包均不能算恢复成功 | [兼容性](tests/december_compat.py) · [执行器测试](src/runner/runner_wbtest.mbt) |
-| 回滚与覆盖 | Windows 上连续 20 轮、每轮 16 次撤回与替换，未遗留锁。持续清理失败仍报错，陌生条目不会被递归删除 | [0.6.5 核验](docs/december-acceptance.md) |
+| 兼容性与失败分类 | 11 组检查覆盖同一行与跨行声明、格式化对照、多段模块、消费端清单、编译归属和重复失败分类。抖动、撤回不符或未消费目标包均不能算恢复成功 | [兼容性](tests/december_compat.py) · [执行器测试](src/runner/runner_wbtest.mbt) |
+| 回滚与覆盖 | 0.6.5 在 Windows 上连续 20 轮、每轮 16 次撤回与替换，未遗留锁。持续清理失败仍报错，陌生条目不会被递归删除 | [0.6.5 核验](docs/december-acceptance.md) |
 
 [公开复现指南](docs/reproduce.md)列明命令、预期结果和平台限制。[历史实验材料](docs/evidence/README.md)将可重跑的 540 行策略对照与仅能查验清单的 65 份跨机重放分开记录。
 

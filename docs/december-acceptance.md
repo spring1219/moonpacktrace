@@ -1,10 +1,16 @@
 # MoonPackTrace 十二月验收记录
 
-[v0.6.6 最终验收清单](../checklists/acceptance.md) · [公开复现指南](reproduce.md) · [历史实验材料](evidence/README.md) · [项目复盘](06-retro.md)
+[v0.6.7 最终验收清单](../checklists/acceptance.md) · [公开复现指南](reproduce.md) · [历史实验材料](evidence/README.md) · [项目复盘](06-retro.md)
 
-2026-12-27 更新。针对 12 月正式验收指南将编译器最低要求提升至 **`moonc >= 1.0.0-rc3`**，以最小范围解冻发布 **`v0.6.6`**（核心提交 [`efdb49e0`](https://github.com/spring1219/moonpacktrace/commit/efdb49e0b0142f820852bd3cd987da994d750764)）。原始申报范围以 [12 月 7 日的申报书](https://github.com/spring1219/moonpacktrace/blob/aa229e1/docs/moonpacktrace_项目申报书.md) 和[同期技术说明](https://github.com/spring1219/moonpacktrace/blob/aa229e1/HACKATHON_PROPOSAL.md)为准。当前文档记录工程自验，最终结论由赛事组给出。
+## 0.6.7 清单解析和多目标判定（2026-12-27）
 
-## 0.6.6 发布与 `moonc >= 1.0.0-rc3` 适配核验
+[版本源码](https://github.com/spring1219/moonpacktrace/tree/v0.6.7) · [发布说明与渠道摘要](https://github.com/spring1219/moonpacktrace/releases/tag/v0.6.7) · [Mooncakes ZIP](https://download.mooncakes.io/user/spring1219/moonpacktrace/0.6.7.zip)
+
+- [核心提交 `68c93bb4`](https://github.com/spring1219/moonpacktrace/commit/68c93bb416a145882cf43f658ec7df9113fa0429) 在 Linux 的 `moonc v1.0.0-rc3+59b6157b9` 下通过格式、严格检查与 Native 发布构建。Native 90/90，Wasm GC 和 JS 核心各 50/50，跨目标用例不累加。模板固定该提交，可用 `git diff --exit-code 68c93bb416a145882cf43f658ec7df9113fa0429 v0.6.7 -- src moon.mod` 对比。
+- [11 组兼容性测试](../tests/december_compat.py)新增 JS 对照。对分号分隔的同一行声明和等号后换行的声明，各用原始格式和 `moon fmt` 后格式执行检查、打包、真实下游消费及 CLI 检查。直接消费均通过。0.6.6 对两个未格式化的包都返回 2，0.6.7 四种输入均为诊断 10、门禁 0。
+- [跨目标演示](../examples/cross-target-demo/README.md)的两个目标为 `RECOVERED`，另一个为 `ORIGINAL_ALREADY_PASSES`。这时诊断返回 10，门禁返回 20。修复后门禁返回 0。此次澄清了帮助和文档，保留原退出码与报告协议。
+
+## 0.6.6 发布与 rc3 适配（历史记录）
 
 [正式源码](https://github.com/spring1219/moonpacktrace/tree/v0.6.6) · [GitHub 发布说明](https://github.com/spring1219/moonpacktrace/releases/tag/v0.6.6) · [Mooncakes ZIP](https://download.mooncakes.io/user/spring1219/moonpacktrace/0.6.6.zip)
 

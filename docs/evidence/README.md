@@ -1,6 +1,6 @@
 # 历史实验材料
 
-[回到 v0.6.5 复现指南](../reproduce.md) · [原始实验环境与统计](../december-acceptance.md)
+[回到本版复现指南](../reproduce.md) · [本版验收清单](../../checklists/acceptance.md) · [原始实验环境与统计](../december-acceptance.md)
 
 2026-12-24 补录。这两批实验用于追溯早期结论，均不计入 v0.6.5 的 86 项 Native 测试。公布范围仅限项目自建样本、测试期望和筛选后的结果字段。发布模块与冻结标签未追加文件。
 

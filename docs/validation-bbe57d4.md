@@ -1,5 +1,7 @@
 # MoonPackTrace 0.6.0-dev 双平台验收
 
+> 历史记录，结论仅适用于下文标注的版本或提交。本版请查阅[验收清单](../checklists/acceptance.md)和[复现指南](reproduce.md)。
+
 2026-12-12 UTC · [候选提交 bbe57d46a677b1026a6178c2f6a102afe1a7a18e](https://github.com/spring1219/moonpacktrace/commit/bbe57d46a677b1026a6178c2f6a102afe1a7a18e) · [GitHub Actions 48945875668](https://github.com/spring1219/moonpacktrace/actions/runs/48945875668)
 
 **验收通过。** 同一提交的 Windows、Ubuntu 和跨机重放 3 项工作均成功。结论只覆盖该候选、所列工具链和固定消费用例。公开版仍是 v0.5.0。扩测脚本来自本地提交 `b0c970a`，与验收提交的 `src/`、`moon.mod` 一致。

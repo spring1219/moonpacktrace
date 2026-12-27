@@ -1,6 +1,12 @@
 # MoonPackTrace 项目复盘
 
-2026-12-24 · [冻结版本 v0.6.5](https://github.com/spring1219/moonpacktrace/tree/v0.6.5) · [九项验收清单](../checklists/acceptance.md) · [复现指南](reproduce.md)
+[本版 v0.6.7 验收清单](../checklists/acceptance.md) · [复现指南](reproduce.md) · [十二月验收记录](december-acceptance.md)
+
+**2026-12-27 补记**　v0.6.6 适配 rc3 后，我们用同一个下游分别消费格式化前后的包。Moon 均通过，但旧版工具误拒部分合法清单。v0.6.7 改用声明解析并加入这组对照。另一个教训是混合目标必须逐项查看，`diagnose` 的 10 与发布门禁的 20 可以同时成立。
+
+## 历史复盘（2026-12-24）
+
+以下内容对应当时的 [v0.6.5](https://github.com/spring1219/moonpacktrace/tree/v0.6.5)，保留原始版本和实验范围。
 
 ## 验收结论与边界
 
