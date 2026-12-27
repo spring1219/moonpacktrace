@@ -337,6 +337,10 @@ fn config_tokens(text : String) -> Array[ConfigToken] {
         }
         cursor = cursor + 1
       }
+      // Never turn an unterminated string into a complete manifest value.
+      if cursor == chars.length() {
+        break
+      }
       cursor = cursor + 1
       let raw = value.to_string()
       let decoded = match

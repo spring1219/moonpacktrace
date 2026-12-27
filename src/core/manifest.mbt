@@ -52,92 +52,6 @@ pub fn validate_version_str(ver : String) -> Result[String, String] {
 }
 
 ///|
-fn strip_line_comment(line : String) -> String {
-  let chars = line.to_array()
-  let sb = StringBuilder()
-  let mut in_str = false
-  let mut escaped = false
-  let mut i = 0
-  while i < chars.length() {
-    let c = chars[i]
-    if in_str {
-      sb.write_char(c)
-      if escaped {
-        escaped = false
-      } else if c == '\\' {
-        escaped = true
-      } else if c == '"' {
-        in_str = false
-      }
-      i = i + 1
-    } else if c == '"' {
-      in_str = true
-      sb.write_char(c)
-      i = i + 1
-    } else if c == '/' && i + 1 < chars.length() && chars[i + 1] == '/' {
-      break
-    } else {
-      sb.write_char(c)
-      i = i + 1
-    }
-  }
-  sb.to_string()
-}
-
-///|
-fn extract_first_quoted(s : String) -> String? {
-  let chars = s.to_array()
-  let mut i = 0
-  while i < chars.length() && chars[i] != '"' {
-    i = i + 1
-  }
-  if i >= chars.length() {
-    return None
-  }
-  i = i + 1
-  let sb = StringBuilder()
-  while i < chars.length() && chars[i] != '"' {
-    if chars[i] == '\\' && i + 1 < chars.length() {
-      i = i + 1
-    }
-    sb.write_char(chars[i])
-    i = i + 1
-  }
-  if i >= chars.length() {
-    None
-  } else {
-    Some(sb.to_string())
-  }
-}
-
-///|
-fn extract_all_quoted(s : String) -> Array[String] {
-  let out : Array[String] = []
-  let chars = s.to_array()
-  let mut i = 0
-  while i < chars.length() {
-    if chars[i] == '"' {
-      i = i + 1
-      let sb = StringBuilder()
-      while i < chars.length() && chars[i] != '"' {
-        if chars[i] == '\\' && i + 1 < chars.length() {
-          i = i + 1
-        }
-        sb.write_char(chars[i])
-        i = i + 1
-      }
-      if i < chars.length() {
-        out.push(sb.to_string())
-        i = i + 1
-      }
-    } else {
-      i = i + 1
-    }
-  }
-  out
-}
-
-///|
 fn split_import_spec(spec : String) -> Result[(String, String), String] {
   let chars = spec.to_array()
   let mut at_pos = -1
@@ -199,45 +113,69 @@ fn parse_manifest(
   let mut name = ""
   let mut version = ""
   let imports : Array[(String, String)] = []
-  let mut in_import_block = false
-  for raw_line in content.split("\n") {
-    let line = strip_line_comment(raw_line.to_owned()).trim().to_owned()
-    if line.is_empty() {
+  // Moon permits semicolons between declarations and newlines after '='.
+  // Only unquoted top-level tokens can introduce a module field.
+  let tokens = config_tokens(content)
+  let closing : Array[String] = []
+  let mut i = 0
+  while i < tokens.length() {
+    let token = tokens[i]
+    i += 1
+    if token.quoted {
       continue
     }
-    if in_import_block {
-      for q in extract_all_quoted(line) {
-        match split_import_spec(q) {
-          Ok(pair) => imports.push(pair)
-          Err(e) => return Err(e)
+    match token.text {
+      "(" => closing.push(")")
+      "[" => closing.push("]")
+      "{" => closing.push("}")
+      ")" | "]" | "}" =>
+        if closing.pop() != Some(token.text) {
+          return Err("unmatched delimiter in moon.mod")
         }
-      }
-      if line.contains("}") {
-        in_import_block = false
-      }
-      continue
-    }
-    if line.has_prefix("name") && line.contains("=") {
-      match extract_first_quoted(line) {
-        Some(v) => name = v
-        None => ()
-      }
-    } else if line.has_prefix("version") && line.contains("=") {
-      match extract_first_quoted(line) {
-        Some(v) => version = v
-        None => ()
-      }
-    } else if line.has_prefix("import") && line.contains("{") {
-      for q in extract_all_quoted(line) {
-        match split_import_spec(q) {
-          Ok(pair) => imports.push(pair)
-          Err(e) => return Err(e)
+      "name" | "version" if closing.is_empty() => {
+        guard i + 1 < tokens.length() &&
+          !tokens[i].quoted &&
+          tokens[i].text == "=" &&
+          tokens[i + 1].quoted else {
+          return Err("invalid moon.mod field: " + token.text)
         }
+        let value = tokens[i + 1].text
+        if token.text == "name" {
+          name = value
+        } else {
+          version = value
+        }
+        i += 2
       }
-      if !line.contains("}") {
-        in_import_block = true
+      "import" if closing.is_empty() => {
+        guard i < tokens.length() && !tokens[i].quoted && tokens[i].text == "{" else {
+          return Err("expected import block in moon.mod")
+        }
+        i += 1
+        while i < tokens.length() {
+          let item = tokens[i]
+          if item.quoted {
+            match split_import_spec(item.text) {
+              Ok(pair) => imports.push(pair)
+              Err(e) => return Err(e)
+            }
+          } else if item.text == "}" {
+            break
+          } else if item.text != "," {
+            return Err("invalid import entry in moon.mod")
+          }
+          i += 1
+        }
+        if i == tokens.length() {
+          return Err("unterminated import block in moon.mod")
+        }
+        i += 1
       }
+      _ => ()
     }
+  }
+  if !closing.is_empty() {
+    return Err("unclosed delimiter in moon.mod")
   }
   if consumer {
     return Ok({ name, version, imports, })
