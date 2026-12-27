@@ -2,6 +2,12 @@
 
 > 每次收工在**顶部**追加一节。
 
+## 2026-12-27 — T-062，`0.6.6` 适配 `moonc >= 1.0.0-rc3` 与最小解冻发布
+
+- **背景**　2026-12-27 十二月正式验收通知将第 1 条最低编译器门槛提升为 **`moonc >= 1.0.0-rc3`**。双端（WSL2 + Ubuntu）在 `moon 0.1.20261218` / `moonc v1.0.0-rc3+59b6157b9` 下复测检出两项阻断：`src/core/archive.mbt:227` 的 `pub struct ZipPatcher` 触发 `[0102] pub_struct_all_private`（导致 `--deny-warn` 与发行模板失败、CI 被锁在 `rc2`），以及 `rc3` 将警告措辞由 `depends on main package` 改为 `depends on executable package` 导致 `src/core/diagnostic.mbt:275-289` 与 `tests/legacy_native.py` 失配。
+- **修复与核验**　核心提交 [`efdb49e0`](https://github.com/spring1219/moonpacktrace/commit/efdb49e0b0142f820852bd3cd987da994d750764) 仅做最小必要改动（消除 `0102`、双措辞兼容并新增核心单测、版本升 `0.6.6`、移除 CI `rc2` 锁定并新增 `moon fmt --check`）。在 `moonc v1.0.0-rc3+59b6157b9` 下严格 `--deny-warn` 全量通过（Wasm GC/JS 各 47/47、Native 87/87、Release CLI `0.6.6`、`demo.mjs`、77 项路径、10 组兼容、9 行验收、34 项 DS-01、`legacy_native.py`、5 项注册表及 48 文件分发审计）。模板已固定至 `efdb49e0`，`src/` 与 `moon.mod` 零差异。
+- **交付**　发布后远端 CI、双渠道 48 文件 ZIP 摘要与匿名安装终验回执以 [GitHub Release v0.6.6](https://github.com/spring1219/moonpacktrace/releases/tag/v0.6.6) 为准；历史 `v0.6.5` 标签与附件保持不变。
+
 ## 2026-12-24 — T-061，固定主干 CI 的发布工具链
 
 - 文档提交 `46269f8` 未触及源码。安装器默认版本变为 rc3，双平台严格检查和模板构建触发 `pub_struct_all_private`（0102）。[运行日志](https://github.com/spring1219/moonpacktrace/actions/runs/51593568661)可查。主干工作流统一指定 `1.0.0-rc2+ca74ebe6d`，测试、警告策略、源码与发布物保持冻结。
